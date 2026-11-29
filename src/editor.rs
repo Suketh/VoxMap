@@ -112,6 +112,7 @@ pub struct Editor {
     status: String,
     hovered: Option<Pos2>,
     close_ok: bool,
+    show_changelog: bool,
     mesh: Option<(Rect, Camera, u64, Arc<egui::Mesh>)>,
     walker: Option<Walker>,
     first_person: bool,
@@ -213,6 +214,7 @@ impl Editor {
             status,
             hovered: None,
             close_ok: false,
+            show_changelog: false,
             mesh: None,
             walker: None,
             first_person: false,
@@ -680,11 +682,20 @@ impl Editor {
                         ));
                     }
                     ui.label(RichText::new("VoxMap").size(23.).strong());
-                    ui.label(
-                        RichText::new(env!("CARGO_PKG_VERSION"))
-                            .size(14.)
-                            .color(MUTED),
-                    );
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(env!("CARGO_PKG_VERSION"))
+                                    .size(14.)
+                                    .color(if self.show_changelog { ACCENT } else { MUTED }),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Visa ändringslogg (CHANGELOG)")
+                        .clicked()
+                    {
+                        self.show_changelog = !self.show_changelog;
+                    }
                     ui.separator();
                     ui.add_space(5.);
                     let name = self
@@ -743,6 +754,24 @@ impl Editor {
                     });
                 });
             });
+        if self.show_changelog {
+            let mut open = self.show_changelog;
+            egui::Window::new("Ändringslogg – VoxMap")
+                .open(&mut open)
+                .default_size([520., 420.])
+                .resizable(true)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(include_str!("../CHANGELOG.md")).size(13.),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+            self.show_changelog = open;
+        }
     }
     fn navigator(&mut self, ui: &mut Ui) {
         let (r, resp) =
