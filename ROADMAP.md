@@ -2,14 +2,15 @@
 
 Målet är att en spelledare ska kunna börja med sin egen ritade karta och följa samma landskap från kontinent till enskild terrängruta. Utvecklingen prioriterar nu att kustlinjer, vattendrag, höjd och markanvändning överlever övergången till voxelvyn.
 
-## Utgångsläge i v0.3.2
+## Utgångsläge i v0.3.3
 
 | Område | Går att prova i utgåvan |
 | --- | --- |
 | Kontinent | Öppna Bellaria eller generera ett landskap från ett frö. Måla berg och sjöar, sätt ut byar och växla kartlager. |
 | Kartimport | Öppna en PNG eller JPEG, jämför kartbilden med biomtolkningen och kalibrera färgerna. Biomön visar bland annat djungel, öken, kust och vulkanmark. |
+| Landskap | Följ skogsån genom kröken och jämför strandprofilen vid skären på Bellaria. [Översikt och jämförelsebilder](README.md#bellaria-i-översikt-och-närbild) |
 | Närbild | Markera en stuga i båda vyerna, dra den, finjustera en byggcell i taget, vrid runt tröskeln och byt takmaterial. Växla mellan byns kartbild och voxelvy med Tab. |
-| Projektfiler | Formatversion 5 lagrar vald importtolkning och egna färgprov. Äldre projekt i versionerna 1–4 går att öppna. |
+| Projektfiler | Nya bildimporter sparas i formatversion 6. Projekt i versionerna 1–5 kan öppnas med sin sparade terrängtolkning. |
 
 En byggcell rymmer i dag en stapel med underkant och två materialskikt. Det påverkar vilka konstruktioner som går att beskriva, exempelvis ett gångbart brospann ovanför en separat byggd yta. [README och provkarta](README.md) · [Byggmodell](src/building.rs)
 

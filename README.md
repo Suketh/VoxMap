@@ -2,7 +2,7 @@
 
 VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in en ritad karta som PNG eller JPG, kontrollera hur landskapet tolkas och öppna det som en redigerbar voxelvärld. Kartvyn och voxelvyn använder samma terräng.
 
-**[Hämta VoxMap 0.3.2 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.2/VoxMap.exe)** · **[Hämta provbilden Biomön](https://github.com/Suketh/VoxMap/releases/download/v0.3.2/Biomon.png)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
+**[Hämta VoxMap 0.3.3 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/VoxMap.exe)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Hämta provbilden Biomön](https://github.com/Suketh/VoxMap/releases/download/v0.3.2/Biomon.png)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
 
 ## Från kartbild till voxelvärld
 
@@ -12,7 +12,15 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 4. Klicka på **Skapa voxelkarta**. Rulla för att zooma. **Tab** byter vy och **Kartbild** i kartvyn visar bildförlagan i samma utsnitt.
 5. Spara med **Ctrl+S**. Projektet innehåller kartbilden i importupplösning, dina färgprov och efterföljande redigeringar. Det går att öppna på en annan dator även om källbilden har flyttats.
 
-![Bellarias kust, skogar och snöklädda berg efter import till voxelvyn](assets/Bellaria-importerad-voxelvy.jpg)
+### Bellaria i översikt och närbild
+
+Öppna **Bellaria.voxmap** i VoxMap för att gå direkt till kontinenten i voxelvyn. Provprojektet kommer från **Bellaria-sammansatt.png** (8 192 × 7 832 pixlar) och använder 2 048 × 1 958 terrängrutor. Rulla över en plats för att zooma in och tryck **Tab** för att jämföra med kartvyn.
+
+![Bellarias originalkarta och samma kontinent i voxelvyn. Tre platser är markerade på kartbilden.](assets/Bellaria-oversikt.jpg)
+
+Bilderna nedan visar kartbilden och samma kameraposition i två versioner av VoxMap. Vid skogsån behåller floden sin vattenyta genom kröken. I snöpasset sluttar marken ner mot vattnet. Runt skären övergår grunt vatten i djupt hav. Höjderna är uppskattningar från den målade kartan.
+
+![Skogsån, snöpasset och skären i kartbilden, i 0.3.2 och i 0.3.3](assets/Bellaria-narbilder.jpg)
 
 Förhandsvisningen visar kartans färger och en teckenförklaring för de terrängtyper som importen hittade. [Se exempel från importen av Bellaria](assets/Bellaria-bildimport.jpg)
 
@@ -85,7 +93,7 @@ Bellarias originalbild är 8 192 × 7 832 pixlar. Terrängen har 2 048 × 1 958 
 
 Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efter zoom och bygger geometrin för kartutsnittet på skärmen. Bygglagret använder minne för placerade detaljer och deras översiktsnivåer. Kartvyn visar samma bygglager ovanpå kartunderlaget.
 
-En `.voxmap` är en JSON-fil. VoxMap 0.3.2 skriver formatversion 5 och öppnar version 1–5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
+En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
 
 ## Bygga från källkod
 

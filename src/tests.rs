@@ -7,6 +7,94 @@ use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::sync::Arc;
 
 #[test]
+fn bellaria_river_bend_forest_and_rock_faces_match_the_painted_source() {
+    use crate::import::{self, Terrain::*};
+    let source = import::read(std::path::Path::new("assets/Bellaria-sammansatt.png")).unwrap();
+    assert_eq!(source.original_size, [8192, 7832]);
+    let base = import::interpret(source, vec![]);
+    let m = base.imported.as_ref().unwrap();
+    for (x, y, kind) in [
+        (941, 801, River),
+        (673, 707, Lake),
+        (926, 787, Forest),
+        (979, 681, Mountain),
+        (1085, 378, Mountain),
+        (1530, 844, Sea),
+        (1085, 926, Sandstone),
+        (639, 445, Lava),
+    ] {
+        assert_eq!(m.at(x, y), Some(kind), "vid {x}, {y}");
+    }
+    let bend = (788..826).flat_map(|y| (916..954).map(move |x| m.at(x, y).unwrap()));
+    assert!(bend.clone().filter(|t| *t == River).count() >= 440);
+    assert!(!bend.into_iter().any(|t| t == Lake));
+}
+
+#[test]
+fn oblique_banks_keep_the_water_level_and_respect_terrain_edits() {
+    use crate::import::{interpret, Source, Terrain::*};
+    let source = Arc::new(Source {
+        name: "Skär".into(),
+        original_size: [36, 36],
+        image: image::RgbaImage::from_fn(36, 36, |x, y| {
+            image::Rgba(if x > y {
+                [117, 121, 127, 255]
+            } else {
+                [0, 0, 0, 0]
+            })
+        }),
+    });
+    let mut world = World::new(interpret(source, vec![]));
+    let water = world.bank(11.8, 12.4).unwrap();
+    let beach = world.bank(12.65, 12.05).unwrap();
+    assert_eq!(water.terrain, Sea);
+    assert_eq!(water.height, 0.);
+    assert!(beach.distance > 0. && beach.height < 1.);
+    // The contour crosses this terrain cell diagonally, even in the micro view.
+    assert!(world.bank(12.05, 12.8).unwrap().distance < 0.);
+    assert_ne!(water.rgb, world.bank(8., 12.4).unwrap().rgb);
+    let i = 12 * 36 + 13;
+    world.set(
+        i,
+        Some(crate::world::Edit {
+            height: 18,
+            lake: false,
+        }),
+    );
+    assert!(world.bank(13.5, 12.5).is_none());
+    assert_eq!(world.surface(13.5, 12.5).0, 18.);
+    world.set(i, None);
+    assert!(world.bank(13.5, 12.5).is_some());
+}
+
+#[test]
+fn reopening_a_biome_project_preserves_its_import_rules_and_elevations() {
+    use crate::import::{interpret_with, ImportRules, Source};
+    let source = Arc::new(Source {
+        name: "Bergskust".into(),
+        original_size: [24, 24],
+        image: image::RgbaImage::from_fn(24, 24, |x, y| {
+            image::Rgba(if x > y {
+                [110, 116, 122, 255]
+            } else {
+                [0, 0, 0, 0]
+            })
+        }),
+    });
+    let old = World::new(interpret_with(source, vec![], ImportRules::Biomes));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Bergskust.voxmap");
+    project::save(&path, &old, Camera::default()).unwrap();
+    let (opened, _) = project::load(&path, island()).unwrap();
+    assert_eq!(
+        opened.base.imported.as_ref().unwrap().rules,
+        ImportRules::Biomes
+    );
+    assert!(opened.bank(9.5, 8.5).is_none());
+    assert_eq!(opened.cell(9, 8).height, old.cell(9, 8).height);
+}
+
+#[test]
 fn biome_island_imports_coastal_sand_forest_types_fields_and_volcanic_rock() {
     use crate::import::{interpret, Source, Terrain::*};
     let image = image::load_from_memory(include_bytes!("../assets/Biomon.png"))

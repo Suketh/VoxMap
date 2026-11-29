@@ -91,7 +91,7 @@ impl Terrain {
             Fire => [254, 163, 42],
         }
     }
-    fn wet(self) -> bool {
+    pub(crate) fn wet(self) -> bool {
         matches!(self, Water | Sea | Lake | River)
     }
 }
@@ -113,12 +113,14 @@ pub struct Imported {
     pub terrain: Vec<Terrain>,
     pub rules: ImportRules,
     pub present: Vec<Terrain>,
+    pub banks: Option<crate::landscape::Banks>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImportRules {
     Classic,
     Biomes,
+    Landscape,
 }
 impl Imported {
     pub fn at(&self, x: i32, y: i32) -> Option<Terrain> {
@@ -141,22 +143,46 @@ pub fn vegetation(kind: Terrain, x: f32, y: f32, step: f32) -> Option<crate::bui
     let radius2 = dx * dx + dy * dy;
     let (bottom, eave, top, side, cap) = match kind {
         Forest | Tree => {
-            let radius = 0.31 + (seed % 11) as f32 * 0.009;
-            let d = radius2 / (radius * radius);
+            let grove = noise(
+                (x.floor() as i32 + y.floor() as i32).div_euclid(5),
+                (y.floor() as i32).div_euclid(4),
+            );
+            let undergrowth = kind == Forest && seed % 17 < (grove % 6) + 2;
+            let dx = dx - jitter(seed >> 14) * 0.85;
+            let dy = dy - jitter(seed >> 19) * 0.85;
+            let radius = if undergrowth { 0.20 } else { 0.25 } + (seed % 19) as f32 * 0.010;
+            let angle = (seed % 27) as f32 * 0.23;
+            let (sin, cos) = angle.sin_cos();
+            let (u, v) = (
+                (dx * cos + dy * sin) / radius,
+                (-dx * sin + dy * cos) / radius,
+            );
+            // Three offset lobes share a trunk. Their silhouette and highlights
+            // stay anchored as the editor switches between voxel sizes.
+            let d = (u * u + v * v)
+                .min(((u - 0.38).powi(2) + (v + 0.17).powi(2)) * 1.8)
+                .min(((u + 0.30).powi(2) + (v - 0.33).powi(2)) * 1.9);
             if d > 1. {
                 return None;
             }
-            let tall = 25 + (seed % 17) as u8;
-            let trunk = d < 0.08;
+            let tall = if undergrowth {
+                7
+            } else {
+                14 + ((seed >> 9) % 23) as u8
+            };
+            let trunk = u * u + v * v < 0.10;
             let shape = (1. - d).sqrt();
-            let top = tall + (shape * 22.) as u8;
+            let crown = if undergrowth { 12. } else { 17. + radius * 24. };
+            let top = tall + (shape * crown) as u8;
             (
                 if trunk { 0 } else { tall - 6 },
                 if trunk { tall - 5 } else { tall - 6 },
                 top,
                 Material::Timber,
-                if seed.is_multiple_of(3) {
+                if seed.is_multiple_of(7) {
                     Material::Pine
+                } else if seed.is_multiple_of(4) {
+                    Material::Birch
                 } else {
                     Material::Leaf
                 },
@@ -363,7 +389,7 @@ fn classify_biome(rgb: [u8; 3], image: &RgbaImage, x: u32, y: u32) -> Terrain {
     classify(rgb)
 }
 
-fn volcanic_areas(kinds: &mut [Terrain], pinned: &[bool], image: &RgbaImage) {
+fn volcanic_areas(kinds: &mut [Terrain], pinned: &[bool], image: &RgbaImage, landscape: bool) {
     let (w, h) = (image.width() as usize, image.height() as usize);
     let mut queue: VecDeque<_> = kinds
         .iter()
@@ -380,6 +406,9 @@ fn volcanic_areas(kinds: &mut [Terrain], pinned: &[bool], image: &RgbaImage) {
                 return;
             }
             if hot_pigment([r, g, b]) {
+                if landscape && kinds[j] == Sandstone {
+                    return;
+                }
                 kinds[j] = Lava;
                 queue.push_back(j);
             } else if r.max(g).max(b) < 92 && r.max(g).max(b) - r.min(g).min(b) < 30 {
@@ -462,7 +491,7 @@ fn distance(kinds: &[Terrain], w: usize, h: usize, inside: impl Fn(Terrain) -> b
     d
 }
 
-fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize) {
+fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize, landscape: bool) {
     let width = (w.min(h) / 160).clamp(2, 7) as u16;
     let depth = distance(kinds, w, h, Terrain::wet);
     let mut seen = vec![false; kinds.len()];
@@ -490,7 +519,13 @@ fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize) {
                 }
             });
         }
-        let kind = if ocean { Sea } else { Lake };
+        let kind = if ocean {
+            Sea
+        } else if landscape && crate::landscape::channel(&component, &depth, w, h, width) {
+            River
+        } else {
+            Lake
+        };
         for &j in &component {
             if kinds[j] == Water {
                 kinds[j] = kind
@@ -539,15 +574,37 @@ fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize) {
         }
         let (a, b) = (xmax - xmin + 1, ymax - ymin + 1);
         if a.max(b) <= usize::from(width) * 2 && a.max(b) <= 2 * a.min(b) {
+            let mut contact = [0; 3];
+            if landscape {
+                for &j in &component {
+                    neighbors(j, w, h, |n| {
+                        if seen[n] {
+                            match kinds[n] {
+                                Sea => contact[0] += 1,
+                                River => contact[1] += 1,
+                                Lake => contact[2] += 1,
+                                _ => (),
+                            }
+                        }
+                    });
+                }
+            }
+            let fringe_kind = if contact[0] > contact[1].max(contact[2]) {
+                Sea
+            } else if contact[1] > contact[2] {
+                River
+            } else {
+                Lake
+            };
             for &j in &component {
-                kinds[j] = Lake;
+                kinds[j] = fringe_kind;
             }
         }
     }
 }
 
 pub fn interpret(source: Arc<Source>, swatches: Vec<Swatch>) -> Arc<Base> {
-    interpret_with(source, swatches, ImportRules::Biomes)
+    interpret_with(source, swatches, ImportRules::Landscape)
 }
 
 pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportRules) -> Arc<Base> {
@@ -572,18 +629,34 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
                     && snowy_relief(image, x, y)
                 {
                     Mountain
-                } else if rules == ImportRules::Biomes {
-                    classify_biome([r, g, b], image, x, y)
+                } else if rules != ImportRules::Classic {
+                    let kind = classify_biome([r, g, b], image, x, y);
+                    if rules == ImportRules::Landscape
+                        && hot_pigment([r, g, b])
+                        && !crate::landscape::volcanic_paint(image, x, y)
+                    {
+                        if red - green > 100 && green < 127 {
+                            classify([r, g, b])
+                        } else {
+                            Sandstone
+                        }
+                    } else {
+                        kind
+                    }
                 } else {
                     classify([r, g, b])
                 }
             }
         })
         .collect();
-    if rules == ImportRules::Biomes {
-        volcanic_areas(&mut kinds, &pinned, image);
+    let landscape = rules == ImportRules::Landscape;
+    if rules != ImportRules::Classic {
+        volcanic_areas(&mut kinds, &pinned, image, landscape);
     }
-    water_shapes(&mut kinds, w, h);
+    if landscape {
+        crate::landscape::painted_relief(&mut kinds, &pinned, image);
+    }
+    water_shapes(&mut kinds, w, h, landscape);
     // An isolated green symbol is a tree. Continuous green areas form forest.
     let green = kinds.clone();
     for (i, k) in kinds.iter_mut().enumerate() {
@@ -601,7 +674,7 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
         }
     }
     let shore = distance(&kinds, w, h, |k| !k.wet());
-    if rules == ImportRules::Biomes {
+    if rules != ImportRules::Classic {
         let beach_width = (w.min(h) / 300).clamp(2, 6) as u16;
         for (i, kind) in kinds.iter_mut().enumerate() {
             if !pinned[i] && *kind == Desert && shore[i] <= beach_width {
@@ -666,6 +739,11 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
         });
         c.height = ((sum + weight / 2) / weight) as u8;
     }
+    let banks = landscape.then(|| {
+        let banks = crate::landscape::Banks::new(&kinds, w, h);
+        banks.shape_land(&mut cells, &kinds, image);
+        banks
+    });
     let mut bounds = Area {
         x0: w,
         y0: h,
@@ -703,6 +781,7 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
             terrain: kinds,
             rules,
             present,
+            banks,
         }),
         seed: None,
         level: Level { w, h, cells },

@@ -138,11 +138,21 @@ impl Packed {
 }
 pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
     let data = Project {
-        version: 5,
+        version: if world
+            .base
+            .imported
+            .as_ref()
+            .is_some_and(|m| m.rules == crate::import::ImportRules::Landscape)
+        {
+            6
+        } else {
+            5
+        },
         source: if let Some(m) = &world.base.imported {
             match m.rules {
                 crate::import::ImportRules::Classic => "kartbild/v1",
                 crate::import::ImportRules::Biomes => "kartbild/v2",
+                crate::import::ImportRules::Landscape => "kartbild/v3",
             }
         } else if world.base.seed.is_some() {
             "landskap/v1"
@@ -185,7 +195,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
 }
 pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    if !(1..=5).contains(&data.version) {
+    if !(1..=6).contains(&data.version) {
         return Err("Okänd projektversion.".into());
     }
     let base =
@@ -194,6 +204,10 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
                 .image
                 .ok_or("Bildunderlaget saknas.")?
                 .into_base(data.size, crate::import::ImportRules::Classic)?,
+            ("kartbild/v3", None) if data.version == 6 => data
+                .image
+                .ok_or("Projektet saknar sin kartbild.")?
+                .into_base(data.size, crate::import::ImportRules::Landscape)?,
             ("kartbild/v2", None) if data.version == 5 => data
                 .image
                 .ok_or("Bildunderlaget saknas.")?

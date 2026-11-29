@@ -8,6 +8,7 @@ mod editor;
 mod example;
 mod houses;
 mod import;
+mod landscape;
 mod materials;
 mod project;
 mod terrain;

@@ -906,7 +906,7 @@ impl Editor {
         self.sync();
         let p = ui.painter_at(r);
         p.rect_filled(r, 0., view::SEA);
-        if self.camera.voxel || self.show_grid {
+        if self.show_grid {
             view::grid(&p, r, self.camera);
         }
         if !self.camera.voxel {

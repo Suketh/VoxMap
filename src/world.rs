@@ -299,8 +299,21 @@ impl World {
     pub fn cell(&self, x: i32, y: i32) -> Cell {
         self.levels[0].get(x, y)
     }
-    // Interpolate within a material region. Coasts and flat lake beds keep their edges.
     pub fn surface(&self, x: f32, y: f32) -> (f32, [u8; 3]) {
+        if let Some(bank) = self.bank(x, y) {
+            return (bank.height, bank.rgb);
+        }
+        self.interior_surface(x, y)
+    }
+    pub fn bank(&self, x: f32, y: f32) -> Option<crate::landscape::Bank> {
+        self.base
+            .imported
+            .as_ref()?
+            .banks
+            .as_ref()?
+            .sample(self, x, y)
+    }
+    pub fn interior_surface(&self, x: f32, y: f32) -> (f32, [u8; 3]) {
         let c = self.cell(x.floor() as i32, y.floor() as i32);
         if !c.land() || c.lake {
             return (c.height as f32, c.rgb);

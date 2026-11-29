@@ -41,8 +41,13 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     } else {
         w.levels[(level - 4).min(w.levels.len() - 1)].get(x, y)
     };
-    let (z, rgb) = if level < 4 && c.land() {
-        let (e, rgb) = w.surface(px, py);
+    let bank = w
+        .bank(px, py)
+        .filter(|b| level <= 4 || b.distance < 0. && (!c.land() || c.lake));
+    let (z, rgb) = if let Some(b) = &bank {
+        (b.height, b.rgb)
+    } else if level < 4 && c.land() {
+        let (e, rgb) = w.interior_surface(px, py);
         let grain = (building::noise(x, y) % 5) as i16 - 2;
         (
             (e * 64.).round() / 64.,
@@ -51,18 +56,30 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     } else {
         (if c.land() { c.height as f32 } else { 0. }, c.rgb)
     };
-    let kind = w
-        .base
-        .imported
-        .as_ref()
-        .and_then(|m| m.at(px.floor() as i32, py.floor() as i32));
-    let sea = !c.land()
+    let kind = bank.as_ref().map(|b| b.terrain).or_else(|| {
+        w.base
+            .imported
+            .as_ref()
+            .and_then(|m| m.at(px.floor() as i32, py.floor() as i32))
+    });
+    let sea = bank.is_none()
+        && !c.land()
         && kind == Some(crate::import::Terrain::Sea)
         && w.base
             .imported
             .as_ref()
             .is_some_and(|m| m.source.image.get_pixel(px as u32, py as u32).0[3] >= 80);
     let object = w.build.get(level, (x, y)).or_else(|| {
+        if let Some(b) = &bank {
+            if level <= 4 && (-0.28..1.25).contains(&b.distance) {
+                if let Some(rock) = crate::landscape::pebble(px, py, step) {
+                    return Some(rock);
+                }
+            }
+            if b.distance < 0.8 {
+                return None;
+            }
+        }
         if !c.land() || c.lake {
             return None;
         }
@@ -70,8 +87,8 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     });
     Sample {
         kind,
-        land: c.land() || sea,
-        lake: c.lake || sea,
+        land: bank.is_some() || c.land() || sea,
+        lake: bank.as_ref().map_or(c.lake || sea, |b| b.distance <= 0.),
         z,
         rgb: if sea {
             crate::import::Terrain::Sea.color()
@@ -798,7 +815,27 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                 .any(|x| w.build.get(6, (x, y)).is_some())
         })
     };
-    let halo = if cast { 33 } else { 1 };
+    let canopy = detailed
+        && w.base.imported.as_ref().is_some_and(|m| {
+            m.banks.is_some()
+                && m.present.iter().any(|t| {
+                    matches!(
+                        t,
+                        crate::import::Terrain::Forest
+                            | crate::import::Terrain::Jungle
+                            | crate::import::Terrain::Taiga
+                            | crate::import::Terrain::Tree
+                    )
+                })
+        });
+    let canopy_reach = (1.5 / step).ceil() as i32;
+    let halo = if cast {
+        33
+    } else if canopy {
+        canopy_reach
+    } else {
+        1
+    };
     let stride = (x1 - x0 + 2 * halo + 1) as usize;
     let mut samples = Vec::with_capacity(stride * (y1 - y0 + 2 * halo + 1) as usize);
     for y in y0 - halo..=y1 + halo {
@@ -841,6 +878,22 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
             };
             let shadow = |height: f32| {
                 if !cast {
+                    if canopy {
+                        let mut shade = 0.0_f32;
+                        for k in [0.14, 0.32, 0.56, 0.81, 1.] {
+                            let off = (canopy_reach as f32 * k).round().max(1.) as usize;
+                            let diag = (off as f32 * 0.53).round() as usize;
+                            if let Some((lower, upper)) = samples[idx + diag * stride - off].solid()
+                            {
+                                let ray = height + 0.09 + off as f32 * step * 2.6;
+                                shade = shade.max(
+                                    ((upper - ray + 0.4) * 1.4).clamp(0., 1.)
+                                        * ((ray - lower + 0.4) * 1.4).clamp(0., 1.),
+                                );
+                            }
+                        }
+                        return 1. - shade * 0.24;
+                    }
                     return 1.;
                 }
                 let mut occlusion = 0.;

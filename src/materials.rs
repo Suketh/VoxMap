@@ -197,6 +197,7 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
             *v /= (INNER * INNER) as f32;
         }
         let contrast = match skin {
+            Surface::OpenWater | Surface::ShallowWater => 0.24,
             Surface::Meadow => 0.70,
             Surface::Lime => 0.67,
             Surface::Leaves | Surface::Needles => 0.96,
