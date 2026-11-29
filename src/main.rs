@@ -7,6 +7,7 @@ mod drape;
 mod editor;
 mod example;
 mod firstperson;
+mod houses;
 mod materials;
 mod project;
 mod terrain;

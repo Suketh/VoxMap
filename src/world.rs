@@ -146,17 +146,17 @@ impl Base {
                     let elev =
                         (3. + coast.min(0.75) * 8. + ridge * n * 51. + fine * 3.).round() as u8;
                     let lush = noise(px, py, 65., 0x7531);
-                    let rgb = if coast < 0.038 {
-                        [197, 178, 127]
-                    } else if elev > 46 {
-                        [173, 174, 153]
-                    } else {
-                        [
-                            (135. - lush * 42. + fine * 12.) as u8,
-                            (146. - lush * 16. + fine * 16.) as u8,
-                            (89. - lush * 19. + fine * 10.) as u8,
-                        ]
-                    };
+                    let meadow = [
+                        135. - lush * 42. + fine * 12.,
+                        146. - lush * 16. + fine * 16.,
+                        89. - lush * 19. + fine * 10.,
+                    ];
+                    let rock = ((elev as f32 - 36.) / 18.).clamp(0., 1.);
+                    let beach = (1. - coast / 0.065).clamp(0., 1.);
+                    let rgb = std::array::from_fn(|i| {
+                        let upland = meadow[i] + ([173., 174., 153.][i] - meadow[i]) * rock;
+                        (upland + ([197., 178., 127.][i] - upland) * beach) as u8
+                    });
                     bounds
                         .get_or_insert(Area::point(x, y))
                         .include(Area::point(x, y));
@@ -252,11 +252,18 @@ pub struct Stroke {
 }
 
 pub enum Command {
+    Houses(
+        crate::building::Changes,
+        Vec<crate::houses::House>,
+        Vec<crate::houses::House>,
+        Option<Village>,
+    ),
     Build(crate::building::Changes, Option<Village>),
     Paint(Vec<(usize, Option<Edit>, Option<Edit>)>),
     Village(Village),
 }
 pub struct World {
+    pub houses: BTreeMap<u32, crate::houses::House>,
     pub build: crate::building::Construction,
     pub base: Arc<Base>,
     pub levels: Vec<Level>,
@@ -274,6 +281,7 @@ impl World {
             levels.push(Level { w, h, cells });
         }
         Self {
+            houses: BTreeMap::new(),
             build: Default::default(),
             base,
             levels,
@@ -513,7 +521,20 @@ impl World {
     }
     pub fn replay(&mut self, cmd: &Command, forward: bool) {
         match cmd {
-            Command::Build(changes, marker) => {
+            Command::Build(changes, marker) | Command::Houses(changes, _, _, marker) => {
+                if let Command::Houses(_, before, after, _) = cmd {
+                    let (remove, insert) = if forward {
+                        (before, after)
+                    } else {
+                        (after, before)
+                    };
+                    for h in remove {
+                        self.houses.remove(&h.id);
+                    }
+                    for h in insert {
+                        self.houses.insert(h.id, h.clone());
+                    }
+                }
                 self.build.replay(changes, forward);
                 if let Some(v) = marker {
                     if forward {

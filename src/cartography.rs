@@ -2,6 +2,7 @@ use crate::world::{Area, Level};
 use eframe::egui::{Color32, ColorImage};
 
 pub const SHORE_MARGIN: usize = 32;
+pub const RELIEF_RADIUS: usize = 4;
 
 // Propagate the coordinates of the closest shoreline in both directions.
 // Padding keeps coastlines continuous where art meets the edge of the world.
@@ -81,8 +82,13 @@ pub fn relief(l: &Level, a: Area) -> ColorImage {
                     cell.height as f32
                 }
             };
-            let gradient = ((z(1, 0) - z(-1, 0)) * 0.62 + (z(0, 1) - z(0, -1)) * 0.78) / 4.;
-            let shade = (gradient * 38.).clamp(-96., 74.);
+            // Sample several distances so a single integer height step does not draw a contour.
+            let gradient = |r: i32| {
+                ((z(r, 0) - z(-r, 0)) * 0.62 + (z(0, r) - z(0, -r)) * 0.78) / (4 * r) as f32
+            };
+            let shade = ((gradient(1) + gradient(2) * 2. + gradient(RELIEF_RADIUS as i32) * 3.)
+                * 5.2)
+                .clamp(-78., 65.);
             pixels.push(if shade > 0. {
                 Color32::from_rgba_unmultiplied(255, 235, 180, shade as u8)
             } else {

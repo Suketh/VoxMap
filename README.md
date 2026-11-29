@@ -2,16 +2,17 @@
 
 VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Rita en bergsrygg på kontinentkartan, zooma in på en by och lägg en väg fram till en enskild stuga. Kartvyn och den isometriska voxelvyn redigerar samma värld.
 
-**[Hämta VoxMap för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.1.0/VoxMap.exe)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
+**[Hämta VoxMap 0.2.0 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.2.0/VoxMap.exe)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
 
-![Byggvyn i Lindeby med tegelhus, skiffertak, mur och skog](assets/Lindeby-materialvy.png)
+![Lindeby i voxelvyn. Stugan längst fram har skiffertak och en guldpunkt vid dörren.](assets/Lindeby-stuga-voxel.png)
 
 ## Prova Lindeby på Windows
 
 1. Hämta och starta **VoxMap.exe**. Programmet öppnar Bellarias kontinentkarta. Kartunderlag och material ingår i programfilen.
-2. Välj **Ny värld → Byggexempel** för att öppna Lindeby. Välj **Bygg → Väg**, klicka på bygatan och sedan där den nya vägen ska sluta. Tryck **Esc** för att avsluta sträckan.
-3. Välj **Hus**, rotera stugan med **R** och klicka intill vägen. **Ctrl+Z** ångrar den senaste placeringen.
-4. Tryck **Ctrl+S** och välj en plats för din `.voxmap`-fil. Nästa gång återgår **Öppna** till den sparade vyn.
+2. Välj **Ny värld → Byggexempel**. Stugan med skiffertak längst fram i Lindeby är redan markerad. Guldpunkten visar mitten av tröskeln. Tryck **R** för att vrida huset ett kvarts varv och se att tröskeln ligger kvar.
+3. Dra stugan till en ledig tomt, eller välj **Flytta tröskeln** och klicka där dörren ska stå. Finjustera med piltangenterna. Varje tryck flyttar huset en byggcell, en sextondels terrängruta. En röd markering vid flytt betyder att huset inte ryms där.
+4. Välj **Tegel** eller **Skiffer**. Tryck **Tab** eller klicka på miniatyren för att se huset i den andra vyn. Använd **Markera** för att välja ett annat hus. [Se samma stuga i kartvyn](assets/Lindeby-stuga-karta.jpg)
+5. Välj **Hela kartan** för att se var byn ligger på kontinenten och **Visa huset** för att återvända till markeringen. **Ctrl+Z** ångrar en husändring. **Ctrl+S** sparar kartan med husets läge, riktning och material.
 
 Vill du börja med en egen kontinent, välj **Ny värld → Skapa landskap** och ange ett världsfrö. Den medföljande provkartan kan också öppnas i editorn. [Hämta Provkarta.voxmap](https://raw.githubusercontent.com/Suketh/VoxMap/main/assets/Provkarta.voxmap)
 
@@ -22,7 +23,7 @@ Välj **Bygg** i sidopanelen. Från kontinentvyn klickar du på platsen du vill 
 | Verktyg | Användning |
 | --- | --- |
 | Väg och mur | Klicka på startpunkten och på nästa punkt. Fortsätt för att lägga fler sammanhängande sträckor. Esc avslutar. Bredden styrs i byggceller. |
-| Hus och by | Välj takmaterial, rotera med R och klicka. Husverktyget har stuga och långhus. Byverktyget anlägger fem hus och en bygata som sedan kan redigeras ruta för ruta. |
+| Hus och by | Välj stuga eller långhus, välj takmaterial och tryck R för att vrida förhandsvisningen. Klicka där tröskeln ska stå. Byverktyget anlägger fem markerbara hus och en bygata som kan redigeras ruta för ruta. |
 | Träd och skog | Placera lövträd eller granar. Skogspenselns radie och trädavstånd styr utbredning och täthet. |
 | Byggblock och sudd | Forma egna detaljer med vald bredd, höjd, underkant och material. Sudd tar bort byggceller. Ett penseldrag motsvarar ett ångrasteg. |
 
@@ -38,7 +39,7 @@ Välj **Bygg** i sidopanelen. Från kontinentvyn klickar du på platsen du vill 
 4. Välj **By**, skriv ett namn och klicka på torr mark. Klicka senare på bynamnet i sidopanelen för att återvända dit.
 5. Välj **Spara** och ge kartan ett namn. **Öppna** återställer berg, sjöar, byar, vy och kameraposition från en `.voxmap`-fil.
 
-Minikartan visar det synliga utsnittet. Klicka eller dra där för att förflytta dig. **Hela kartan** ramar in kontinenten och **Närbild** zoomar in kring mitten. Höger musknapp eller mittenknappen panorerar även medan ett målarverktyg är valt.
+Minikartan visar det synliga utsnittet. Klicka eller dra där för att förflytta dig. **Hela kartan** ramar in kontinenten. I markeringsläget tar **Byggzoom** dig till en närbild kring mitten. I kartöversikten får namngivna byar en ortsmarkör och grupper av friliggande hus en hussymbol. I närbild framträder enskilda tak, skorstenar och vägar. Höger musknapp eller mittenknappen panorerar även medan ett målarverktyg är valt.
 
 Under **Kartlager** ovanför kartvyn kan du växla kustvatten, höjdrelief, ortsmarkörer och havsrutnät. I voxelvyn syns material som tegel, skiffer, timmer och grus när du zoomar in. Ljuset visar takens lutning och var träd och byggnader skuggar marken. Texturerna är framtagna för VoxMap och ingår i programmet.
 
@@ -46,7 +47,8 @@ Under **Kartlager** ovanför kartvyn kan du växla kustvatten, höjdrelief, orts
 | --- | --- |
 | 1 / 2 / 3 / 4 | Panorera / berg / sjö / by |
 | Tab / Home | Växla vy / hela kartan |
-| B / R / Esc | Växla byggläge / rotera hus eller by / avsluta väg eller mur |
+| V / piltangenter | Markera hus / flytta markerat hus en byggcell |
+| B / R / Esc | Växla byggläge / rotera hus eller by 90° / avsluta väg, mur eller pågående husflytt |
 | Ctrl+Z / Ctrl+Y | Ångra / gör om |
 | Ctrl+S / Ctrl+Skift+S / Ctrl+O | Spara / spara som / öppna |
 
@@ -56,7 +58,7 @@ Bellarias originalbild är 8 192 × 7 832 pixlar. Terrängen har 2 048 × 1 958 
 
 Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efter zoom och bygger geometrin för kartutsnittet på skärmen. Bygglagret använder minne för placerade detaljer och deras översiktsnivåer. Kartvyn visar samma bygglager ovanpå kartunderlaget.
 
-En `.voxmap` är en JSON-fil. Den hänvisar till Bellaria eller till generatorn och ett världsfrö. Den lagrar terrängändringar, bynamn, byggceller och kamera. Editorn läser formatversion 1 och 2 och skriver version 2. Välj **Spara som** om du öppnar en äldre karta och vill behålla originalfilen.
+En `.voxmap` är en JSON-fil. Den hänvisar till Bellaria eller till generatorn och ett världsfrö. Version 3 lagrar terrängändringar, bynamn, kamera och husens byggceller, trösklar och underliggande vägceller. Editorn öppnar också version 1 och 2. Vid öppning av en äldre karta söker den efter stugor och långhus som följer de gamla mallarna. Friare handbyggen kan fortsätta redigeras cell för cell. Välj **Spara som** för att behålla den äldre filen.
 
 ## Bygga från källkod
 
@@ -75,7 +77,8 @@ Utelämna `-- --byggexempel` för att starta på Bellaria. För att bygga en fri
 | För att ändra | Börja här |
 | --- | --- |
 | Grundterräng, berg, sjöar och frögenerering | [world.rs](src/world.rs) |
-| Hus, byar, vägar, skog och byggcellernas detaljnivåer | [building.rs](src/building.rs). [example.rs](src/example.rs) bygger Lindeby med samma verktyg som editorn. |
+| Husens trösklar, flytt, rotation och äldre husmallar | [houses.rs](src/houses.rs). [house_ui.rs](src/editor/house_ui.rs) hanterar markering och förhandsvisning. |
+| Husmallar, byar, vägar, skog och byggcellernas detaljnivåer | [building.rs](src/building.rs). [example.rs](src/example.rs) bygger Lindeby med samma verktyg som editorn. |
 | Voxelgrafik och hur pekaren träffar mark och tak | [terrain.rs](src/terrain.rs), [materials.rs](src/materials.rs) och kameran i [view.rs](src/view.rs) |
 | Kartlager och Bellarias högupplösta bildrutor | [cartography.rs](src/cartography.rs), [detail.rs](src/detail.rs) och [build.rs](build.rs) |
 | Gränssnitt, inmatning och ångra | [editor.rs](src/editor.rs) och [build_ui.rs](src/editor/build_ui.rs) |

@@ -110,6 +110,15 @@ impl Editor {
     }
 
     pub(super) fn snap_at(&self, rect: Rect, pos: Pos2) -> Spot {
+        if self.build_settings.brush == Brush::House {
+            let p = crate::terrain::pick_ground(self.camera, rect, pos, &self.world);
+            let step = self.build_settings.snap;
+            let snap = |v: f32| (v * 16. / step as f32).round() as i32 * step;
+            return crate::houses::House::stamp_center(
+                (snap(p.x), snap(p.y)),
+                self.build_settings.turn,
+            );
+        }
         let (hit, _) = self.camera.pick(rect, pos, &self.world);
         building::snapped(hit.x, hit.y, self.build_settings.snap)
     }
@@ -148,14 +157,17 @@ impl Editor {
         if s.brush.line() {
             self.line_start = Some(p);
         }
-        let changes = self.world.build.apply(plan);
-        if !changes.is_empty() || marker.is_some() {
+        if !plan.is_empty() || marker.is_some() {
             self.mesh = None;
             if marker.is_some() {
                 self.village_name.clear();
             }
             self.status = format!("{} · klar", s.brush.label());
-            self.record(Command::Build(changes, marker));
+            let cmd = self.world.place_stamp(s, p, plan, marker);
+            if matches!(&cmd,Command::Build(changes,None) if changes.is_empty()) {
+                return;
+            }
+            self.record(cmd);
         }
     }
     fn build_dab(&mut self, at: Spot) {
@@ -292,7 +304,20 @@ impl Editor {
         }
         let result = building::design(&self.world, &self.build_settings, spot, self.line_start);
         match result {
-            Ok(plan) => crate::terrain::ghost(p, r, self.camera, &self.world, &plan),
+            Ok(plan) => {
+                crate::terrain::ghost(p, r, self.camera, &self.world, &plan);
+                if self.build_settings.brush == Brush::House {
+                    let h = crate::houses::layout(&self.build_settings, spot)
+                        .pop()
+                        .unwrap();
+                    p.circle(
+                        self.ground_anchor(r, h.door),
+                        3.8,
+                        GOLD,
+                        Stroke::new(1.2_f32, PANEL),
+                    );
+                }
+            }
             Err(_) => {
                 p.circle_stroke(screen, 8., Stroke::new(2_f32, Color32::LIGHT_RED));
                 p.line_segment(
@@ -356,6 +381,14 @@ impl Editor {
             self.world = world;
             self.walker = None;
             self.first_person = false;
+            self.house_preview = None;
+            self.selected_house = if example {
+                self.world.houses.last_key_value().map(|(&id, _)| id)
+            } else {
+                None
+            };
+            self.moving_house = false;
+            self.house_drag = None;
             self.atlas = Atlas::new(ctx, &self.world);
             self.detail = Default::default();
             self.camera = cam;
@@ -366,7 +399,7 @@ impl Editor {
             self.redo.clear();
             self.line_start = None;
             self.village_name.clear();
-            self.tool = if example { Tool::Build } else { Tool::Pan };
+            self.tool = if example { Tool::Select } else { Tool::Pan };
             self.revision = if generate {
                 self.serial += 1;
                 self.serial

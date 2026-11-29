@@ -44,6 +44,12 @@ impl Mapping {
             size: vec2(1., 1.),
         }
     }
+    /// Moves material-atlas coordinates of a mesh built for the material atlas alone.
+    pub fn rescale(&self, mesh: &mut egui::Mesh) {
+        for v in &mut mesh.vertices {
+            v.uv = pos2(v.uv.x * self.material.x, v.uv.y * self.material.y);
+        }
+    }
     pub fn drapes(&self) -> bool {
         self.region.is_some()
     }

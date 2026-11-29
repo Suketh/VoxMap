@@ -1,4 +1,5 @@
 mod build_ui;
+mod house_ui;
 use crate::{
     building::{self, Brush, Settings, Spot},
     firstperson::{self, Walker},
@@ -25,6 +26,7 @@ enum Tool {
     Village,
     Figure,
     Build,
+    Select,
 }
 impl Tool {
     fn label(self) -> &'static str {
@@ -35,6 +37,7 @@ impl Tool {
             Self::Village => "By",
             Self::Figure => "Gubbe",
             Self::Build => "Bygg",
+            Self::Select => "Markera hus",
         }
     }
 }
@@ -47,8 +50,11 @@ struct Gesture {
 #[derive(Clone, Copy)]
 struct Motion {
     start: f64,
-    /// Ground point held at the centre of the view while the camera moves.
+    /// Ground point held at `anchor` on screen while the camera moves.
     focus: Pos2,
+    /// Height of the held point; a wall hit is lower than the roof above it.
+    z: f32,
+    anchor: Pos2,
     turn: (f32, f32),
     blend: (f32, f32),
 }
@@ -60,6 +66,10 @@ struct Entry {
 }
 
 pub struct Editor {
+    house_preview: Option<house_ui::Preview>,
+    selected_house: Option<u32>,
+    moving_house: bool,
+    house_drag: Option<egui::Vec2>,
     build_settings: Settings,
     show_build_grid: bool,
     show_grid: bool,
@@ -144,6 +154,14 @@ impl Editor {
         let atlas = Atlas::new(ctx, &world);
         Self {
             drape: crate::drape::Drape::new(ctx),
+            house_preview: None,
+            selected_house: if example {
+                world.houses.last_key_value().map(|(&id, _)| id)
+            } else {
+                None
+            },
+            moving_house: false,
+            house_drag: None,
             build_settings: Settings::default(),
             show_build_grid: false,
             show_grid: false,
@@ -159,7 +177,7 @@ impl Editor {
             camera,
             fit,
             canvas: Rect::NOTHING,
-            tool: if example { Tool::Build } else { Tool::Pan },
+            tool: if example { Tool::Select } else { Tool::Pan },
             radius: 14.,
             strength: 18,
             village_name: String::new(),
@@ -228,6 +246,11 @@ impl Editor {
         };
         if let Some(e) = entry {
             self.world.replay(&e.cmd, forward);
+            if self.selected_house.is_some() && self.selection().is_none() {
+                self.selected_house = None;
+            }
+            self.moving_house = false;
+            self.house_drag = None;
             self.mesh = None;
             self.line_start = None;
             self.revision = if forward { e.after } else { e.before };
@@ -322,6 +345,10 @@ impl Editor {
                 self.world = world;
                 self.walker = None;
                 self.first_person = false;
+                self.house_preview = None;
+                self.selected_house = None;
+                self.moving_house = false;
+                self.house_drag = None;
                 self.camera = cam;
                 self.fit = false;
                 self.path = Some(path);
@@ -338,6 +365,8 @@ impl Editor {
     fn change_tool(&mut self, t: Tool) {
         self.finish();
         self.first_person = false;
+        self.moving_house = false;
+        self.house_drag = None;
         self.line_start = None;
         if t == Tool::Build
             && self.tool != Tool::Build
@@ -351,21 +380,37 @@ impl Editor {
     /// Tips between map and voxel view. The view animates; the point at the centre stays.
     fn toggle(&mut self) {
         self.finish();
+        self.house_drag = None;
         if !self.canvas.is_positive() {
             return;
         }
+        // A selected house stays where it is on screen; otherwise the centre of the view.
+        let r = self.canvas;
+        let house = self
+            .selection()
+            .filter(|_| self.tool == Tool::Select)
+            .map(|h| {
+                let (x, y) = building::center(h.center());
+                pos2(x, y)
+            })
+            .and_then(|focus| {
+                let z = self.camera.display_height(focus, &self.world);
+                let at = self.camera.project(r, focus.x, focus.y, z);
+                r.contains(at).then_some((at, focus))
+            });
         let blend = self.camera.blend;
         let to_voxel = !self.camera.voxel || self.motion.is_some_and(|m| m.blend.1 == 0.);
         if to_voxel && !self.camera.voxel {
-            let (p, _) = self
-                .camera
-                .pick(self.canvas, self.canvas.center(), &self.world);
+            let hold = house
+                .unwrap_or_else(|| (r.center(), self.camera.pick(r, r.center(), &self.world).0));
             self.camera.voxel = true;
             self.camera.blend = 0.;
-            self.camera.pin(self.canvas, self.canvas.center(), p, 0.);
-            self.animate(self.camera.turn, (0., 1.));
+            self.camera.pin(r, hold.0, hold.1, 0.);
+            self.motion = None;
+            self.animate(self.camera.turn, (0., 1.), Some(hold));
         } else {
-            self.animate(self.camera.turn, (blend, if to_voxel { 1. } else { 0. }));
+            let target = if to_voxel { 1. } else { 0. };
+            self.animate(self.camera.turn, (blend, target), house);
         }
     }
     /// Turns the voxel view to the heading `target` (degrees).
@@ -374,17 +419,34 @@ impl Editor {
             return;
         }
         let blend = self.motion.map_or(1., |m| m.blend.1);
-        self.animate(target, (self.camera.blend, blend));
+        self.animate(target, (self.camera.blend, blend), None);
     }
-    fn animate(&mut self, turn: f32, blend: (f32, f32)) {
+    /// Starts a camera motion holding the ground point `hold.1` at screen point `hold.0`;
+    /// by default whatever is at the centre (or what a running motion already holds).
+    fn animate(&mut self, turn: f32, blend: (f32, f32), hold: Option<(Pos2, Pos2)>) {
         let r = self.canvas;
-        let focus = match self.motion {
-            Some(m) => m.focus,
-            None => self.camera.pick(r, r.center(), &self.world).0,
+        let (anchor, focus, z) = match (hold, self.motion) {
+            (Some((anchor, focus)), _) => (
+                anchor,
+                focus,
+                self.camera.display_height(focus, &self.world),
+            ),
+            (None, Some(m)) => (m.anchor, m.focus, m.z),
+            (None, None) => {
+                let (focus, z) = self.camera.pick(r, r.center(), &self.world);
+                let z = if self.camera.voxel && self.camera.relief() > 1e-4 {
+                    z
+                } else {
+                    self.camera.display_height(focus, &self.world)
+                };
+                (r.center(), focus, z)
+            }
         };
         self.motion = Some(Motion {
             start: f64::NAN,
             focus,
+            z,
+            anchor,
             turn: (self.camera.turn, turn),
             blend,
         });
@@ -416,8 +478,7 @@ impl Editor {
         } else {
             ctx.request_repaint();
         }
-        let z = self.camera.display_height(focus, &self.world);
-        self.camera.pin(r, r.center(), focus, z);
+        self.camera.pin(r, m.anchor, focus, m.z);
         self.camera.clamp(&self.world);
     }
     fn zoom(&mut self, r: Rect, screen: Pos2, scale: f32) {
@@ -482,6 +543,37 @@ impl Editor {
                 self.turn_view(base + 90.);
             }
         }
+        if key(Key::V) {
+            self.change_tool(Tool::Select);
+        }
+        if self.tool == Tool::Select {
+            if key(Key::Escape) {
+                if self.moving_house || self.house_drag.is_some() {
+                    self.moving_house = false;
+                    self.house_drag = None;
+                } else {
+                    self.selected_house = None;
+                }
+            }
+            if let Some(h) = self.selection().cloned() {
+                if key(Key::R) {
+                    self.commit_house(h.door, h.turn + 1, h.slate);
+                }
+                let sx = i32::from(key(Key::ArrowRight)) - i32::from(key(Key::ArrowLeft));
+                let sy = i32::from(key(Key::ArrowDown)) - i32::from(key(Key::ArrowUp));
+                // Arrows follow the screen, also when the voxel view is turned.
+                let (c, s) = if self.camera.voxel {
+                    let q = (self.camera.heading() / 90.).round() as i32;
+                    [(1, 0), (0, 1), (-1, 0), (0, -1)][q.rem_euclid(4) as usize]
+                } else {
+                    (1, 0)
+                };
+                let (dx, dy) = (sx * c + sy * s, -sx * s + sy * c);
+                if dx != 0 || dy != 0 {
+                    self.commit_house((h.door.0 + dx, h.door.1 + dy), h.turn, h.slate);
+                }
+            }
+        }
         if key(Key::B) {
             self.change_tool(if self.tool == Tool::Build {
                 Tool::Pan
@@ -539,7 +631,10 @@ impl Editor {
                         .and_then(|p| p.file_stem())
                         .and_then(|n| n.to_str())
                         .unwrap_or(if self.world.base.seed.is_some() {
-                            "Nytt landskap"
+                            self.world
+                                .villages
+                                .first()
+                                .map_or("Nytt landskap", |v| v.name.as_str())
                         } else {
                             "Bellaria"
                         });
@@ -646,16 +741,18 @@ impl Editor {
                 heading(ui,"Navigator"); self.navigator(ui);
                 ui.horizontal(|ui| {
                     if ui.button("Hela kartan").on_hover_text("Home").clicked() {self.fit=true;}
-                    if ui.button(if self.tool==Tool::Build{"Byggzoom"}else{"Närbild"}).on_hover_text("Zooma in på kartans mitt").clicked() && self.canvas.is_positive() {
-                        if self.tool==Tool::Build{self.build_zoom(self.canvas,self.canvas.center());}else{self.zoom(self.canvas,self.canvas.center(),8.);}
+                    let local=matches!(self.tool,Tool::Build|Tool::Select);
+                    if ui.button(if local{"Byggzoom"}else{"Närbild"}).on_hover_text("Zooma in på kartans mitt").clicked() && self.canvas.is_positive() {
+                        if local{self.build_zoom(self.canvas,self.canvas.center());}else{self.zoom(self.canvas,self.canvas.center(),8.);}
                     }
                 });
                 ui.add_space(4.);ui.separator();
                 ui.horizontal(|ui|{
-                    if ui.selectable_label(self.tool!=Tool::Build,"Terräng").clicked(){self.change_tool(Tool::Pan);}
+                    if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select),"Terräng").clicked(){self.change_tool(Tool::Pan);}
                     if ui.selectable_label(self.tool==Tool::Build,"Bygg").on_hover_text("Byggläge (B)").clicked(){self.change_tool(Tool::Build);}
+                    if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera hus (V)").clicked(){self.change_tool(Tool::Select);}
                 });
-                if self.tool==Tool::Build{self.building_panel(ui);}else{
+                if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
                 for (tool,k) in [(Tool::Pan,"1"),(Tool::Mountain,"2"),(Tool::Lake,"3"),(Tool::Village,"4"),(Tool::Figure,"5")] {
                     if tool_button(ui,tool,k,self.tool==tool) { self.change_tool(tool); }
                 }
@@ -680,7 +777,7 @@ impl Editor {
                         heading(ui,"Gubbe");
                         ui.label(RichText::new("Klicka där gubben ska stå. Vyn växlar till förstapersonsvy och gubben tittar åt samma håll som kartan.").color(MUTED));
                     }
-                    Tool::Build=>{}
+                    Tool::Build|Tool::Select=>{}
                 }
                 }
                 if self.walker.is_some() {
@@ -899,9 +996,9 @@ impl Editor {
                             };
                             match building::design(&self.world, &s, spot, None) {
                                 Ok(plan) => {
-                                    let changes = self.world.build.apply(plan);
+                                    let cmd = self.world.place_stamp(&s, spot, plan, Some(village));
                                     self.mesh = None;
-                                    self.record(Command::Build(changes, Some(village)));
+                                    self.record(cmd);
                                     self.status = "Byn placerades.".into();
                                 }
                                 Err(_) => {
@@ -923,6 +1020,9 @@ impl Editor {
         if self.tool == Tool::Build && self.new_seed.is_none() {
             self.build_input(r, &response, ctx, translating);
         }
+        if self.tool == Tool::Select && !translating && self.new_seed.is_none() {
+            self.house_input(r, &response);
+        }
         if matches!(self.tool, Tool::Mountain | Tool::Lake)
             && !translating
             && !space
@@ -943,32 +1043,8 @@ impl Editor {
             let edits = self.revision ^ (self.world.edits.len() as u64).rotate_left(40);
             self.drape
                 .ensure(ui.ctx(), &self.world, self.camera, r, edits);
-            let fresh = self
-                .mesh
-                .as_ref()
-                .is_some_and(|(rect, c, generation, drape, _)| {
-                    *rect == r
-                        && c.center == self.camera.center
-                        && c.scale == self.camera.scale
-                        && c.turn == self.camera.turn
-                        && c.blend == self.camera.blend
-                        && *generation == self.world.build.generation
-                        && *drape == self.drape.version
-                });
-            if !fresh {
-                let mapping = self.drape.mapping();
-                let mut geometry = view::voxel_mesh(r, self.camera, &self.world, &mapping);
-                geometry.texture_id = self.drape.id();
-                self.mesh = Some((
-                    r,
-                    self.camera,
-                    self.world.build.generation,
-                    self.drape.version,
-                    Arc::new(geometry),
-                ));
-            }
-            p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().4.clone()));
-        } else {
+        }
+        if !self.camera.voxel {
             view::map(&p, r, self.camera, &self.world, &self.atlas);
             if self.world.base.seed.is_none() {
                 self.detail
@@ -996,12 +1072,46 @@ impl Editor {
                     );
                 }
             }
-            crate::terrain::map_objects(&p, r, self.camera, &self.world);
         }
+        let fresh = self
+            .mesh
+            .as_ref()
+            .is_some_and(|(rect, c, generation, drape, _)| {
+                *rect == r
+                    && c.voxel == self.camera.voxel
+                    && c.center == self.camera.center
+                    && c.scale == self.camera.scale
+                    && c.turn == self.camera.turn
+                    && c.blend == self.camera.blend
+                    && *generation == self.world.build.generation
+                    && *drape == self.drape.version
+            });
+        if !fresh {
+            let mapping = self.drape.mapping();
+            let mut geometry = if self.camera.voxel {
+                view::voxel_mesh(r, self.camera, &self.world, &mapping)
+            } else {
+                let mut flat = crate::terrain::map_mesh(r, self.camera, &self.world);
+                mapping.rescale(&mut flat);
+                flat
+            };
+            geometry.texture_id = self.drape.id();
+            self.mesh = Some((
+                r,
+                self.camera,
+                self.world.build.generation,
+                self.drape.version,
+                Arc::new(geometry),
+            ));
+        }
+        p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().4.clone()));
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
         }
         self.figure_marker(&p, r);
+        if self.tool == Tool::Select {
+            self.house_overlay(&p, r, point);
+        }
         if let Some(screen) = point {
             if self.tool == Tool::Build && !translating {
                 self.build_cursor(&p, r, screen);
@@ -1193,6 +1303,9 @@ impl Editor {
         self.hovered = None;
     }
     fn markers(&self, p: &Painter, r: Rect) {
+        if !self.camera.voxel && self.camera.scale < 12. {
+            self.homesteads(p, r);
+        }
         let mut occupied = Vec::<Rect>::new();
         let ivory = Color32::from_rgb(255, 235, 191);
         let ink = Color32::from_rgb(43, 48, 48);
@@ -1204,7 +1317,7 @@ impl Editor {
             if !r.expand(8.).contains(at) {
                 continue;
             }
-            if self.tool == Tool::Build
+            if matches!(self.tool, Tool::Build | Tool::Select)
                 && self.camera.scale >= 32.
                 && !p
                     .ctx()
@@ -1351,7 +1464,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
             path(&[(-8., 0.), (0., -7.), (8., 0.)]);
             path(&[(-5., -1.), (-5., 6.), (5., 6.), (5., -1.)]);
         }
-        Tool::Build => {}
+        Tool::Build | Tool::Select => {}
         Tool::Figure => {
             p.circle_stroke(icon + vec2(0., -6.), 2.6, line);
             path(&[(0., -3.), (0., 3.)]);
@@ -1389,9 +1502,119 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lindeby_inspector_rotates_retiles_and_drags_in_both_views() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, Some("--byggexempel".into()));
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1300., 820.));
+        let mut time = 0.;
+        let mut frame = |ed: &mut Editor, events: Vec<egui::Event>| {
+            time += 0.1;
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    ed.shortcuts(ctx);
+                    ed.sidebar(ctx);
+                    egui::CentralPanel::default().show(ctx, |ui| ed.canvas(ui));
+                },
+            )
+            .shapes
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: Default::default(),
+        };
+        let label = |shapes: &[egui::epaint::ClippedShape], name: &str, sidebar: bool| {
+            shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t)
+                        if t.galley.job.text == name && (t.pos.x < 232.) == sidebar =>
+                    {
+                        Some(Rect::from_min_size(t.pos, t.galley.size()).center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Knappen {name} saknas"))
+        };
+        frame(&mut ed, vec![]);
+        let mut shapes = frame(&mut ed, vec![]);
+        let id = ed.selected_house.unwrap();
+        let original = ed.world.houses[&id].clone();
+        for name in ["Rotera 90° (R)", "Tegel", "Kartvy"] {
+            let at = label(&shapes, name, name != "Kartvy");
+            frame(
+                &mut ed,
+                vec![egui::Event::PointerMoved(at), button(at, true)],
+            );
+            frame(&mut ed, vec![button(at, false)]);
+            shapes = frame(&mut ed, vec![]);
+        }
+        // Switching views animates for MOTION_SECONDS.
+        for _ in 0..6 {
+            shapes = frame(&mut ed, vec![]);
+        }
+        assert!(!ed.camera.voxel);
+        assert_eq!(ed.world.houses[&id].turn, (original.turn + 1) % 4);
+        assert_eq!(ed.world.houses[&id].door, original.door);
+        assert!(!ed.world.houses[&id].slate);
+        for voxel in [false, true] {
+            if voxel {
+                let at = label(&shapes, "Voxelvy", false);
+                frame(
+                    &mut ed,
+                    vec![egui::Event::PointerMoved(at), button(at, true)],
+                );
+                frame(&mut ed, vec![button(at, false)]);
+                for _ in 0..6 {
+                    frame(&mut ed, vec![]);
+                }
+            }
+            assert_eq!(ed.camera.voxel, voxel);
+            ed.selected_house = None;
+            let h = ed.world.houses[&id].clone();
+            let (x, y) = building::center(h.center());
+            let at = ed.camera.project(
+                ed.canvas,
+                x,
+                y,
+                ed.camera.display_height(pos2(x, y), &ed.world),
+            );
+            frame(
+                &mut ed,
+                vec![egui::Event::PointerMoved(at), button(at, true)],
+            );
+            frame(&mut ed, vec![button(at, false)]);
+            assert_eq!(ed.selected_house, Some(id));
+            let door = (h.door.0 + 2, h.door.1 + 4);
+            let delta = ed.ground_anchor(ed.canvas, door) - ed.ground_anchor(ed.canvas, h.door);
+            let count = ed.undo.len();
+            frame(
+                &mut ed,
+                vec![egui::Event::PointerMoved(at), button(at, true)],
+            );
+            frame(&mut ed, vec![egui::Event::PointerMoved(at + delta)]);
+            frame(&mut ed, vec![button(at + delta, false)]);
+            assert_eq!(ed.world.houses[&id].door, door, "drag in voxel={voxel}");
+            assert_eq!(ed.undo.len(), count + 1);
+            ed.history(false);
+            assert_eq!(ed.world.houses[&id].door, h.door);
+            ed.history(true);
+            shapes = frame(&mut ed, vec![]);
+        }
+    }
+
+    #[test]
     fn road_clicks_through_voxel_canvas_can_be_undone_and_reopened() {
         let ctx = egui::Context::default();
         let mut ed = Editor::new(&ctx, Some("--byggexempel".into()));
+        ed.change_tool(Tool::Build);
         ed.build_settings.brush = Brush::Road;
         ed.build_settings.width = 1;
         ed.camera.center = [490., 370.];
@@ -1587,12 +1810,16 @@ mod tests {
             "mellanlägen: {blends:?}"
         );
         assert!(blends.windows(2).all(|w| w[0] <= w[1]));
+        let (seen, height) = ed.camera.pick(r, r.center(), &ed.world);
         frame(&mut ed, press(egui::Key::Q));
         for _ in 0..14 {
             frame(&mut ed, vec![]);
         }
         assert!((ed.camera.turn - (view::SKEW - 90.).rem_euclid(360.)).abs() < 1e-3);
-        let off = centred(&ed, focus);
+        let off = ed
+            .camera
+            .project(r, seen.x, seen.y, height)
+            .distance(r.center());
         assert!(off < 1., "vridningen sker runt mitten: {off} px");
         // Back on the map, whatever was seen at the centre stays there.
         let seen = ed.camera.pick(r, r.center(), &ed.world).0;
