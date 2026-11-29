@@ -172,11 +172,12 @@ impl Atlas {
     }
     pub fn update(&mut self, world: &World, a: Area) {
         let l = &world.levels[1];
+        let radius = crate::cartography::RELIEF_RADIUS;
         let area = Area {
-            x0: (a.x0 / 2).saturating_sub(1),
-            y0: (a.y0 / 2).saturating_sub(1),
-            x1: (a.x1.div_ceil(2) + 1).min(l.w),
-            y1: (a.y1.div_ceil(2) + 1).min(l.h),
+            x0: (a.x0 / 2).saturating_sub(radius),
+            y0: (a.y0 / 2).saturating_sub(radius),
+            x1: (a.x1.div_ceil(2) + radius).min(l.w),
+            y1: (a.y1.div_ceil(2) + radius).min(l.h),
         };
         self.relief.set_partial(
             [area.x0, area.y0],

@@ -17,7 +17,7 @@ pub fn village() -> (World, Camera) {
     let apply = |w: &mut World, s: &Settings, x, y, a: Option<(i32, i32)>| {
         let plan = building::design(w, s, at(x, y), a.map(|(xx, yy)| at(xx, yy)))
             .expect("Byggexemplets mark");
-        w.build.apply(plan);
+        w.place_stamp(s, at(x, y), plan, None);
     };
     apply(&mut w, &s, 0, 0, None);
     let marker = building::village_name(&w, p, "Lindeby");
@@ -45,9 +45,10 @@ pub fn village() -> (World, Camera) {
         apply(&mut w, &s, b.0, b.1, Some(a));
     }
     s.brush = Brush::House;
-    s.turn = 1;
+    s.turn = 0;
     s.slate = true;
-    apply(&mut w, &s, 34, 30, None);
+    // Leave room for rotating the demonstration cottage around its front door.
+    apply(&mut w, &s, 31, 41, None);
     s.brush = Brush::Forest;
     s.radius = 23;
     s.spacing = 15;
@@ -55,14 +56,14 @@ pub fn village() -> (World, Camera) {
         (-51, -39, true),
         (47, -39, true),
         (-45, 31, false),
-        (64, 21, false),
+        (70, 18, false),
     ] {
         s.pine = pine;
         apply(&mut w, &s, x, y, None);
     }
     s.brush = Brush::Tree;
     s.pine = false;
-    for (x, y) in [(-32, 16), (0, 21), (47, 6)] {
+    for (x, y) in [(-37, 17), (-2, 29), (47, 6)] {
         apply(&mut w, &s, x, y, None);
     }
     let mut cam = Camera {

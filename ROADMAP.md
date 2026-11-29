@@ -1,14 +1,14 @@
 # Roadmap för VoxMap
 
-Målet är att en spelledare ska kunna forma en hel kontinent och sedan bygga en trovärdig plats på samma karta. Vi föreslår att arbetet börjar i byn, där det i dag är lätt att lägga till en stuga men svårt att flytta den efteråt.
+Målet är att en spelledare ska kunna forma en hel kontinent och sedan bygga en trovärdig plats på samma karta. Lindeby är vår provplats. Där kan en medutvecklare följa samma hus från ortsmarkeringen på kontinenten till en enskild byggcell vid dörren.
 
-## Utgångsläge i v0.1.0
+## Utgångsläge i v0.2.0
 
 | Område | Går att prova i utgåvan |
 | --- | --- |
 | Kontinent | Öppna Bellaria eller generera ett landskap från ett frö. Måla berg och sjöar, sätt ut byar och växla kartlager. |
-| Närbild | Öppna Lindeby och redigera hus, vägar, murar, träd och skog. Varje terrängruta rymmer 16 × 16 byggceller. |
-| Projektfiler | Spara och öppna lokala kartor, återvänd till kamerans läge och läs äldre projekt i formatversion 1. |
+| Närbild | Markera en stuga i båda vyerna, dra den, finjustera en byggcell i taget, vrid runt tröskeln och byt takmaterial. Växla mellan byns kartbild och voxelvy med Tab. |
+| Projektfiler | Formatversion 3 sparar husets identitet och vägcellerna under det. Formatversion 1 och 2 går att öppna. Igenkända äldre husmallar går att flytta som hus. |
 
 En byggcell rymmer i dag en stapel med underkant och två materialskikt. Det påverkar vilka konstruktioner som går att beskriva, exempelvis ett gångbart brospann ovanför en separat byggd yta. [README och provkarta](README.md) · [Byggmodell](src/building.rs)
 
@@ -16,10 +16,31 @@ En byggcell rymmer i dag en stapel med underkant och två materialskikt. Det på
 
 | Prioritet | Vad användaren ska kunna göra | Så kan en medutvecklare visa att det fungerar |
 | --- | --- | --- |
-| 1. Redigera en byggnad i efterhand | Markera ett befintligt hus, flytta det eller vrid det medan grannhus och väg ligger kvar. | Flytta en stuga i Lindeby, ångra i ett steg, gör om och öppna den sparade kartan igen. Prova även med äldre kartor där husen bara är sparade som byggceller. |
+| 1. Låt en tillbyggnad följa huset | Knyt en egen farstukvist utanför husets nuvarande grund till stugan. Grannens mur och bygatan ska ligga kvar när huset flyttas. | Bygg två trappsteg utanför dörren, välj vilka celler som hör till huset, rotera och ångra. Spara, öppna igen och kontrollera i båda vyerna. |
 | 2. Behålla flytet i stora världar | Zooma från en kontinent till en tät by och dra en lång väg med följsam förhandsvisning. | Mät bildtid och minnesanvändning vid samma kameraåkning i Bellaria, Lindeby och en tät skog. Jämför före och efter på samma dator. Välj vilka delar av renderingen som ska optimeras utifrån mätningen. |
 | 3. Skapa eget kartunderlag och egna biomer | Hämta in en egen kontinentbild, ange kustlinjen och måla exempelvis skog, myr och öppet gräsland över större områden. | Skapa ett projekt från en liten PNG och måla två biomer intill varandra. Öppna projektet på en annan dator och kontrollera kust, material och övergången mellan biomer i båda vyerna. |
 | 4. Bygga över och under samma plats | Lägg ett brospann över en väg eller ett vattendrag och redigera de två nivåerna var för sig. | Prova en modell med flera höjdintervall per byggcell. Kontrollera träffyta, ångra och återöppning för både bron och en karta från v0.1.0 innan sparformatet ändras. |
+
+## Idéer från Wonderdraft att prova i Lindeby
+
+Wonderdraft låter användaren välja och finjustera placerade symboler, rita vägar med ett fåtal punkter och måla grupper av träd. Verktygspanelen visar inställningar för det aktuella verktyget. För VoxMap kan vi prova samma arbetsflöden med byggnader och terräng som går att redigera i båda vyerna. [Wonderdrafts snabbguide](https://github.com/Megasploot/Wonderdraft/wiki/Quick-Guide) · [Verktyg och genvägar](https://github.com/Megasploot/Wonderdraft/wiki/Shortcuts) · [Penslar och kartteman](https://wonderdraft.net/)
+
+| Försök | Vad vi kan prova i VoxMap |
+| --- | --- |
+| Välj en stuga på kartan | Finns i v0.2.0. Kontur, tröskelmarkering och materialpanel går att prova i Lindeby. Flytta stugan en byggcell och ångra för att se hur bygatan återställs. |
+| Rita vägen genom byn | Lägg tre punkter mellan byporten och torget. Dra mittpunkten åt sidan och prova två bredder. Kontrollera att kurvan går att följa både som linje på regionkartan och som grusväg mellan husen. |
+| Måla en skog och öppna en glänta | Prova en visuell palett med exempel på granskog och blandad lövskog. Måla skogsbrynet i kartvyn och flytta sedan ett enskilt träd i voxelvyn. Spara och öppna kartan och kontrollera att gläntan finns kvar. |
+| Känn igen samma skog från båda vyerna | Prova ett skogstema med mörkare barrskog och ljusare lövskog. Låt kartvyns ytfärg och voxelvyns trädkronor hämta sina färger från samma palett. Visa en miniatyr från VoxMaps egen rendering i penselväljaren. Jämför samma skogsbryn på tre zoomnivåer. |
+
+Varje placerad stuga och varje långhus har nu en egen identitet. En ändring i husets befintliga byggceller följer med när det flyttas. Nästa försök är att låta användaren välja celler i en tillbyggnad eller i ett äldre handbygge, särskilt där hus och mur delar kant. [Husmodell](src/houses.rs) · [Sparformat](src/project.rs)
+
+För vägförsöket kan vi spara vägens mittlinje, bredd och material. Regionkartan kan rita mittlinjen direkt. I byggvyn kan samma linje ge vägen dess bredd och grusyta i de byggceller som berörs. Då går det också att ändra en krök utan att lägga om hela sträckan för hand. [Dagens vägverktyg](src/building.rs) · [Kart- och voxelrendering](src/terrain.rs)
+
+### Samma hus i två skalor
+
+I ett Wonderdraft-paket förekommer samma hus i tre färgvarianter med gemensam placeringspunkt. I VoxMap 0.2.0 har Lindebys egen stuga motsvarande fästpunkt mitt på tröskeln. Miniatyren visar huset i den andra vyn med valt takmaterial. Ett jämförelseprov för kommande grafikändringar är att växla mellan tegel och skiffer, vrida stugan fyra kvartsvarv och sedan zooma ut till ortsmarkeringen. [Prova Lindeby](README.md#prova-lindeby-på-windows)
+
+Skogspaketet Treeblock har separata bildvarianter för mitt och kanter. I en VoxMap-pensel kan avståndet till skogens kant styra trädens täthet och höjd. Prova med Lindebys egna träd runt en glänta. Brynet ska gå att urskilja redan i kartvyn och de glesare träden ska gå att flytta ett i taget i närbild.
 
 ## Tre avgränsade startuppgifter
 
@@ -29,7 +50,7 @@ En byggcell rymmer i dag en stapel med underkant och två materialskikt. Det på
 
 ## Beslut inför kommande versioner
 
-- Hur ska en byggnad kännas igen efter att användaren har ändrat enskilda byggceller? Prova att flytta en stuga med ombyggd entré innan vi bestämmer hur filformatet ska beskriva en byggnad.
+- Hur ska användaren lägga till och ta loss byggceller från en husgrupp när flera byggnader ligger vägg i vägg?
 - Ska ett importerat kartunderlag bäddas in i projektfilen eller följa med som en separat fil? En karta som flyttas mellan två datorer ger ett konkret testfall.
 - Vilka licenser ska gälla för källkoden, Bellaria-kartan och övrig grafik? Projektägaren behöver ange villkoren för respektive del.
 

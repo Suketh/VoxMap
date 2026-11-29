@@ -47,6 +47,8 @@ impl Material {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Column {
+    #[serde(default, skip_serializing_if = "unowned")]
+    pub owner: u32,
     // Heights in sixteenths of the terrain elevation unit. FOLLOW anchors to local ground.
     pub floor: u16,
     pub bottom: u8,
@@ -54,6 +56,9 @@ pub struct Column {
     pub top: u8,
     pub side: Material,
     pub cap: Material,
+}
+fn unowned(id: &u32) -> bool {
+    *id == 0
 }
 impl Column {
     pub fn valid(self) -> bool {
@@ -72,6 +77,7 @@ impl Column {
     }
     fn solid(mat: Material, top: u8) -> Self {
         Self {
+            owner: 0,
             floor: FOLLOW,
             bottom: 0,
             eave: top,
@@ -234,7 +240,7 @@ pub fn snapped(x: f32, y: f32, step: i32) -> Spot {
 pub fn center(p: Spot) -> (f32, f32) {
     ((p.0 as f32 + 0.5) / 16., (p.1 as f32 + 0.5) / 16.)
 }
-fn offset(p: Spot, x: i32, y: i32, turn: i32) -> Spot {
+pub(crate) fn offset(p: Spot, x: i32, y: i32, turn: i32) -> Spot {
     let (a, b) = match turn.rem_euclid(4) {
         0 => (x, y),
         1 => (-y, x),
@@ -243,7 +249,7 @@ fn offset(p: Spot, x: i32, y: i32, turn: i32) -> Spot {
     };
     (p.0 + a, p.1 + b)
 }
-fn dry(w: &World, p: Spot) -> bool {
+pub(crate) fn dry(w: &World, p: Spot) -> bool {
     let c = w.cell(p.0.div_euclid(SUB), p.1.div_euclid(SUB));
     c.land() && !c.lake
 }
@@ -252,7 +258,7 @@ fn datum(w: &World, p: Spot) -> u16 {
     (w.surface(x, y).0 * 16.).round() as u16
 }
 
-fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool) {
+pub(crate) fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool) {
     let cap = if slate {
         Material::Slate
     } else {
@@ -281,6 +287,7 @@ fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool
                 Material::Plaster
             };
             let mut c = Column {
+                owner: 0,
                 floor,
                 bottom: if overhang { 41 } else { 0 },
                 eave: 44,
@@ -374,6 +381,7 @@ fn tree(plan: &mut Plan, p: Spot, pine: bool, w: &World) {
             plan.insert(
                 (p.0 + x, p.1 + y),
                 Some(Column {
+                    owner: 0,
                     floor,
                     bottom,
                     eave: eave.max(bottom),
@@ -446,37 +454,19 @@ pub fn design(
             }
             line(&mut plan, a, p, s.width, s.brush == Brush::Wall, s.height);
         }
-        Brush::House => house(&mut plan, w, p, s.turn, s.slate, s.longhouse),
-        Brush::Village => {
-            line(
-                &mut plan,
-                offset(p, -34, 0, s.turn),
-                offset(p, 34, 0, s.turn),
-                6,
-                false,
-                0,
-            );
-            for (i, (x, y)) in [(-23, -12), (0, -12), (23, -12), (-13, 12), (13, 12)]
-                .into_iter()
-                .enumerate()
+        Brush::House | Brush::Village => {
+            if s.brush == Brush::Village {
+                plan = village_roads(p, s.turn);
+            }
+            for h in crate::houses::layout(s, p) {
+                let center = h.center();
+                house(&mut plan, w, center, h.turn, h.slate, h.long);
+            }
+            if plan
+                .keys()
+                .any(|&q| w.build.get(0, q).is_some_and(|c| !c.is_path()))
             {
-                let door_y = if y < 0 { y + 6 } else { y - 6 };
-                line(
-                    &mut plan,
-                    offset(p, x, door_y, s.turn),
-                    offset(p, x, 0, s.turn),
-                    3,
-                    false,
-                    0,
-                );
-                house(
-                    &mut plan,
-                    w,
-                    offset(p, x, y, s.turn),
-                    s.turn + if y > 0 { 2 } else { 0 },
-                    s.slate ^ (i == 2),
-                    i == 3,
-                );
+                return Err("Här står redan ett träd, en mur eller en byggnad.");
             }
         }
         Brush::Tree => tree(&mut plan, p, s.pine, w),
@@ -513,9 +503,10 @@ pub fn design(
             plan.insert(
                 q,
                 if s.brush == Brush::Erase {
-                    None
+                    w.uncovered(q)
                 } else {
                     Some(Column {
+                        owner: w.build.get(0, q).map_or(0, |c| c.owner),
                         bottom: s.bottom,
                         ..Column::solid(s.material, s.bottom.saturating_add(s.height))
                     })
@@ -523,10 +514,52 @@ pub fn design(
             );
         }),
     }
+    if s.brush == Brush::Road {
+        plan.retain(|&q, _| w.build.get(0, q).is_none_or(|c| c.owner == 0));
+    }
+    if matches!(s.brush, Brush::Tree | Brush::Wall)
+        && plan
+            .keys()
+            .any(|&q| w.build.get(0, q).is_some_and(|c| c.owner != 0))
+    {
+        return Err("Placeringen går in i ett hus.");
+    }
     if !matches!(s.brush, Brush::Erase | Brush::Forest) && plan.keys().any(|&q| !dry(w, q)) {
         return Err("Hela placeringen behöver ligga på torr mark.");
     }
     Ok(plan)
+}
+pub(crate) const VILLAGE_HOUSES: [Spot; 5] = [(-23, -12), (0, -12), (23, -12), (-13, 12), (13, 12)];
+pub(crate) fn village_roads(p: Spot, turn: i32) -> Plan {
+    let mut plan = Plan::new();
+    line(
+        &mut plan,
+        offset(p, -34, 0, turn),
+        offset(p, 34, 0, turn),
+        6,
+        false,
+        0,
+    );
+    for (x, y) in VILLAGE_HOUSES {
+        line(
+            &mut plan,
+            offset(p, x, y - 6 * y.signum(), turn),
+            offset(p, x, 0, turn),
+            3,
+            false,
+            0,
+        );
+    }
+    plan
+}
+impl Column {
+    pub fn is_path(self) -> bool {
+        self.owner == 0
+            && self.floor == FOLLOW
+            && self.bottom == 0
+            && self.top == 2
+            && matches!(self.cap, Material::Earth | Material::Gravel)
+    }
 }
 pub fn village_name(w: &World, p: Spot, name: &str) -> Village {
     Village {

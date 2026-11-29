@@ -51,6 +51,20 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     }
 }
 impl Sample {
+    fn ground_skin(self, detailed: bool) -> Surface {
+        let [r, g, b] = self.rgb.map(i16::from);
+        if !detailed {
+            Surface::Plain
+        } else if self.lake {
+            Surface::Water
+        } else if g > b + 12 && g + 12 > r {
+            Surface::Meadow
+        } else if r > b + 30 {
+            Surface::Gravel
+        } else {
+            Surface::Lime
+        }
+    }
     fn solid(self) -> Option<(f32, f32)> {
         let col = self.object?;
         let [bottom, _, top] = col.heights(self.z);
@@ -77,7 +91,8 @@ fn roof_profile(
     let mut around = [[None; 3]; 3];
     for dy in -1..=1 {
         for dx in -1..=1 {
-            if let Some(n) = column(x + dx, y + dy).filter(|n| n.floor == c.floor && n.cap == c.cap)
+            if let Some(n) = column(x + dx, y + dy)
+                .filter(|n| n.owner == c.owner && n.floor == c.floor && n.cap == c.cap)
             {
                 around[(dy + 1) as usize][(dx + 1) as usize] = Some(n.top as f32 / 16.);
             }
@@ -117,6 +132,12 @@ pub fn height(cam: Camera, p: Pos2, w: &World) -> f32 {
     s.solid().map_or(s.z, |(_, top)| top)
 }
 pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
+    trace(cam, r, screen, w, true)
+}
+pub fn pick_ground(cam: Camera, r: Rect, screen: Pos2, w: &World) -> Pos2 {
+    trace(cam, r, screen, w, false).0
+}
+fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2, f32) {
     let ground = cam.plane(r, screen, 0.);
     if !cam.voxel {
         return (ground, 0.);
@@ -134,7 +155,10 @@ pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
         let zx = (x as f32 * size - ground.x) / dir.x;
         let zy = (y as f32 * size - ground.y) / dir.y;
         let next = zx.max(zy).max(0.);
-        let s = sample(w, l, x, y);
+        let mut s = sample(w, l, x, y);
+        if !objects {
+            s.object = None;
+        }
         let hit = s
             .solid()
             .and_then(|(bottom, top)| {
@@ -195,10 +219,11 @@ pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
     }
     (ground, 0.)
 }
-pub fn map_objects(p: &eframe::egui::Painter, r: Rect, cam: Camera, w: &World) {
+pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
     let l = lod(cam);
-    if w.build.cells().is_empty() || l > 6 {
-        return;
+    let ground = w.base.seed.is_some() && l <= 3;
+    if l > 6 || (!ground && w.build.cells().is_empty()) {
+        return Mesh::default();
     }
     let d = pitch(l);
     let lo = cam.plane(r, r.left_top(), 0.);
@@ -210,23 +235,83 @@ pub fn map_objects(p: &eframe::egui::Painter, r: Rect, cam: Camera, w: &World) {
         for x in (lo.x / d).floor().max(0.) as i32
             ..(hi.x / d).ceil().min(w.base.level.w as f32 / d) as i32
         {
-            if let Some(c) = w.build.get(l, (x, y)) {
-                let o = cam.project(r, x as f32 * d, y as f32 * d, 0.);
-                let a = cam.scale * d;
-                quad(
-                    &mut mesh,
-                    [o, o + vec2(a, 0.), o + vec2(a, a), o + vec2(0., a)],
-                    tint(
-                        c.cap.rgb(),
-                        0.9 + (building::noise(x, y) % 15) as f32 * 0.01,
-                    ),
-                );
+            let object = w.build.get(l, (x, y));
+            if object.is_none() && !ground {
+                continue;
             }
+            let world = pos2(x as f32 * d, y as f32 * d);
+            let o = cam.project(r, world.x, world.y, 0.);
+            let a = cam.scale * d;
+            let mut prism = Prism {
+                mesh: &mut mesh,
+                base: [o, o + vec2(a, 0.), o + vec2(a, a), o + vec2(0., a)],
+                rise: 0.,
+                world,
+                step: d,
+                detailed: l <= 3,
+            };
+            let shadow = |height: f32| {
+                if !ground || w.build.cells().is_empty() {
+                    return 1.;
+                }
+                let mut coverage = 0.;
+                for angle in [0.32, 0.55, 0.78] {
+                    let mut mask = 0.0_f32;
+                    for off in [1, 3, 6, 10, 15, 21] {
+                        if let Some(caster) = w
+                            .build
+                            .get(l, (x - off, y + (off as f32 * angle).round() as i32))
+                        {
+                            let ray = height + off as f32 * d * 3.4;
+                            let blur = 0.4 + off as f32 * d * 0.6;
+                            let upper = (caster.top as f32 / 16. - ray) / blur;
+                            let lower = (ray - caster.bottom as f32 / 16.) / blur;
+                            mask =
+                                mask.max((upper + 0.5).clamp(0., 1.) * (lower + 0.5).clamp(0., 1.));
+                            if mask >= 1. {
+                                break;
+                            }
+                        }
+                    }
+                    coverage += mask;
+                }
+                1. - coverage * 0.085
+            };
+            let (skin, rgb, light, swap) = if let Some(c) = object {
+                let gain = 0.98 + (building::noise(x, y) % 8) as f32 * 0.006;
+                let z = |dx, dy| {
+                    w.build
+                        .get(l, (x + dx, y + dy))
+                        .filter(|n| n.owner == c.owner && n.cap == c.cap)
+                        .map_or(c.eave, |n| n.top) as f32
+                };
+                let dx = (z(1, 0) - z(-1, 0)) / (64. * d);
+                let dy = (z(0, 1) - z(0, -1)) / (64. * d);
+                let sun = (0.78 + 0.48 * dx + 0.36 * dy) / (1. + dx * dx + dy * dy).sqrt();
+                let light = (0.81 + sun * 0.35) * gain * shadow(c.top as f32 / 16.);
+                let swap = w.houses.get(&c.owner).is_some_and(|h| h.turn % 2 != 0);
+                (
+                    if l <= 3 {
+                        Surface::for_material(c.cap)
+                    } else {
+                        Surface::Plain
+                    },
+                    c.cap.rgb(),
+                    light,
+                    swap,
+                )
+            } else {
+                let s = sample(w, l, x, y);
+                if !s.land {
+                    continue;
+                }
+                let shade = 1.07 * shadow(0.);
+                (s.ground_skin(true), s.rgb, shade, false)
+            };
+            prism.top([0.; 4], Finish::new(skin, rgb, light), swap);
         }
     }
-    if !mesh.is_empty() {
-        p.add(eframe::egui::Shape::mesh(mesh));
-    }
+    mesh
 }
 
 pub fn ghost(p: &eframe::egui::Painter, r: Rect, cam: Camera, w: &World, plan: &building::Plan) {
@@ -258,7 +343,8 @@ pub fn ghost(p: &eframe::egui::Painter, r: Rect, cam: Camera, w: &World, plan: &
             for (q, a, b) in [((x + 1, y), 1, 2), ((x, y + 1), 2, 3)] {
                 let neighbor = planned(q.0, q.1);
                 if pitched.is_some()
-                    && neighbor.is_some_and(|n| n.floor == c.floor && n.cap == c.cap)
+                    && neighbor
+                        .is_some_and(|n| n.owner == c.owner && n.floor == c.floor && n.cap == c.cap)
                 {
                     continue;
                 }
@@ -289,10 +375,6 @@ fn quad(mesh: &mut Mesh, points: [Pos2; 4], ink: Color32) {
         color: ink,
     }));
     mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
-}
-fn tint(rgb: [u8; 3], gain: f32) -> Color32 {
-    let [r, g, b] = rgb.map(|v| (v as f32 * gain) as u8);
-    Color32::from_rgb(r, g, b)
 }
 struct Prism<'a> {
     mesh: &'a mut Mesh,
@@ -443,7 +525,7 @@ impl Prism<'_> {
         let grain = 0.96 + (building::noise(at.0, at.1) % 9) as f32 * 0.009;
         let height = |n: Sample| {
             n.object
-                .filter(|o| o.cap == c.cap)
+                .filter(|o| o.owner == c.owner && o.cap == c.cap)
                 .map_or(if leafy { top - self.step * 3. } else { top }, |o| {
                     o.heights(n.z)[2]
                 })
@@ -519,7 +601,7 @@ impl Prism<'_> {
                 // Contiguous roofs share exact edge elevations. Only their exposed fascia is visible.
                 if !n
                     .object
-                    .is_some_and(|o| o.cap == c.cap && o.floor == c.floor)
+                    .is_some_and(|o| o.owner == c.owner && o.cap == c.cap && o.floor == c.floor)
                 {
                     let (a, b) = if edge == 0 { (1, 2) } else { (2, 3) };
                     let lo = eave.max(base).max(n.solid().map_or(n.z, |v| v.1));
@@ -725,19 +807,7 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                 ((0.75 + 0.6 * dx - 0.33 * dy) / (1. + dx * dx + dy * dy).sqrt()).clamp(-0.28, 1.);
             let shade = (0.75 + sun * 0.39) * shadow(s.z);
             let rgb = s.rgb;
-            let grass =
-                !s.lake && rgb[1] as i16 > rgb[2] as i16 + 12 && rgb[1] as i16 + 12 > rgb[0] as i16;
-            let ground_skin = if !detailed {
-                Surface::Plain
-            } else if s.lake {
-                Surface::Water
-            } else if grass {
-                Surface::Meadow
-            } else if rgb[0] as i16 > rgb[2] as i16 + 30 {
-                Surface::Gravel
-            } else {
-                Surface::Lime
-            };
+            let ground_skin = s.ground_skin(detailed);
             prism.top([s.z; 4], Finish::new(ground_skin, rgb, shade), false);
             for (edge, n) in neighbors[..2].iter().enumerate() {
                 let ledge = ((s.z - n.z) * rise / 5.).clamp(0., 1.);
@@ -753,7 +823,7 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                 let profile = pitched(c, level)
                     .then(|| roof_profile(c, x, y, |i, j| w.build.get(level, (i, j))));
                 prism.object(s, neighbors, c, (x, y), shadow(c.heights(s.z)[2]), profile);
-            } else if grass && level == 0 {
+            } else if ground_skin == Surface::Meadow && level == 0 {
                 let seed = building::noise(x, y);
                 if seed.is_multiple_of(37) {
                     prism.tuft(s.z, rgb, shade, seed);

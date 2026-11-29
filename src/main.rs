@@ -5,6 +5,7 @@ mod cartography;
 mod detail;
 mod editor;
 mod example;
+mod houses;
 mod materials;
 mod project;
 mod terrain;

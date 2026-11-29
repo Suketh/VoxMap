@@ -282,6 +282,7 @@ fn sample_settlement_roundtrips_with_scene_and_materials_across_map_sources() {
     project::save(&p, &w, cam).unwrap();
     let (copy, view) = project::load(&p, island()).unwrap();
     assert_eq!(w.build.cells(), copy.build.cells());
+    assert_eq!(w.houses, copy.houses);
     assert_eq!(w.villages, copy.villages);
     assert_eq!(w.base.seed, copy.base.seed);
     assert_eq!(view.scale, cam.scale);
@@ -289,6 +290,135 @@ fn sample_settlement_roundtrips_with_scene_and_materials_across_map_sources() {
     let coarse = Camera { scale: 0.4, ..cam };
     assert!(crate::terrain::lod(coarse) > 4);
     assert_eq!(crate::terrain::lod(cam), 0);
+}
+
+#[test]
+fn cottage_operations_move_the_actual_cells_around_the_threshold_and_restore_the_road() {
+    use crate::building::{self, Brush, Material, Settings};
+    let mut w = World::new(island());
+    let center = (150, 150);
+    let road = Settings {
+        brush: Brush::Road,
+        width: 3,
+        ..Settings::default()
+    };
+    w.build
+        .apply(building::design(&w, &road, (220, 155), Some((120, 155))).unwrap());
+    let street = w.build.cells().clone();
+    let s = Settings::default();
+    let plan = building::design(&w, &s, center, None).unwrap();
+    let stamp = w.place_stamp(&s, center, plan, None);
+    let h = w.houses.values().next().unwrap().clone();
+    assert_eq!(h.door, (151, 156));
+    let entry = (150, 155);
+    let block = Settings {
+        brush: Brush::Block,
+        material: Material::Timber,
+        width: 1,
+        ..s.clone()
+    };
+    w.build
+        .apply(building::design(&w, &block, entry, None).unwrap());
+    let original = w.build.cells().clone();
+    for turn in 1..=4 {
+        w.edit_house(h.id, h.door, turn, false).unwrap().unwrap();
+        assert_eq!(w.houses[&h.id].door, h.door);
+        let house = &w.houses[&h.id];
+        let edited = building::offset(house.center(), 0, 5, turn);
+        assert_eq!(w.build.get(0, edited), Some(original[&entry]));
+    }
+    assert_eq!(&original, w.build.cells());
+    let dest = (220, 156);
+    let moved = w.edit_house(h.id, dest, 1, true).unwrap().unwrap();
+    for p in h.cells() {
+        assert_eq!(w.build.get(0, p), street.get(&p).copied());
+    }
+    let next = w.houses[&h.id].clone();
+    assert_eq!(w.build.get(0, next.center()).unwrap().cap, Material::Slate);
+    assert_eq!(
+        w.build
+            .get(0, building::offset(next.center(), 4, 0, 1))
+            .unwrap()
+            .cap,
+        Material::Stone
+    );
+    let placed = w.build.cells().clone();
+    assert!(w.edit_house(h.id, (0, 0), 1, true).is_err());
+    assert_eq!(w.build.cells(), &placed);
+    w.replay(&moved, false);
+    assert_eq!(w.build.cells(), &original);
+    assert_eq!(&w.houses[&h.id], &h);
+    w.replay(&moved, true);
+    assert_eq!(w.build.cells(), &placed);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Flyttad.voxmap");
+    project::save(&path, &w, Camera::default()).unwrap();
+    let (mut loaded, _) = project::load(&path, island()).unwrap();
+    assert_eq!(loaded.houses, w.houses);
+    loaded.edit_house(h.id, (300, 220), 1, false).unwrap();
+    for p in next.cells() {
+        assert_eq!(loaded.build.get(0, p), street.get(&p).copied());
+    }
+    w.replay(&moved, false);
+    w.replay(&stamp, false);
+    assert!(w.houses.is_empty());
+    assert_eq!(w.build.cells(), &street);
+}
+
+#[test]
+fn version_two_recognizes_rotated_templates_and_rejects_broken_version_three_references() {
+    use crate::building::{self, Settings};
+    let mut w = World::new(island());
+    for turn in 0..4 {
+        let p = (90 + turn * 48, 140);
+        let s = Settings {
+            turn,
+            longhouse: turn % 2 == 1,
+            slate: turn > 1,
+            ..Default::default()
+        };
+        w.build.apply(building::design(&w, &s, p, None).unwrap());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Äldre hus.voxmap");
+    project::save(&path, &w, Camera::default()).unwrap();
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data["version"] = 2.into();
+    data.as_object_mut().unwrap().remove("houses");
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let (mut upgraded, _) = project::load(&path, island()).unwrap();
+    assert_eq!(upgraded.houses.len(), 4);
+    let houses: Vec<_> = upgraded.houses.values().cloned().collect();
+    for h in houses {
+        assert_eq!(h.center(), (90 + h.turn * 48, 140));
+        assert_eq!(h.long, h.turn % 2 == 1);
+        let neighbor = if h.turn == 0 { (138, 140) } else { (90, 140) };
+        assert!(upgraded
+            .house_plan(h.id, neighbor, h.turn, h.slate)
+            .is_err());
+        upgraded.edit_house(h.id, h.door, h.turn, !h.slate).unwrap();
+    }
+    project::save(&path, &upgraded, Camera::default()).unwrap();
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data["houses"] = serde_json::json!([]);
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(project::load(&path, island()).is_err());
+}
+
+#[test]
+fn lindeby_demo_cottage_has_clearance_for_all_four_turns() {
+    let (mut w, _) = crate::example::village();
+    assert_eq!(w.houses.len(), 6);
+    let h = w.houses.last_key_value().unwrap().1.clone();
+    let original = w.build.cells().clone();
+    for t in 1..=4 {
+        w.edit_house(h.id, h.door, h.turn + t, h.slate)
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(w.build.cells(), &original);
 }
 
 #[test]

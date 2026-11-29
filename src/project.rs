@@ -27,6 +27,8 @@ struct Project {
     #[serde(default)]
     construction: Packed,
     #[serde(default)]
+    houses: Vec<crate::houses::House>,
+    #[serde(default)]
     seed: Option<u32>,
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -82,7 +84,7 @@ impl Packed {
 }
 pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
     let data = Project {
-        version: 2,
+        version: 3,
         source: if world.base.seed.is_some() {
             "landskap/v1"
         } else {
@@ -95,6 +97,12 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         villages: world.villages.clone(),
         seed: world.base.seed,
         construction: Packed::encode(&world.build),
+        houses: world
+            .houses
+            .values()
+            .filter(|h| h.live(world))
+            .cloned()
+            .collect(),
     };
     let parent = path
         .parent()
@@ -112,13 +120,13 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
 }
 pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    if !matches!(data.version, 1 | 2) {
+    if !(1..=3).contains(&data.version) {
         return Err("Okänd projektversion.".into());
     }
     let base = match (data.source.as_str(), data.seed) {
         (SOURCE, None) if base.seed.is_none() => base,
         (SOURCE, None) => Base::bellaria(),
-        ("landskap/v1", Some(seed)) if data.version == 2 => {
+        ("landskap/v1", Some(seed)) if data.version >= 2 => {
             if base.seed == Some(seed) {
                 base
             } else {
@@ -163,7 +171,20 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         world.base.level.w as i32 * 16,
         world.base.level.h as i32 * 16,
     )?;
+    for h in data.houses {
+        if data.version != 3 || !h.validate(&world) || world.houses.insert(h.id, h).is_some() {
+            return Err("Ogiltiga hus i kartfilen.".into());
+        }
+    }
+    if plan.iter().any(|(&p, v)| {
+        v.is_some_and(|c| c.owner != 0 && world.houses.get(&c.owner).is_none_or(|h| !h.contains(p)))
+    }) {
+        return Err("Okänd huscell i kartfilen.".into());
+    }
     world.build.apply(plan);
+    if data.version < 3 {
+        world.recognize_houses();
+    }
     let mut cam = cam;
     cam.clamp(&world);
     Ok((world, cam))
