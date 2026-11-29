@@ -202,7 +202,7 @@ impl Editor {
     }
     fn house_hit(&self, r: Rect, screen: Pos2) -> Option<u32> {
         let p = self.camera.pick(r, screen, &self.world).0;
-        let level = crate::terrain::lod(self.camera);
+        let level = crate::terrain::world_lod(self.camera, &self.world);
         let scale = 16. / (1_u32 << level) as f32;
         let cell = self.world.build.get(
             level,
@@ -292,7 +292,7 @@ impl Editor {
             }
         }
         // Trace the exposed edges of the actual edited roof, including handmade cut-outs.
-        let level = crate::terrain::lod(self.camera);
+        let level = crate::terrain::world_lod(self.camera, &self.world);
         if level <= 2 {
             let step = (1i32 << level) as f32 / 16.;
             let mut visited = std::collections::HashSet::new();

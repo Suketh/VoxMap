@@ -25,6 +25,7 @@ pub enum Material {
     Leaf,
     Birch,
     Pine,
+    Crop,
 }
 impl Material {
     pub fn rgb(self) -> [u8; 3] {
@@ -42,6 +43,7 @@ impl Material {
             Self::Leaf => [82, 131, 65],
             Self::Birch => [109, 144, 71],
             Self::Pine => [51, 100, 75],
+            Self::Crop => [202, 170, 83],
         }
     }
 }

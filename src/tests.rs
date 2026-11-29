@@ -6,6 +6,192 @@ use crate::{
 use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::sync::Arc;
 
+#[test]
+fn imported_map_separates_connected_water_and_builds_hills_trees_and_crops() {
+    use crate::import::{interpret, vegetation, Source, Terrain::*};
+    let image = image::RgbaImage::from_fn(91, 61, |x, y| {
+        let rgb =
+            if x < 9 || (y == 22 && x <= 52) || ((43..59).contains(&x) && (15..30).contains(&y)) {
+                [48, 128, 184]
+            } else if (20..34).contains(&x) && (30..49).contains(&y) {
+                [130, 132, 138]
+            } else if (41..55).contains(&x) && (33..52).contains(&y) {
+                [164, 115, 79]
+            } else if (x > 66 && y > 36) || (x, y) == (35, 8) {
+                [50, 95, 59]
+            } else if x > 65 && y < 25 {
+                [201, 165, 68]
+            } else {
+                [157, 177, 107]
+            };
+        image::Rgba([rgb[0], rgb[1], rgb[2], 255])
+    });
+    let base = interpret(
+        Arc::new(Source {
+            name: "Öriket".into(),
+            original_size: [91, 61],
+            image,
+        }),
+        vec![],
+    );
+    let m = base.imported.as_ref().unwrap();
+    for (x, y, kind) in [
+        (4, 22, Sea),
+        (23, 22, River),
+        (48, 22, Lake),
+        (28, 36, Mountain),
+        (49, 41, Hill),
+        (35, 8, Tree),
+        (72, 40, Forest),
+        (70, 15, Crops),
+        (39, 9, Plain),
+    ] {
+        assert_eq!(m.at(x, y), Some(kind));
+    }
+    assert!(base.level.get(28, 36).height > base.level.get(49, 41).height);
+    assert!(base.level.get(49, 41).height > base.level.get(39, 9).height);
+    assert_eq!(base.level.get(23, 22).height, base.level.get(48, 22).height);
+    assert!(!base.level.get(4, 22).land());
+    let world = World::new(base);
+    let cam = Camera {
+        voxel: true,
+        center: [72., 40.],
+        scale: 96.,
+    };
+    let p = pos2(72.50, 40.50);
+    assert!(crate::terrain::height(cam, p, &world) > world.surface(p.x, p.y).0 + 1.);
+    assert!(vegetation(Crops, 70.04, 15.5, 1. / 16.).is_some());
+    assert!(vegetation(Crops, 70.17, 15.5, 1. / 16.).is_none());
+    let mesh = crate::terrain::mesh(
+        Rect::from_min_size(Pos2::ZERO, vec2(420., 280.)),
+        cam,
+        &world,
+    );
+    assert!(!mesh.is_empty() && mesh.is_valid());
+}
+
+#[test]
+fn png_and_jpeg_import_save_without_the_source_and_keep_color_corrections() {
+    use crate::import::{self, Swatch, Terrain};
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["png", "jpg"] {
+        let src = dir.path().join(format!("Ådalen.{ext}"));
+        let pixels = image::RgbImage::from_fn(80, 64, |x, _| {
+            if x < 30 {
+                image::Rgb([228, 95, 205])
+            } else {
+                image::Rgb([162, 182, 121])
+            }
+        });
+        pixels.save(&src).unwrap();
+        let source = import::read(&src).unwrap();
+        let rgb = source.image.get_pixel(10, 16).0;
+        let base = import::interpret(
+            source,
+            vec![Swatch {
+                terrain: Terrain::Lake,
+                rgb: [rgb[0], rgb[1], rgb[2]],
+            }],
+        );
+        let mut w = World::new(base);
+        w.add_village(Village {
+            name: "Udden".into(),
+            x: 64,
+            y: 20,
+        })
+        .unwrap();
+        w.set(
+            20 * 80 + 63,
+            Some(crate::world::Edit {
+                height: 22,
+                lake: false,
+            }),
+        );
+        w.flush();
+        let save = dir.path().join(format!("Importerad-{ext}.voxmap"));
+        project::save(
+            &save,
+            &w,
+            Camera {
+                voxel: true,
+                center: [43., 26.],
+                scale: 6.,
+            },
+        )
+        .unwrap();
+        std::fs::remove_file(src).unwrap();
+        let (copy, cam) = project::load(&save, island()).unwrap();
+        let m = copy.base.imported.as_ref().unwrap();
+        assert_eq!(m.at(10, 16), Some(Terrain::Lake));
+        assert_eq!(m.source.name, "Ådalen");
+        assert_eq!(
+            m.source.image,
+            w.base.imported.as_ref().unwrap().source.image
+        );
+        assert_eq!(m.terrain, w.base.imported.as_ref().unwrap().terrain);
+        assert!(cam.voxel && copy.edits == w.edits && copy.villages == w.villages);
+    }
+}
+
+#[test]
+fn transparent_single_pixel_and_long_narrow_images_are_valid_worlds() {
+    use crate::import::{self, Terrain};
+    let dir = tempfile::tempdir().unwrap();
+    for (w, h) in [(1, 1), (4096, 2)] {
+        let path = dir.path().join("Kust.png");
+        image::RgbaImage::from_pixel(w, h, image::Rgba([245, 180, 130, 0]))
+            .save(&path)
+            .unwrap();
+        let source = import::read(&path).unwrap();
+        assert_eq!(source.original_size, [w, h]);
+        assert!(source.image.width() <= import::MAX_SIDE);
+        let world = World::new(import::interpret(source, vec![]));
+        assert!(world
+            .base
+            .imported
+            .as_ref()
+            .unwrap()
+            .terrain
+            .iter()
+            .all(|t| *t == Terrain::Sea));
+        crate::view::Atlas::new(&eframe::egui::Context::default(), &world);
+    }
+}
+
+#[test]
+fn shaded_snow_on_bellaria_style_maps_is_distinct_from_uniform_blue_water() {
+    use crate::import::{interpret, Source, Swatch, Terrain};
+    let light = [217, 227, 240, 255];
+    let shadow = [115, 150, 176, 255];
+    let image = image::RgbaImage::from_fn(80, 60, |x, y| {
+        image::Rgba(if x < 20 || (x + y) % 4 < 2 {
+            shadow
+        } else {
+            light
+        })
+    });
+    let src = Arc::new(Source {
+        name: "Snöpasset".into(),
+        original_size: [80, 60],
+        image,
+    });
+    let base = interpret(src.clone(), vec![]);
+    let kind = base.imported.as_ref().unwrap();
+    assert_eq!(kind.at(9, 8), Some(Terrain::Sea));
+    assert_eq!(kind.at(45, 20), Some(Terrain::Mountain));
+    let custom = interpret(
+        src,
+        vec![Swatch {
+            rgb: [115, 150, 176],
+            terrain: Terrain::Lake,
+        }],
+    );
+    assert_eq!(
+        custom.imported.as_ref().unwrap().at(45, 20),
+        Some(Terrain::Lake)
+    );
+}
+
 fn island() -> Arc<Base> {
     let (w, h) = (35, 29);
     let cells = (0..w * h)
@@ -24,6 +210,7 @@ fn island() -> Arc<Base> {
         .collect();
     Arc::new(Base {
         seed: None,
+        imported: None,
         level: Level { w, h, cells },
         bounds: Area {
             x0: 1,

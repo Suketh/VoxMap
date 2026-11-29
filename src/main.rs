@@ -6,6 +6,7 @@ mod detail;
 mod editor;
 mod example;
 mod houses;
+mod import;
 mod materials;
 mod project;
 mod terrain;

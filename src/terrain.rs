@@ -13,11 +13,20 @@ const CEILING: f32 = MAX_HEIGHT as f32 + 17.;
 pub fn lod(cam: Camera) -> usize {
     (4. + (5.2 / cam.scale).log2().ceil()).max(0.) as usize
 }
+pub fn world_lod(cam: Camera, w: &World) -> usize {
+    let level = lod(cam);
+    if cam.voxel && w.base.imported.is_some() && level > 5 {
+        (level - 2).max(5)
+    } else {
+        level
+    }
+}
 fn pitch(level: usize) -> f32 {
     (1 << level) as f32 / 16.
 }
 #[derive(Clone, Copy, Default)]
 struct Sample {
+    kind: Option<crate::import::Terrain>,
     land: bool,
     lake: bool,
     z: f32,
@@ -42,12 +51,34 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     } else {
         (if c.land() { c.height as f32 } else { 0. }, c.rgb)
     };
+    let kind = w
+        .base
+        .imported
+        .as_ref()
+        .and_then(|m| m.at(px.floor() as i32, py.floor() as i32));
+    let sea = !c.land()
+        && kind == Some(crate::import::Terrain::Sea)
+        && w.base
+            .imported
+            .as_ref()
+            .is_some_and(|m| m.source.image.get_pixel(px as u32, py as u32).0[3] >= 80);
+    let object = w.build.get(level, (x, y)).or_else(|| {
+        if !c.land() || c.lake {
+            return None;
+        }
+        crate::import::vegetation(kind?, px, py, step)
+    });
     Sample {
-        land: c.land(),
-        lake: c.lake,
+        kind,
+        land: c.land() || sea,
+        lake: c.lake || sea,
         z,
-        rgb,
-        object: w.build.get(level, (x, y)),
+        rgb: if sea {
+            crate::import::Terrain::Sea.color()
+        } else {
+            rgb
+        },
+        object,
     }
 }
 impl Sample {
@@ -57,6 +88,8 @@ impl Sample {
             Surface::Plain
         } else if self.lake {
             Surface::Water
+        } else if self.kind == Some(crate::import::Terrain::Mountain) {
+            Surface::Stone
         } else if g > b + 12 && g + 12 > r {
             Surface::Meadow
         } else if r > b + 30 {
@@ -118,7 +151,7 @@ fn interpolate(z: [f32; 4], u: f32, v: f32) -> f32 {
     }
 }
 pub fn height(cam: Camera, p: Pos2, w: &World) -> f32 {
-    let l = lod(cam);
+    let l = world_lod(cam, w);
     let d = pitch(l);
     let (x, y) = ((p.x / d).floor() as i32, (p.y / d).floor() as i32);
     let s = sample(w, l, x, y);
@@ -142,7 +175,7 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
     if !cam.voxel {
         return (ground, 0.);
     }
-    let l = lod(cam);
+    let l = world_lod(cam, w);
     let size = pitch(l);
     let dir = vec2(0.4226183, 0.9063078) * cam.relief() / 0.68;
     let mut z = CEILING;
@@ -221,7 +254,7 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
 }
 pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
     let l = lod(cam);
-    let ground = w.base.seed.is_some() && l <= 3;
+    let ground = !w.base.is_bellaria() && l <= 3;
     if l > 6 || (!ground && w.build.cells().is_empty()) {
         return Mesh::default();
     }
@@ -235,7 +268,8 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
         for x in (lo.x / d).floor().max(0.) as i32
             ..(hi.x / d).ceil().min(w.base.level.w as f32 / d) as i32
         {
-            let object = w.build.get(l, (x, y));
+            let surface = ground.then(|| sample(w, l, x, y));
+            let object = surface.map_or_else(|| w.build.get(l, (x, y)), |s| s.object);
             if object.is_none() && !ground {
                 continue;
             }
@@ -301,7 +335,7 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
                     swap,
                 )
             } else {
-                let s = sample(w, l, x, y);
+                let s = surface.expect("Markyta i närbild");
                 if !s.land {
                     continue;
                 }
@@ -671,7 +705,7 @@ fn bounds(cam: Camera, r: Rect, z0: f32, z1: f32) -> Rect {
     b
 }
 pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
-    let level = lod(cam);
+    let level = world_lod(cam, w);
     let step = pitch(level);
     let b = bounds(cam, rect, 0., CEILING);
     let (width, height) = (w.base.level.w as i32, w.base.level.h as i32);
@@ -683,7 +717,7 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
             for x in (b.left().floor() as i32 - 1).max(0)..(b.right().ceil() as i32 + 1).min(width)
             {
                 let c = w.cell(x, y);
-                if !c.land() {
+                if !c.land() && w.base.imported.is_none() {
                     continue;
                 }
                 let (mut lo, mut hi) = (c.height, c.height);
@@ -700,7 +734,13 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                         rect,
                         x as f32,
                         y as f32,
-                        if built { CEILING } else { hi as f32 },
+                        if built {
+                            CEILING
+                        } else if w.base.imported.is_some() {
+                            hi as f32 + 5.
+                        } else {
+                            hi as f32
+                        },
                     )
                     .y;
                 let max_y = cam

@@ -1,12 +1,26 @@
 # VoxMap
 
-VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Rita en bergsrygg på kontinentkartan, zooma in på en by och lägg en väg fram till en enskild stuga. Kartvyn och den isometriska voxelvyn redigerar samma värld.
+VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in en ritad karta som PNG eller JPG, kontrollera hur landskapet tolkas och öppna det som en redigerbar voxelvärld. Kartvyn och voxelvyn använder samma terräng.
 
-**[Hämta VoxMap 0.2.0 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.2.0/VoxMap.exe)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
+**[Hämta VoxMap 0.3.0 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.0/VoxMap.exe)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
 
-![Lindeby i voxelvyn. Stugan längst fram har skiffertak och en guldpunkt vid dörren.](assets/Lindeby-stuga-voxel.png)
+## Från kartbild till voxelvärld
+
+1. Välj **Ny värld → Importera kartbild…** och öppna en PNG eller JPEG. I förhandsvisningen ser du kartbilden och den tolkade terrängen sida vid sida.
+2. Jämför kust, sjöar och floder. Vattnets bredd och kontakt med bildkanten hjälper importen att skilja hav från inlandsvatten. Berg och kullar får höjd, skog får trädkronor och åkrar får odlingsrader i närbild.
+3. Om exempelvis en åker har blivit en kulle, välj **Åker** i listan och klicka mitt i fältets färg i den vänstra bilden. Närliggande färgnyanser på hela kartan får samma tolkning. **Ångra färgprov** tar tillbaka senaste provet.
+4. Klicka på **Skapa voxelkarta**. Rulla för att zooma. **Tab** byter vy och **Kartbild** i kartvyn visar bildförlagan i samma utsnitt.
+5. Spara med **Ctrl+S**. Projektet innehåller kartbilden i importupplösning, dina färgprov och efterföljande redigeringar. Det går att öppna på en annan dator även om källbilden har flyttats.
+
+![Bellarias kust, skogar och snöklädda berg efter import till voxelvyn](assets/Bellaria-importerad-voxelvy.jpg)
+
+I förhandsvisningen av Bellaria syns kartans ursprungliga färger bredvid de nio terrängtyperna. [Se importdialogen](assets/Bellaria-bildimport.jpg)
+
+Importen uppskattar terräng från färger och sammanhängande ytor. En tryckt bergssymbol, en textetikett och en åker kan använda samma tryckfärg. Färgprov hjälper när kartans palett avviker, men kan inte skilja två symboler med identisk färg. Transparenta områden blir hav. Bilder behåller proportionerna och får högst 2 048 terrängrutor på längsta sidan. Mycket tunna vattendrag kan försvinna vid förminskning.
 
 ## Prova Lindeby på Windows
+
+![Lindeby i voxelvyn. Stugan längst fram har skiffertak och en guldpunkt vid dörren.](assets/Lindeby-stuga-voxel.png)
 
 1. Hämta och starta **VoxMap.exe**. Programmet öppnar Bellarias kontinentkarta. Kartunderlag och material ingår i programfilen.
 2. Välj **Ny värld → Byggexempel**. Stugan med skiffertak längst fram i Lindeby är redan markerad. Guldpunkten visar mitten av tröskeln. Tryck **R** för att vrida huset ett kvarts varv och se att tröskeln ligger kvar.
@@ -58,7 +72,7 @@ Bellarias originalbild är 8 192 × 7 832 pixlar. Terrängen har 2 048 × 1 958 
 
 Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efter zoom och bygger geometrin för kartutsnittet på skärmen. Bygglagret använder minne för placerade detaljer och deras översiktsnivåer. Kartvyn visar samma bygglager ovanpå kartunderlaget.
 
-En `.voxmap` är en JSON-fil. Den hänvisar till Bellaria eller till generatorn och ett världsfrö. Version 3 lagrar terrängändringar, bynamn, kamera och husens byggceller, trösklar och underliggande vägceller. Editorn öppnar också version 1 och 2. Vid öppning av en äldre karta söker den efter stugor och långhus som följer de gamla mallarna. Friare handbyggen kan fortsätta redigeras cell för cell. Välj **Spara som** för att behålla den äldre filen.
+En `.voxmap` är en JSON-fil. Importerade projekt använder version 4 och bäddar in bildunderlaget och färgproven. Bellaria och frögenererade världar sparas i version 3. Båda formaten lagrar terrängändringar, bynamn, kamera och husens byggceller. Editorn öppnar också version 1 och 2. Vid öppning av en äldre karta söker den efter stugor och långhus som följer de gamla mallarna. Välj **Spara som** för att behålla den äldre filen.
 
 ## Bygga från källkod
 
@@ -77,6 +91,7 @@ Utelämna `-- --byggexempel` för att starta på Bellaria. För att bygga en fri
 | För att ändra | Börja här |
 | --- | --- |
 | Grundterräng, berg, sjöar och frögenerering | [world.rs](src/world.rs) |
+| Bildimport, färgprov och klassning av vatten och vegetation | [import.rs](src/import.rs) och [import_ui.rs](src/editor/import_ui.rs) |
 | Husens trösklar, flytt, rotation och äldre husmallar | [houses.rs](src/houses.rs). [house_ui.rs](src/editor/house_ui.rs) hanterar markering och förhandsvisning. |
 | Husmallar, byar, vägar, skog och byggcellernas detaljnivåer | [building.rs](src/building.rs). [example.rs](src/example.rs) bygger Lindeby med samma verktyg som editorn. |
 | Voxelgrafik och hur pekaren träffar mark och tak | [terrain.rs](src/terrain.rs), [materials.rs](src/materials.rs) och kameran i [view.rs](src/view.rs) |

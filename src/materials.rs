@@ -35,6 +35,7 @@ impl Surface {
             Material::Slate => Self::Slate,
             Material::Leaf | Material::Birch => Self::Leaves,
             Material::Pine => Self::Needles,
+            Material::Crop => Self::Meadow,
         }
     }
     pub fn uv(self, u: f32, v: f32) -> Pos2 {

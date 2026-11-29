@@ -1,5 +1,6 @@
 mod build_ui;
 mod house_ui;
+mod import_ui;
 use crate::{
     building::{self, Brush, Settings, Spot},
     project,
@@ -50,6 +51,8 @@ struct Entry {
 }
 
 pub struct Editor {
+    import_dialog: Option<import_ui::ImportDialog>,
+    show_original: bool,
     house_preview: Option<house_ui::Preview>,
     selected_house: Option<u32>,
     moving_house: bool,
@@ -105,6 +108,10 @@ impl Editor {
         style.spacing.item_spacing = vec2(7., 8.);
         ctx.set_style(style);
         let example = initial.as_deref() == Some(std::path::Path::new("--byggexempel"));
+        let import_dialog = initial
+            .as_ref()
+            .filter(|p| crate::import::is_image(p))
+            .map(|p| import_ui::ImportDialog::open(ctx, p.clone()));
         let base = if example {
             None
         } else {
@@ -114,6 +121,8 @@ impl Editor {
         let loaded = if example {
             status = "Lindeby · byggexempel".into();
             Some(crate::example::village())
+        } else if import_dialog.is_some() {
+            None
         } else {
             initial.as_ref().and_then(|path| {
                 match project::load(path, base.as_ref().unwrap().clone()) {
@@ -133,6 +142,8 @@ impl Editor {
             loaded.unwrap_or_else(|| (World::new(base.unwrap()), Camera::default()));
         let atlas = Atlas::new(ctx, &world);
         Self {
+            import_dialog,
+            show_original: false,
             house_preview: None,
             selected_house: if example {
                 world.houses.last_key_value().map(|(&id, _)| id)
@@ -261,7 +272,9 @@ impl Editor {
                         .as_ref()
                         .and_then(|p| p.file_name())
                         .and_then(|s| s.to_str())
-                        .unwrap_or(if self.world.base.seed.is_some() {
+                        .unwrap_or(if self.world.base.imported.is_some() {
+                            "Kartbild.voxmap"
+                        } else if self.world.base.seed.is_some() {
                             "Landskap.voxmap"
                         } else {
                             "Bellaria.voxmap"
@@ -307,34 +320,55 @@ impl Editor {
     }
     fn open(&mut self, ctx: &egui::Context) {
         self.finish();
-        let Some(path) = self.file_dialog().pick_file() else {
+        let Some(path) = self
+            .file_dialog()
+            .add_filter("Kartbilder", &["png", "jpg", "jpeg"])
+            .pick_file()
+        else {
             return;
         };
+        if crate::import::is_image(&path) {
+            self.import_dialog = Some(import_ui::ImportDialog::open(ctx, path));
+            return;
+        }
         if !self.may_leave() {
             return;
         }
         match project::load(&path, self.world.base.clone()) {
             Ok((world, cam)) => {
-                self.line_start = None;
-                self.atlas = Atlas::new(ctx, &world);
-                self.detail = Default::default();
-                self.world = world;
-                self.house_preview = None;
-                self.selected_house = None;
-                self.moving_house = false;
-                self.house_drag = None;
-                self.camera = cam;
-                self.fit = false;
-                self.path = Some(path);
-                self.mesh = None;
-                self.revision = 0;
-                self.saved = 0;
-                self.undo.clear();
-                self.redo.clear();
+                self.replace_world(ctx, world, cam, Some(path));
                 self.status = "Kartan öppnades.".into();
             }
             Err(e) => self.status = format!("Kunde inte öppna kartan. {e}"),
         }
+    }
+    fn replace_world(
+        &mut self,
+        ctx: &egui::Context,
+        world: World,
+        cam: Camera,
+        path: Option<PathBuf>,
+    ) {
+        self.finish();
+        self.line_start = None;
+        self.atlas = Atlas::new(ctx, &world);
+        self.detail = Default::default();
+        self.world = world;
+        self.show_original = false;
+        self.house_preview = None;
+        self.selected_house = None;
+        self.moving_house = false;
+        self.house_drag = None;
+        self.camera = cam;
+        self.fit = false;
+        self.path = path;
+        self.mesh = None;
+        self.revision = 0;
+        self.saved = 0;
+        self.undo.clear();
+        self.redo.clear();
+        self.tool = Tool::Pan;
+        self.village_name.clear();
     }
     fn change_tool(&mut self, t: Tool) {
         self.finish();
@@ -386,7 +420,7 @@ impl Editor {
         self.camera.clamp(&self.world);
     }
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.new_seed.is_some() {
+        if self.new_seed.is_some() || self.import_dialog.is_some() {
             return;
         }
         use egui::Key;
@@ -500,7 +534,9 @@ impl Editor {
                         .as_ref()
                         .and_then(|p| p.file_stem())
                         .and_then(|n| n.to_str())
-                        .unwrap_or(if self.world.base.seed.is_some() {
+                        .unwrap_or(if let Some(imported) = &self.world.base.imported {
+                            &imported.source.name
+                        } else if self.world.base.seed.is_some() {
                             self.world
                                 .villages
                                 .first()
@@ -740,6 +776,10 @@ impl Editor {
             }
             ui.separator();
             if !self.camera.voxel {
+                if self.world.base.imported.is_some() {
+                    ui.checkbox(&mut self.show_original, "Kartbild")
+                        .on_hover_text("Jämför med den importerade bilden");
+                }
                 ui.label(RichText::new("Kartlager").color(MUTED).size(12.));
                 ui.checkbox(&mut self.show_coast, "Kust");
                 ui.checkbox(&mut self.show_relief, "Höjdrelief");
@@ -763,7 +803,7 @@ impl Editor {
         let ctx = ui.ctx();
         let point = ctx
             .input(|i| i.pointer.hover_pos())
-            .filter(|p| r.contains(*p) && self.new_seed.is_none());
+            .filter(|p| r.contains(*p) && self.new_seed.is_none() && self.import_dialog.is_none());
         let (primary, right, middle, delta, origin, scroll, space) = ctx.input(|i| {
             (
                 i.pointer.primary_down(),
@@ -775,7 +815,7 @@ impl Editor {
                 i.key_down(egui::Key::Space),
             )
         });
-        let began_here = origin.is_some_and(|p| r.contains(p));
+        let began_here = self.import_dialog.is_none() && origin.is_some_and(|p| r.contains(p));
         let translating = right || middle || (primary && (space || self.tool == Tool::Pan));
         if translating && began_here {
             self.finish();
@@ -836,16 +876,21 @@ impl Editor {
         } else {
             self.hovered = None;
         }
-        if self.tool == Tool::Build && self.new_seed.is_none() {
+        if self.tool == Tool::Build && self.new_seed.is_none() && self.import_dialog.is_none() {
             self.build_input(r, &response, ctx, translating);
         }
-        if self.tool == Tool::Select && !translating && self.new_seed.is_none() {
+        if self.tool == Tool::Select
+            && !translating
+            && self.new_seed.is_none()
+            && self.import_dialog.is_none()
+        {
             self.house_input(r, &response);
         }
         if matches!(self.tool, Tool::Mountain | Tool::Lake)
             && !translating
             && !space
             && self.new_seed.is_none()
+            && self.import_dialog.is_none()
         {
             ctx.input(|i| self.brush_events(r, &i.events));
         }
@@ -860,7 +905,19 @@ impl Editor {
         }
         if !self.camera.voxel {
             view::map(&p, r, self.camera, &self.world, &self.atlas);
-            if self.world.base.seed.is_none() {
+            if self.show_original {
+                if let Some(texture) = &self.atlas.original {
+                    let (w, h) = (self.world.base.level.w, self.world.base.level.h);
+                    let at = self.camera.project(r, 0., 0., 0.);
+                    p.image(
+                        texture.id(),
+                        Rect::from_min_size(at, vec2(w as f32, h as f32) * self.camera.scale),
+                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                        Color32::WHITE,
+                    );
+                }
+            }
+            if self.world.base.is_bellaria() {
                 self.detail
                     .paint(&p, r, self.camera, &self.world, self.show_grid);
             }
@@ -877,7 +934,7 @@ impl Editor {
                 (self.show_coast, &self.atlas.coast, bounds.expand(margin)),
                 (self.show_relief, &self.atlas.relief, bounds),
             ] {
-                if visible && fade > 0.03 {
+                if visible && !self.show_original && fade > 0.03 {
                     p.image(
                         layer.id(),
                         bounds,
@@ -908,7 +965,9 @@ impl Editor {
                 Arc::new(geometry),
             ));
         }
-        p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
+        if self.camera.voxel || !self.show_original {
+            p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
+        }
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
         }
@@ -1091,6 +1150,7 @@ impl eframe::App for Editor {
             .frame(egui::Frame::new().fill(PANEL))
             .show(ctx, |ui| self.canvas(ui));
         self.new_world_dialog(ctx);
+        self.import_window(ctx);
     }
 }
 fn heading(ui: &mut Ui, text: &str) {
@@ -1166,6 +1226,75 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_a_png_previews_and_creates_an_unsaved_voxel_world() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Kust.png");
+        image::RgbImage::from_fn(64, 32, |x, _| {
+            if x < 20 {
+                image::Rgb([50, 111, 159])
+            } else {
+                image::Rgb([158, 180, 112])
+            }
+        })
+        .save(&path)
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, Some(path));
+        assert!(ed.import_dialog.is_some());
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1100., 750.));
+        let mut frame = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| ed.import_window(ctx),
+            )
+            .shapes
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let mut ready_frames = 0;
+        let at = loop {
+            let shapes = frame(vec![]);
+            let find = |label: &str| {
+                shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == label => {
+                        Some(Rect::from_min_size(t.pos, t.galley.size()).center())
+                    }
+                    _ => None,
+                })
+            };
+            if find("Tolkad terräng").is_some() {
+                ready_frames += 1;
+                if ready_frames >= 3 {
+                    break find("Skapa voxelkarta").unwrap();
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Förhandsvisningen öppnades inte"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        };
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]);
+        }
+        assert!(ed.import_dialog.is_none() && ed.camera.voxel && ed.fit);
+        assert!(ed.path.is_none() && ed.revision != ed.saved);
+        assert_eq!(ed.world.base.imported.as_ref().unwrap().source.name, "Kust");
+        assert!(ed.atlas.original.is_some());
+    }
 
     #[test]
     fn lindeby_inspector_rotates_retiles_and_drags_in_both_views() {
