@@ -116,7 +116,11 @@ pub struct Base {
 }
 impl Base {
     pub fn is_bellaria(&self) -> bool {
-        self.seed.is_none() && self.imported.is_none()
+        self.seed.is_none()
+            && self
+                .imported
+                .as_ref()
+                .is_none_or(|m| m.source.name == "Bellaria")
     }
     pub fn generated(seed: u32) -> Arc<Self> {
         let (w, h) = (1024usize, 768usize);
@@ -194,68 +198,12 @@ impl Base {
             image::load_from_memory(include_bytes!(concat!(env!("OUT_DIR"), "/bellaria.png")))
                 .expect("Inbyggt kartunderlag")
                 .into_rgba8();
-        let (w, h) = (img.width() as usize, img.height() as usize);
-        let mut cells = Vec::with_capacity(w * h);
-        let mut bounds = None;
-        for (x, y, p) in img.enumerate_pixels() {
-            let [r, g, b, a] = p.0;
-            let water =
-                b as i16 > r as i16 + 17 && g as i16 > r as i16 + 18 && b as i16 >= g as i16 - 22;
-            let (r1, g1, b1) = (r as f32, g as f32, b as f32);
-            let pale = (r1.min(g1).min(b1) - 107.).max(0.) / 3.8;
-            let stone = (1. - (r1.max(g1).max(b1) - r1.min(g1).min(b1)) / 55.).clamp(0., 1.);
-            let ridges = (x as f32 * 0.032 + (y as f32 * 0.043).sin() * 2.)
-                .sin()
-                .abs();
-            let height = if a == 0 {
-                0
-            } else if water {
-                3
-            } else {
-                (5. + pale + stone * (7. + 15. * ridges) + (r1 - g1).clamp(0., 65.) * 0.12) as u8
-            };
-            let c = Cell {
-                rgb: [r, g, b],
-                height,
-                coverage: a,
-                lake: water,
-            };
-            if c.land() {
-                bounds
-                    .get_or_insert(Area::point(x as usize, y as usize))
-                    .include(Area::point(x as usize, y as usize));
-            }
-            cells.push(c);
-        }
-        // Printed shadows and highlights carry color detail but are noisy elevation samples.
-        // Smooth the inferred relief across nearby land while keeping water surfaces level.
-        for stride in [1, w] {
-            let heights: Vec<_> = cells.iter().map(|c| c.height).collect();
-            for y in 0..h {
-                for x in 0..w {
-                    let i = y * w + x;
-                    if !cells[i].land() || cells[i].lake {
-                        continue;
-                    }
-                    let (coord, limit) = if stride == 1 { (x, w) } else { (y, h) };
-                    let mut sum = 0u32;
-                    let mut weights = 0;
-                    for k in coord.saturating_sub(4)..=(coord + 4).min(limit - 1) {
-                        let j = i - coord * stride + k * stride;
-                        let weight = (5 - coord.abs_diff(k)) as u32;
-                        sum += heights[j] as u32 * weight;
-                        weights += weight;
-                    }
-                    cells[i].height = ((sum / weights * 4 + heights[i] as u32) / 5) as u8;
-                }
-            }
-        }
-        Arc::new(Self {
-            seed: None,
-            imported: None,
-            level: Level { w, h, cells },
-            bounds: bounds.unwrap(),
-        })
+        let source = Arc::new(crate::import::Source {
+            name: "Bellaria".into(),
+            original_size: [img.width() * 4, img.height() * 4],
+            image: img,
+        });
+        crate::import::interpret(source, vec![])
     }
 }
 

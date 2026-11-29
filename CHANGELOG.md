@@ -8,6 +8,7 @@ Alla ändringar i denna fork (`bjornkindstrom/VoxMap`) utöver uppströms `Suket
 - Slog ihop uppströms `v0.3.2` och `v0.3.3` (biomer med egna material/träd/strandlinjer, mjukare voxelstränder och flodkrökar i Bellaria samt ambient-ljud) med forkens funktioner.
 - Uppdaterade versionsnumret i `Cargo.toml` och appen till `0.3.3-fork`.
 - Behöll forkens UI-fokus utan Bellaria-drapering på voxlar, Google Maps-zoom/vinkling samt rundade hörn och 95 % mjuk kustlutning.
+- `Base::bellaria()` använder nu den nya import-tolkningen (`import::interpret`) så att inbyggda Bellaria ritas med biomer, träd, grödor, flodkrökar och strandlinjer i voxelvyn.
 
 ## [0.3.1-fork] - 2026-11-29
 
