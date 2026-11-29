@@ -82,7 +82,7 @@ impl Editor {
             } else {
                 crate::terrain::map_mesh(rect, camera, &self.world)
             };
-            mesh.texture_id = self.material_atlas.id();
+            mesh.texture_id = self.materials.id();
             self.house_preview = Some(Preview {
                 id: h.id,
                 rect,

@@ -18,10 +18,26 @@ pub enum Terrain {
     Tree,
     Forest,
     Crops,
+    Jungle,
+    Taiga,
+    Desert,
+    Beach,
+    Soil,
+    Granite,
+    Basalt,
+    Sandstone,
+    IronOre,
+    CopperOre,
+    Coal,
+    Lava,
+    Fire,
 }
 use Terrain::*;
 impl Terrain {
-    pub const LEGEND: [Self; 9] = [Sea, Lake, River, Plain, Hill, Mountain, Tree, Forest, Crops];
+    pub const LEGEND: [Self; 22] = [
+        Sea, Lake, River, Beach, Plain, Hill, Mountain, Tree, Forest, Taiga, Jungle, Crops, Desert,
+        Soil, Granite, Basalt, Sandstone, IronOre, CopperOre, Coal, Lava, Fire,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Plain => "Öppen mark",
@@ -34,6 +50,19 @@ impl Terrain {
             Tree => "Träd",
             Forest => "Skog",
             Crops => "Åker",
+            Jungle => "Djungel",
+            Taiga => "Barrskog",
+            Desert => "Öken",
+            Beach => "Sandstrand",
+            Soil => "Bar jord",
+            Granite => "Granit",
+            Basalt => "Basalt",
+            Sandstone => "Sandsten",
+            IronOre => "Järnmalm",
+            CopperOre => "Kopparmalm",
+            Coal => "Kol",
+            Lava => "Lava",
+            Fire => "Eld",
         }
     }
     pub fn color(self) -> [u8; 3] {
@@ -47,9 +76,22 @@ impl Terrain {
             Forest => [55, 105, 78],
             Tree => [91, 139, 77],
             Crops => [207, 177, 94],
+            Jungle => [29, 128, 69],
+            Taiga => [44, 88, 77],
+            Desert => [229, 185, 112],
+            Beach => [239, 216, 161],
+            Soil => [124, 81, 52],
+            Granite => [157, 140, 143],
+            Basalt => [72, 68, 77],
+            Sandstone => [187, 135, 91],
+            IronOre => [138, 87, 70],
+            CopperOre => [163, 111, 83],
+            Coal => [50, 52, 57],
+            Lava => [235, 79, 21],
+            Fire => [254, 163, 42],
         }
     }
-    fn wet(self) -> bool {
+    pub(crate) fn wet(self) -> bool {
         matches!(self, Water | Sea | Lake | River)
     }
 }
@@ -69,6 +111,16 @@ pub struct Imported {
     pub source: Arc<Source>,
     pub swatches: Vec<Swatch>,
     pub terrain: Vec<Terrain>,
+    pub rules: ImportRules,
+    pub present: Vec<Terrain>,
+    pub banks: Option<crate::landscape::Banks>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportRules {
+    Classic,
+    Biomes,
+    Landscape,
 }
 impl Imported {
     pub fn at(&self, x: i32, y: i32) -> Option<Terrain> {
@@ -85,31 +137,118 @@ pub fn vegetation(kind: Terrain, x: f32, y: f32, step: f32) -> Option<crate::bui
         return None;
     }
     let seed = noise(x.floor() as i32, y.floor() as i32);
+    let jitter = |v: u32| (v % 101) as f32 / 500. - 0.1;
+    let dx = x.fract() - 0.5 - jitter(seed);
+    let dy = y.fract() - 0.5 - jitter(seed >> 8);
+    let radius2 = dx * dx + dy * dy;
     let (bottom, eave, top, side, cap) = match kind {
         Forest | Tree => {
-            let jitter = |v: u32| (v % 101) as f32 / 500. - 0.1;
-            let dx = x.fract() - 0.5 - jitter(seed);
-            let dy = y.fract() - 0.5 - jitter(seed >> 8);
-            let radius = 0.31 + (seed % 11) as f32 * 0.009;
-            let d = (dx * dx + dy * dy) / (radius * radius);
+            let grove = noise(
+                (x.floor() as i32 + y.floor() as i32).div_euclid(5),
+                (y.floor() as i32).div_euclid(4),
+            );
+            let undergrowth = kind == Forest && seed % 17 < (grove % 6) + 2;
+            let dx = dx - jitter(seed >> 14) * 0.85;
+            let dy = dy - jitter(seed >> 19) * 0.85;
+            let radius = if undergrowth { 0.20 } else { 0.25 } + (seed % 19) as f32 * 0.010;
+            let angle = (seed % 27) as f32 * 0.23;
+            let (sin, cos) = angle.sin_cos();
+            let (u, v) = (
+                (dx * cos + dy * sin) / radius,
+                (-dx * sin + dy * cos) / radius,
+            );
+            // Three offset lobes share a trunk. Their silhouette and highlights
+            // stay anchored as the editor switches between voxel sizes.
+            let d = (u * u + v * v)
+                .min(((u - 0.38).powi(2) + (v + 0.17).powi(2)) * 1.8)
+                .min(((u + 0.30).powi(2) + (v - 0.33).powi(2)) * 1.9);
             if d > 1. {
                 return None;
             }
-            let tall = 25 + (seed % 17) as u8;
-            let trunk = d < 0.08;
+            let tall = if undergrowth {
+                7
+            } else {
+                14 + ((seed >> 9) % 23) as u8
+            };
+            let trunk = u * u + v * v < 0.10;
             let shape = (1. - d).sqrt();
-            let top = tall + (shape * 22.) as u8;
+            let crown = if undergrowth { 12. } else { 17. + radius * 24. };
+            let top = tall + (shape * crown) as u8;
             (
                 if trunk { 0 } else { tall - 6 },
                 if trunk { tall - 5 } else { tall - 6 },
                 top,
                 Material::Timber,
-                if seed.is_multiple_of(3) {
+                if seed.is_multiple_of(7) {
                     Material::Pine
+                } else if seed.is_multiple_of(4) {
+                    Material::Birch
                 } else {
                     Material::Leaf
                 },
             )
+        }
+        Taiga => {
+            let d = radius2.sqrt() / (0.33 + (seed % 7) as f32 * 0.009);
+            if d >= 1. {
+                return None;
+            }
+            let top = 20 + ((1. - d) * 44.) as u8 + (seed % 10) as u8;
+            let trunk = d < 0.20;
+            (
+                if trunk { 0 } else { 12 },
+                if trunk { 19 } else { 12 },
+                top,
+                Material::Timber,
+                Material::Pine,
+            )
+        }
+        Jungle => {
+            let palm = seed.is_multiple_of(3);
+            let angle = dy.atan2(dx) + (seed % 11) as f32;
+            let radial = if palm {
+                0.29 + 0.23 * (angle * 3.5).cos().powi(2)
+            } else {
+                0.46 + 0.045 * (angle * 5.).sin()
+            };
+            let d = radius2.sqrt() / radial;
+            if d > 1. {
+                return None;
+            }
+            let canopy = if palm { 42 } else { 26 } + (seed % 17) as u8;
+            let trunk = d < 0.17;
+            let top = canopy + ((1. - d * d).sqrt() * 21.) as u8;
+            (
+                if trunk { 0 } else { canopy - 4 },
+                if trunk { canopy - 2 } else { canopy - 4 },
+                top,
+                Material::Timber,
+                if palm {
+                    Material::Palm
+                } else {
+                    Material::Broadleaf
+                },
+            )
+        }
+        Fire if radius2 < 0.16 => {
+            let h = 3 + ((0.4 - radius2.sqrt()) * 69.) as u8 + (seed % 7) as u8;
+            (0, 2, h, Material::Coal, Material::Flame)
+        }
+        Desert | Granite | Basalt | Sandstone | Coal | IronOre | CopperOre => {
+            let density = if kind == Desert { 17 } else { 4 };
+            if !seed.is_multiple_of(density) || radius2 > 0.07 {
+                return None;
+            }
+            let cap = match kind {
+                Granite => Material::Granite,
+                Basalt => Material::Basalt,
+                Coal => Material::Coal,
+                IronOre => Material::IronOre,
+                CopperOre => Material::CopperOre,
+                _ => Material::Sandstone,
+            };
+            let top = 2 + ((1. - radius2 / 0.07) * 8.) as u8 + (seed % 7) as u8;
+            (0, top, top, cap, cap)
         }
         Crops if step <= 0.25 && (x * 4.).fract() < 0.48 => {
             (0, 1, 4 + (seed % 3) as u8, Material::Earth, Material::Crop)
@@ -203,6 +342,83 @@ fn classify([r, g, b]: [u8; 3]) -> Terrain {
     Plain
 }
 
+fn hot_pigment([r, g, b]: [u8; 3]) -> bool {
+    r > 182 && (r as i32 - g as i32) > 77 && g > 30 && b < 67 && i32::from(g) > i32::from(b) + 22
+}
+
+fn classify_biome(rgb: [u8; 3], image: &RgbaImage, x: u32, y: u32) -> Terrain {
+    let [r, g, b] = rgb.map(i32::from);
+    if r >= 181
+        && g >= 135
+        && b >= 73
+        && r - g >= 12
+        && r - g <= 72
+        && g - b >= 18
+        && g - b <= 95
+        && (r > 211 || (r > 200 && b >= 117))
+    {
+        return Desert;
+    }
+    if g >= 77 && g - r >= 54 && g - b >= 24 && b >= r + 4 {
+        return Jungle;
+    }
+    if (49..=117).contains(&g) && g - r >= 21 && (8..=22).contains(&(g - b)) && b >= r + 9 {
+        return Taiga;
+    }
+    if hot_pigment(rgb) {
+        // A red border by itself is a poor volcanic symbol. Require nearby dark crust.
+        let stride = (image.width().min(image.height()) / 400).clamp(1, 4) as i32;
+        let mut crust = 0;
+        for (dx, dy) in [(-2, -1), (0, -2), (2, -1), (-2, 1), (0, 2), (2, 1)] {
+            let (px, py) = (x as i32 + dx * stride, y as i32 + dy * stride);
+            if px < 0 || py < 0 || px >= image.width() as i32 || py >= image.height() as i32 {
+                continue;
+            }
+            let [rr, gg, bb, a] = image.get_pixel(px as u32, py as u32).0;
+            if a >= 80 && rr.max(gg).max(bb) < 102 && rr.max(gg).max(bb) - rr.min(gg).min(bb) < 42 {
+                crust += 1;
+            }
+        }
+        if crust >= 2 {
+            return Lava;
+        }
+    }
+    if (72..153).contains(&r) && (23..56).contains(&(r - g)) && (14..48).contains(&(g - b)) {
+        return Soil;
+    }
+    classify(rgb)
+}
+
+fn volcanic_areas(kinds: &mut [Terrain], pinned: &[bool], image: &RgbaImage, landscape: bool) {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let mut queue: VecDeque<_> = kinds
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &k)| (k == Lava && !pinned[i]).then_some(i))
+        .collect();
+    while let Some(i) = queue.pop_front() {
+        neighbors(i, w, h, |j| {
+            if pinned[j] || kinds[j].wet() || matches!(kinds[j], Lava | Basalt) {
+                return;
+            }
+            let [r, g, b, a] = image.get_pixel((j % w) as u32, (j / w) as u32).0;
+            if a < 80 {
+                return;
+            }
+            if hot_pigment([r, g, b]) {
+                if landscape && kinds[j] == Sandstone {
+                    return;
+                }
+                kinds[j] = Lava;
+                queue.push_back(j);
+            } else if r.max(g).max(b) < 92 && r.max(g).max(b) - r.min(g).min(b) < 30 {
+                kinds[j] = Basalt;
+                queue.push_back(j);
+            }
+        });
+    }
+}
+
 // Cold shadows on painted snow can have the same hue as water. Look for the
 // neighbouring bright snow and contrasting blue-grey ink before interpreting the hue.
 fn snowy_relief(image: &RgbaImage, x: u32, y: u32) -> bool {
@@ -275,7 +491,7 @@ fn distance(kinds: &[Terrain], w: usize, h: usize, inside: impl Fn(Terrain) -> b
     d
 }
 
-fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize) {
+fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize, landscape: bool) {
     let width = (w.min(h) / 160).clamp(2, 7) as u16;
     let depth = distance(kinds, w, h, Terrain::wet);
     let mut seen = vec![false; kinds.len()];
@@ -303,7 +519,13 @@ fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize) {
                 }
             });
         }
-        let kind = if ocean { Sea } else { Lake };
+        let kind = if ocean {
+            Sea
+        } else if landscape && crate::landscape::channel(&component, &depth, w, h, width) {
+            River
+        } else {
+            Lake
+        };
         for &j in &component {
             if kinds[j] == Water {
                 kinds[j] = kind
@@ -352,59 +574,117 @@ fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize) {
         }
         let (a, b) = (xmax - xmin + 1, ymax - ymin + 1);
         if a.max(b) <= usize::from(width) * 2 && a.max(b) <= 2 * a.min(b) {
+            let mut contact = [0; 3];
+            if landscape {
+                for &j in &component {
+                    neighbors(j, w, h, |n| {
+                        if seen[n] {
+                            match kinds[n] {
+                                Sea => contact[0] += 1,
+                                River => contact[1] += 1,
+                                Lake => contact[2] += 1,
+                                _ => (),
+                            }
+                        }
+                    });
+                }
+            }
+            let fringe_kind = if contact[0] > contact[1].max(contact[2]) {
+                Sea
+            } else if contact[1] > contact[2] {
+                River
+            } else {
+                Lake
+            };
             for &j in &component {
-                kinds[j] = Lake;
+                kinds[j] = fringe_kind;
             }
         }
     }
 }
 
 pub fn interpret(source: Arc<Source>, swatches: Vec<Swatch>) -> Arc<Base> {
+    interpret_with(source, swatches, ImportRules::Landscape)
+}
+
+pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportRules) -> Arc<Base> {
     let image = &source.image;
     let (w, h) = (image.width() as usize, image.height() as usize);
+    let mut pinned = vec![false; w * h];
     let mut kinds: Vec<_> = image
         .enumerate_pixels()
         .map(|(x, y, p)| {
             let [r, g, b, a] = p.0;
             if a < 80 {
                 Sea
+            } else if let Some(kind) = swatch_at([r, g, b], &swatches) {
+                pinned[y as usize * w + x as usize] = true;
+                kind
             } else {
-                swatch_at([r, g, b], &swatches).unwrap_or_else(|| {
-                    let [red, green, blue] = [r, g, b].map(i32::from);
-                    if red >= 50
-                        && blue + 4 >= green
-                        && green + 5 >= red
-                        && (0..100).contains(&(blue - red))
-                        && snowy_relief(image, x, y)
+                let [red, green, blue] = [r, g, b].map(i32::from);
+                if red >= 50
+                    && blue + 4 >= green
+                    && green + 5 >= red
+                    && (0..100).contains(&(blue - red))
+                    && snowy_relief(image, x, y)
+                {
+                    Mountain
+                } else if rules != ImportRules::Classic {
+                    let kind = classify_biome([r, g, b], image, x, y);
+                    if rules == ImportRules::Landscape
+                        && hot_pigment([r, g, b])
+                        && !crate::landscape::volcanic_paint(image, x, y)
                     {
-                        Mountain
+                        if red - green > 100 && green < 127 {
+                            classify([r, g, b])
+                        } else {
+                            Sandstone
+                        }
                     } else {
-                        classify([r, g, b])
+                        kind
                     }
-                })
+                } else {
+                    classify([r, g, b])
+                }
             }
         })
         .collect();
-    water_shapes(&mut kinds, w, h);
+    let landscape = rules == ImportRules::Landscape;
+    if rules != ImportRules::Classic {
+        volcanic_areas(&mut kinds, &pinned, image, landscape);
+    }
+    if landscape {
+        crate::landscape::painted_relief(&mut kinds, &pinned, image);
+    }
+    water_shapes(&mut kinds, w, h, landscape);
     // An isolated green symbol is a tree. Continuous green areas form forest.
     let green = kinds.clone();
     for (i, k) in kinds.iter_mut().enumerate() {
-        if *k != Forest {
+        if !matches!(k, Forest | Taiga | Jungle) || pinned[i] {
             continue;
         }
         let mut count = 0;
         for y in (i / w).saturating_sub(2)..=(i / w + 2).min(h - 1) {
             for x in (i % w).saturating_sub(2)..=(i % w + 2).min(w - 1) {
-                count += usize::from(green[y * w + x] == Forest);
+                count += usize::from(matches!(green[y * w + x], Forest | Taiga | Jungle));
             }
         }
-        let [r, g, b, _] = image.get_pixel((i % w) as u32, (i / w) as u32).0;
-        if count <= 4 && swatch_at([r, g, b], &swatches) != Some(Forest) {
+        if count <= 4 {
             *k = Tree;
         }
     }
     let shore = distance(&kinds, w, h, |k| !k.wet());
-    let upland = distance(&kinds, w, h, |k| matches!(k, Hill | Mountain));
+    if rules != ImportRules::Classic {
+        let beach_width = (w.min(h) / 300).clamp(2, 6) as u16;
+        for (i, kind) in kinds.iter_mut().enumerate() {
+            if !pinned[i] && *kind == Desert && shore[i] <= beach_width {
+                *kind = Beach;
+            }
+        }
+    }
+    let upland = distance(&kinds, w, h, |k| {
+        matches!(k, Hill | Mountain | Granite | Sandstone | Basalt)
+    });
     let mut cells: Vec<_> = kinds
         .iter()
         .enumerate()
@@ -419,6 +699,14 @@ pub fn interpret(source: Arc<Source>, swatches: Vec<Swatch>) -> Arc<Base> {
                 Lake | River | Water => 1.,
                 Hill => foot + 2. + ridge * 2.6,
                 Mountain => foot + 5. + ridge * (5.8 + 2.4 * tone),
+                Sandstone | Granite | Basalt => foot + 1.5 + ridge * 1.6,
+                Desert => {
+                    let x = (i % w) as f32;
+                    let y = (i / w) as f32;
+                    let dune = (x * 0.17 + y * 0.11 + 1.3 * (y * 0.095).sin()).sin();
+                    foot + inland.min(8.) * 0.36 * (0.5 + 0.5 * dune).powi(2)
+                }
+                Beach => 1.5 + 0.28 * inland,
                 _ => foot,
             };
             let mut rgb = kind
@@ -451,6 +739,11 @@ pub fn interpret(source: Arc<Source>, swatches: Vec<Swatch>) -> Arc<Base> {
         });
         c.height = ((sum + weight / 2) / weight) as u8;
     }
+    let banks = landscape.then(|| {
+        let banks = crate::landscape::Banks::new(&kinds, w, h);
+        banks.shape_land(&mut cells, &kinds, image);
+        banks
+    });
     let mut bounds = Area {
         x0: w,
         y0: h,
@@ -473,11 +766,22 @@ pub fn interpret(source: Arc<Source>, swatches: Vec<Swatch>) -> Arc<Base> {
             y1: h,
         };
     }
+    let mut used = [false; Terrain::LEGEND.len() + 1];
+    for &k in &kinds {
+        used[k as usize] = true;
+    }
+    let present = Terrain::LEGEND
+        .into_iter()
+        .filter(|&k| used[k as usize])
+        .collect();
     Arc::new(Base {
         imported: Some(Imported {
             source,
             swatches,
             terrain: kinds,
+            rules,
+            present,
+            banks,
         }),
         seed: None,
         level: Level { w, h, cells },

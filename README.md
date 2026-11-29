@@ -2,7 +2,7 @@
 
 VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in en ritad karta som PNG eller JPG, kontrollera hur landskapet tolkas och öppna det som en redigerbar voxelvärld. Kartvyn och voxelvyn använder samma terräng.
 
-**[Hämta VoxMap 0.3.1 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.1/VoxMap.exe)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
+**[Hämta VoxMap 0.3.3 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/VoxMap.exe)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Hämta provbilden Biomön](https://github.com/Suketh/VoxMap/releases/download/v0.3.2/Biomon.png)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
 
 ## Från kartbild till voxelvärld
 
@@ -12,11 +12,32 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 4. Klicka på **Skapa voxelkarta**. Rulla för att zooma. **Tab** byter vy och **Kartbild** i kartvyn visar bildförlagan i samma utsnitt.
 5. Spara med **Ctrl+S**. Projektet innehåller kartbilden i importupplösning, dina färgprov och efterföljande redigeringar. Det går att öppna på en annan dator även om källbilden har flyttats.
 
-![Bellarias kust, skogar och snöklädda berg efter import till voxelvyn](assets/Bellaria-importerad-voxelvy.jpg)
+### Bellaria i översikt och närbild
 
-I förhandsvisningen av Bellaria syns kartans ursprungliga färger bredvid de nio terrängtyperna. [Se importdialogen](assets/Bellaria-bildimport.jpg)
+Öppna **Bellaria.voxmap** i VoxMap för att gå direkt till kontinenten i voxelvyn. Provprojektet kommer från **Bellaria-sammansatt.png** (8 192 × 7 832 pixlar) och använder 2 048 × 1 958 terrängrutor. Rulla över en plats för att zooma in och tryck **Tab** för att jämföra med kartvyn.
+
+![Bellarias originalkarta och samma kontinent i voxelvyn. Tre platser är markerade på kartbilden.](assets/Bellaria-oversikt.jpg)
+
+Bilderna nedan visar kartbilden och samma kameraposition i två versioner av VoxMap. Vid skogsån behåller floden sin vattenyta genom kröken. I snöpasset sluttar marken ner mot vattnet. Runt skären övergår grunt vatten i djupt hav. Höjderna är uppskattningar från den målade kartan.
+
+![Skogsån, snöpasset och skären i kartbilden, i 0.3.2 och i 0.3.3](assets/Bellaria-narbilder.jpg)
+
+Förhandsvisningen visar kartans färger och en teckenförklaring för de terrängtyper som importen hittade. [Se exempel från importen av Bellaria](assets/Bellaria-bildimport.jpg)
 
 Importen uppskattar terräng från färger och sammanhängande ytor. En tryckt bergssymbol, en textetikett och en åker kan använda samma tryckfärg. Färgprov hjälper när kartans palett avviker, men kan inte skilja två symboler med identisk färg. Transparenta områden blir hav. Bilder behåller proportionerna och får högst 2 048 terrängrutor på längsta sidan. Mycket tunna vattendrag kan försvinna vid förminskning.
+
+### Prova biomer och material med Biomön
+
+Öppna **Biomon.png** via **Ny värld → Importera kartbild…**. Kartan har djungel i väster, barrskog i norr, ett odlat fält söder om sjön och sanddyner i öster. Följ öknens kant ut mot vattnet för att se var den smala sandstranden tar vid. I voxelvyn syns trädens olika kronor, sandens räfflor och strandens vågskum när du zoomar in.
+
+| Karttecken | Hur det fungerar |
+| --- | --- |
+| Vegetation | Tätt mättat grönt kan bli djungel med breda trädkronor och palmer. Dämpat blågrönt kan bli barrskog med spetsiga kronor. Små isolerade gröna tecken kan bli enskilda träd. |
+| Sand och åker | Ljust sandfärgade ytor blir öken inåt land och sandstrand vid vatten. Gyllengula åkrar får odlingsrader. Välj ett färgprov om din karta har en annan palett. |
+| Vulkanmark och eld | Heta röda och orange fält intill mörk sten kan bli lava med basaltskorpa. Välj **Eld** för kartans eldtecken. Lava får glödpartiklar, eld får lågor och rök i närbild. |
+| Berg och fyndigheter | Välj **Granit**, **Sandsten**, **Basalt**, **Järnmalm**, **Kopparmalm** eller **Kol** och klicka på färgen i kartans teckenförklaring eller på fyndigheten. Enbart bergens tryckfärg ger sällan tillräcklig information om deras sammansättning. |
+
+De två nya texturarken är framtagna med ImageGen och ingår i Windows-programmet. De innehåller tillsammans 18 ytor för bland annat berg, mineral, växtlighet, mark, vatten och lava. Markens detaljtexturer och partikeleffekter visas efter zoomnivå. [Berg, sand och vegetation](assets/biommaterial.png) · [Strand, vatten och markytor](assets/biomytor.png)
 
 ## Prova Lindeby på Windows
 
@@ -72,7 +93,7 @@ Bellarias originalbild är 8 192 × 7 832 pixlar. Terrängen har 2 048 × 1 958 
 
 Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efter zoom och bygger geometrin för kartutsnittet på skärmen. Bygglagret använder minne för placerade detaljer och deras översiktsnivåer. Kartvyn visar samma bygglager ovanpå kartunderlaget.
 
-En `.voxmap` är en JSON-fil. Importerade projekt använder version 4 och bäddar in bildunderlaget och färgproven. Bellaria och frögenererade världar sparas i version 3. Båda formaten lagrar terrängändringar, bynamn, kamera och husens byggceller. Editorn öppnar också version 1 och 2. Vid öppning av en äldre karta söker den efter stugor och långhus som följer de gamla mallarna. Välj **Spara som** för att behålla den äldre filen.
+En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
 
 ## Bygga från källkod
 

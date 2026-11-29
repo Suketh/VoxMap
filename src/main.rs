@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod ambient;
 mod building;
 mod cartography;
 mod detail;
@@ -9,6 +10,7 @@ mod example;
 mod firstperson;
 mod houses;
 mod import;
+mod landscape;
 mod materials;
 mod project;
 mod terrain;

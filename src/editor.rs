@@ -75,6 +75,7 @@ struct Entry {
 }
 
 pub struct Editor {
+    emitters: Vec<crate::ambient::Emitter>,
     import_dialog: Option<import_ui::ImportDialog>,
     show_original: bool,
     house_preview: Option<house_ui::Preview>,
@@ -93,7 +94,7 @@ pub struct Editor {
     detail: crate::detail::Detail,
     world: World,
     atlas: Atlas,
-    material_atlas: egui::TextureHandle,
+    materials: egui::TextureHandle,
     camera: Camera,
     fit: bool,
     canvas: Rect,
@@ -169,13 +170,10 @@ impl Editor {
         let (world, camera) =
             loaded.unwrap_or_else(|| (World::new(base.unwrap()), Camera::default()));
         let atlas = Atlas::new(ctx, &world);
-        let material_atlas = ctx.load_texture(
-            "Voxelatlas",
-            crate::materials::image(),
-            crate::materials::options(),
-        );
+        let materials = crate::materials::load(ctx);
         Self {
             import_dialog,
+            emitters: Vec::new(),
             show_original: false,
             house_preview: None,
             selected_house: if example {
@@ -197,7 +195,7 @@ impl Editor {
             detail: Default::default(),
             world,
             atlas,
-            material_atlas,
+            materials,
             camera,
             fit,
             canvas: Rect::NOTHING,
@@ -1120,7 +1118,7 @@ impl Editor {
         self.sync();
         let p = ui.painter_at(r);
         p.rect_filled(r, 0., view::SEA);
-        if self.camera.voxel || self.show_grid {
+        if self.show_grid {
             view::grid(&p, r, self.camera);
         }
         if !self.camera.voxel {
@@ -1178,12 +1176,13 @@ impl Editor {
             });
         if !fresh {
             let mapping = crate::drape::Mapping::plain();
+            self.emitters = crate::ambient::visible(r, self.camera, &self.world);
             let mut geometry = if self.camera.voxel {
                 view::voxel_mesh(r, self.camera, &self.world, &mapping)
             } else {
                 crate::terrain::map_mesh(r, self.camera, &self.world)
             };
-            geometry.texture_id = self.material_atlas.id();
+            geometry.texture_id = self.materials.id();
             self.mesh = Some((
                 r,
                 self.camera,
@@ -1194,6 +1193,7 @@ impl Editor {
         if self.camera.voxel || !self.show_original {
             p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
         }
+        crate::ambient::paint(&p, &self.emitters, ctx.input(|i| i.time));
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
         }
@@ -1485,6 +1485,16 @@ impl eframe::App for Editor {
                     ui.label(RichText::new(&self.status).color(MUTED).size(12.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(pt) = self.hovered {
+                            if let Some(kind) = self
+                                .world
+                                .base
+                                .imported
+                                .as_ref()
+                                .and_then(|m| m.at(pt.x.floor() as i32, pt.y.floor() as i32))
+                            {
+                                ui.label(kind.label())
+                                    .on_hover_text("Terrängtyp i bildimporten");
+                            }
                             if self.tool == Tool::Build {
                                 let q = building::snapped(pt.x, pt.y, self.build_settings.snap);
                                 ui.monospace(format!(

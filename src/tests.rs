@@ -7,6 +7,233 @@ use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::sync::Arc;
 
 #[test]
+fn bellaria_river_bend_forest_and_rock_faces_match_the_painted_source() {
+    use crate::import::{self, Terrain::*};
+    let source = import::read(std::path::Path::new("assets/Bellaria-sammansatt.png")).unwrap();
+    assert_eq!(source.original_size, [8192, 7832]);
+    let base = import::interpret(source, vec![]);
+    let m = base.imported.as_ref().unwrap();
+    for (x, y, kind) in [
+        (941, 801, River),
+        (673, 707, Lake),
+        (926, 787, Forest),
+        (979, 681, Mountain),
+        (1085, 378, Mountain),
+        (1530, 844, Sea),
+        (1085, 926, Sandstone),
+        (639, 445, Lava),
+    ] {
+        assert_eq!(m.at(x, y), Some(kind), "vid {x}, {y}");
+    }
+    let bend = (788..826).flat_map(|y| (916..954).map(move |x| m.at(x, y).unwrap()));
+    assert!(bend.clone().filter(|t| *t == River).count() >= 440);
+    assert!(!bend.into_iter().any(|t| t == Lake));
+}
+
+#[test]
+fn oblique_banks_keep_the_water_level_and_respect_terrain_edits() {
+    use crate::import::{interpret, Source, Terrain::*};
+    let source = Arc::new(Source {
+        name: "Skär".into(),
+        original_size: [36, 36],
+        image: image::RgbaImage::from_fn(36, 36, |x, y| {
+            image::Rgba(if x > y {
+                [117, 121, 127, 255]
+            } else {
+                [0, 0, 0, 0]
+            })
+        }),
+    });
+    let mut world = World::new(interpret(source, vec![]));
+    let water = world.bank(11.8, 12.4).unwrap();
+    let beach = world.bank(12.65, 12.05).unwrap();
+    assert_eq!(water.terrain, Sea);
+    assert_eq!(water.height, 0.);
+    assert!(beach.distance > 0. && beach.height < 1.);
+    // The contour crosses this terrain cell diagonally, even in the micro view.
+    assert!(world.bank(12.05, 12.8).unwrap().distance < 0.);
+    assert_ne!(water.rgb, world.bank(8., 12.4).unwrap().rgb);
+    let i = 12 * 36 + 13;
+    world.set(
+        i,
+        Some(crate::world::Edit {
+            height: 18,
+            lake: false,
+        }),
+    );
+    assert!(world.bank(13.5, 12.5).is_none());
+    assert_eq!(world.surface(13.5, 12.5).0, 18.);
+    world.set(i, None);
+    assert!(world.bank(13.5, 12.5).is_some());
+}
+
+#[test]
+fn reopening_a_biome_project_preserves_its_import_rules_and_elevations() {
+    use crate::import::{interpret_with, ImportRules, Source};
+    let source = Arc::new(Source {
+        name: "Bergskust".into(),
+        original_size: [24, 24],
+        image: image::RgbaImage::from_fn(24, 24, |x, y| {
+            image::Rgba(if x > y {
+                [110, 116, 122, 255]
+            } else {
+                [0, 0, 0, 0]
+            })
+        }),
+    });
+    let old = World::new(interpret_with(source, vec![], ImportRules::Biomes));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Bergskust.voxmap");
+    project::save(&path, &old, Camera::default()).unwrap();
+    let (opened, _) = project::load(&path, island()).unwrap();
+    assert_eq!(
+        opened.base.imported.as_ref().unwrap().rules,
+        ImportRules::Biomes
+    );
+    assert!(opened.bank(9.5, 8.5).is_none());
+    assert_eq!(opened.cell(9, 8).height, old.cell(9, 8).height);
+}
+
+#[test]
+fn biome_island_imports_coastal_sand_forest_types_fields_and_volcanic_rock() {
+    use crate::import::{interpret, Source, Terrain::*};
+    let image = image::load_from_memory(include_bytes!("../assets/Biomon.png"))
+        .unwrap()
+        .into_rgba8();
+    let (w, h) = image.dimensions();
+    let base = interpret(
+        Arc::new(Source {
+            name: "Biomön".into(),
+            original_size: [w, h],
+            image,
+        }),
+        vec![],
+    );
+    let m = base.imported.as_ref().unwrap();
+    for (p, kind) in [
+        ((5, 10), Sea),
+        ((56, 90), Jungle),
+        ((83, 46), Taiga),
+        ((126, 112), Crops),
+        ((193, 90), Desert),
+        ((97, 74), Lake),
+        ((124, 54), Lava),
+        ((119, 55), Basalt),
+    ] {
+        assert_eq!(m.at(p.0, p.1), Some(kind), "vid {p:?}");
+    }
+    assert!(m.present.contains(&Beach) && m.present.contains(&Basalt));
+    let mut shore = 0;
+    for y in 1..h as i32 - 1 {
+        for x in 1..w as i32 - 1 {
+            if m.at(x, y) == Some(Beach)
+                && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    .iter()
+                    .any(|(dx, dy)| m.at(x + dx, y + dy) == Some(Sea))
+            {
+                shore += 1;
+            }
+        }
+    }
+    assert!(shore > 100);
+}
+
+#[test]
+fn imported_resources_effects_and_tree_shapes_are_distinct_and_survive_reopening() {
+    use crate::{
+        building::Material,
+        import::{self, Source, Swatch, Terrain::*},
+    };
+    let kinds = [
+        Granite, Basalt, Sandstone, IronOre, CopperOre, Coal, Lava, Fire, Jungle, Desert,
+    ];
+    let image = image::RgbaImage::from_fn(80, 24, |x, _| {
+        let r = 15 + ((x / 8) * 23) as u8;
+        image::Rgba([r, 32, 212, 255])
+    });
+    let swatches = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, &terrain)| Swatch {
+            rgb: [15 + i as u8 * 23, 32, 212],
+            terrain,
+        })
+        .collect();
+    let source = Arc::new(Source {
+        name: "Materialprov".into(),
+        original_size: [80, 24],
+        image,
+    });
+    let world = World::new(import::interpret(source, swatches));
+    let path = tempfile::tempdir().unwrap();
+    let file = path.path().join("Prov.voxmap");
+    let cam = Camera {
+        center: [56., 12.],
+        voxel: true,
+        scale: 54.,
+        ..Camera::default()
+    };
+    project::save(&file, &world, cam).unwrap();
+    let (loaded, cam) = project::load(&file, island()).unwrap();
+    let m = loaded.base.imported.as_ref().unwrap();
+    for (i, &kind) in kinds.iter().enumerate() {
+        assert_eq!(m.at(i as i32 * 8 + 4, 12), Some(kind));
+    }
+    let crown = |kind, x| import::vegetation(kind, x, 3.5, 1. / 16.).unwrap();
+    assert_eq!(crown(Taiga, 3.5).cap, Material::Pine);
+    let jungle: Vec<_> = (0..24).map(|x| crown(Jungle, x as f32 + 0.5).cap).collect();
+    assert!(jungle.contains(&Material::Palm) && jungle.contains(&Material::Broadleaf));
+    assert!(import::vegetation(Jungle, 3.5, 3.5, 2.).is_none());
+    let viewport = Rect::from_min_size(Pos2::ZERO, vec2(750., 540.));
+    assert!(!crate::ambient::visible(viewport, cam, &loaded).is_empty());
+    assert!(crate::ambient::visible(
+        viewport,
+        Camera {
+            voxel: false,
+            ..cam
+        },
+        &loaded
+    )
+    .is_empty());
+    assert!(crate::ambient::visible(viewport, Camera { scale: 0.5, ..cam }, &loaded).is_empty());
+}
+
+#[test]
+fn old_imports_retain_their_classification_and_heights_after_a_resave() {
+    use crate::import::{self, ImportRules, Source, Terrain};
+    let source = Arc::new(Source {
+        name: "Gammal karta".into(),
+        original_size: [40, 20],
+        image: image::RgbaImage::from_pixel(40, 20, image::Rgba([229, 185, 111, 255])),
+    });
+    let modern = import::interpret(source.clone(), vec![]);
+    assert_eq!(
+        modern.imported.as_ref().unwrap().at(20, 10),
+        Some(Terrain::Desert)
+    );
+    let classic = World::new(import::interpret_with(source, vec![], ImportRules::Classic));
+    assert_eq!(
+        classic.base.imported.as_ref().unwrap().at(20, 10),
+        Some(Terrain::Crops)
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Gammal.voxmap");
+    project::save(&path, &classic, Camera::default()).unwrap();
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data["version"] = 4.into();
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let (opened, cam) = project::load(&path, modern.clone()).unwrap();
+    project::save(&path, &opened, cam).unwrap();
+    let (reopened, _) = project::load(&path, modern).unwrap();
+    assert_eq!(
+        reopened.base.imported.as_ref().unwrap().terrain,
+        classic.base.imported.as_ref().unwrap().terrain
+    );
+    assert_eq!(reopened.cell(20, 10).height, classic.cell(20, 10).height);
+}
+
+#[test]
 fn imported_map_separates_connected_water_and_builds_hills_trees_and_crops() {
     use crate::import::{interpret, vegetation, Source, Terrain::*};
     let image = image::RgbaImage::from_fn(91, 61, |x, y| {

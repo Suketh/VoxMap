@@ -26,6 +26,17 @@ pub enum Material {
     Birch,
     Pine,
     Crop,
+    Palm,
+    Broadleaf,
+    Sand,
+    Granite,
+    Basalt,
+    Sandstone,
+    IronOre,
+    CopperOre,
+    Coal,
+    Lava,
+    Flame,
 }
 impl Material {
     pub fn rgb(self) -> [u8; 3] {
@@ -44,6 +55,17 @@ impl Material {
             Self::Birch => [109, 144, 71],
             Self::Pine => [51, 100, 75],
             Self::Crop => [202, 170, 83],
+            Self::Palm => [71, 151, 75],
+            Self::Broadleaf => [35, 117, 62],
+            Self::Sand => [226, 190, 126],
+            Self::Granite => [157, 140, 143],
+            Self::Basalt => [72, 68, 77],
+            Self::Sandstone => [187, 135, 91],
+            Self::IronOre => [138, 87, 70],
+            Self::CopperOre => [163, 111, 83],
+            Self::Coal => [50, 52, 57],
+            Self::Lava => [235, 79, 21],
+            Self::Flame => [254, 163, 42],
         }
     }
 }
