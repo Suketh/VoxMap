@@ -90,7 +90,6 @@ pub struct Editor {
     show_places: bool,
     show_suggestions: bool,
     show_wildlife: bool,
-    show_clouds: bool,
     suggestions: Vec<crate::settlement::Suggestion>,
     line_start: Option<Spot>,
     build_drag: Option<BuildDrag>,
@@ -200,7 +199,6 @@ impl Editor {
             show_places: true,
             show_suggestions: true,
             show_wildlife: true,
-            show_clouds: true,
             suggestions,
             line_start: None,
             build_drag: None,
@@ -1045,7 +1043,6 @@ impl Editor {
                 if ui.checkbox(&mut self.show_wildlife, "Djurliv").changed() {
                     self.mesh = None;
                 }
-                ui.checkbox(&mut self.show_clouds, "Moln");
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
                 let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
@@ -1329,9 +1326,6 @@ impl Editor {
             p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
         }
         crate::ambient::paint(&p, &self.emitters, ctx.input(|i| i.time));
-        if self.show_clouds {
-            crate::ambient::paint_clouds(&p, r, self.camera, ctx.input(|i| i.time));
-        }
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
         }
