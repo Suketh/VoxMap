@@ -183,6 +183,21 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
         {
             return None;
         }
+        if matches!(
+            kind,
+            Some(
+                crate::import::Terrain::Forest
+                    | crate::import::Terrain::Tree
+                    | crate::import::Terrain::Taiga
+                    | crate::import::Terrain::Jungle
+            )
+        ) && w
+            .build
+            .get(4, (px.floor() as i32, py.floor() as i32))
+            .is_some()
+        {
+            return None;
+        }
         crate::import::vegetation(kind?, px, py, step)
     });
     Sample {

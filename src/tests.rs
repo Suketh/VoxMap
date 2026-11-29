@@ -1277,6 +1277,39 @@ fn natural_road_network_routes_around_lakes_and_connects_villages() {
 }
 
 #[test]
+fn roads_clear_entire_trees_instead_of_slicing_them() {
+    use crate::building::{self, Brush, Material, Settings};
+    let mut w = World::new(island());
+    let tree_s = Settings {
+        brush: Brush::Tree,
+        ..Settings::default()
+    };
+    let tree_plan = building::design(&w, &tree_s, (160, 160), None).unwrap();
+    w.build.apply(tree_plan);
+    assert!(w
+        .build
+        .cells()
+        .values()
+        .any(|c| matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine)));
+
+    // Draw a road grazing one edge of the tree: the whole tree should be cleared.
+    let road_s = Settings {
+        brush: Brush::Road,
+        width: 3,
+        ..Settings::default()
+    };
+    let road_plan = building::design(&w, &road_s, (164, 150), Some((164, 170))).unwrap();
+    w.build.apply(road_plan);
+    assert!(
+        !w.build
+            .cells()
+            .values()
+            .any(|c| matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine)),
+        "entire tree should be cleared when touched by a road"
+    );
+}
+
+#[test]
 fn settlement_suggestions_find_candidates_and_avoid_existing_villages() {
     let mut w = World::new(Base::bellaria());
     let initial = crate::settlement::suggest(&w);

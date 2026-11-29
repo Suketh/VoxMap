@@ -1087,6 +1087,28 @@ pub fn design(
     }
     if s.brush == Brush::Road {
         plan.retain(|&q, _| w.build.get(0, q).is_none_or(|c| c.owner == 0));
+        // Remove entire unowned trees touched by the road instead of slicing them in half.
+        let is_tree = |c: Column| {
+            c.owner == 0 && matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine)
+        };
+        let mut queue: Vec<Spot> = plan
+            .keys()
+            .copied()
+            .filter(|&q| w.build.get(0, q).is_some_and(is_tree))
+            .collect();
+        let mut cleared = HashSet::new();
+        while let Some(cur) = queue.pop() {
+            if !cleared.insert(cur) || cleared.len() > 2048 {
+                continue;
+            }
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let n = (cur.0 + dx, cur.1 + dy);
+                if !cleared.contains(&n) && w.build.get(0, n).is_some_and(is_tree) {
+                    plan.entry(n).or_insert(None);
+                    queue.push(n);
+                }
+            }
+        }
     }
     if matches!(s.brush, Brush::Tree | Brush::Wall)
         && plan
