@@ -167,6 +167,7 @@ fn image_area(level: &Level, area: Area) -> ColorImage {
     }
 }
 pub struct Atlas {
+    pub original: Option<TextureHandle>,
     pub full: TextureHandle,
     pub small: TextureHandle,
     pub coast: TextureHandle,
@@ -198,6 +199,17 @@ impl Atlas {
             y1: l.h,
         };
         Self {
+            original: world.base.imported.as_ref().map(|m| {
+                let src = &m.source.image;
+                ctx.load_texture(
+                    "Importerad kartbild",
+                    ColorImage::from_rgba_unmultiplied(
+                        [src.width() as usize, src.height() as usize],
+                        src.as_raw(),
+                    ),
+                    TextureOptions::LINEAR,
+                )
+            }),
             full: load(0, "Bellaria"),
             small: load(2, "Översikt"),
             coast: ctx.load_texture(

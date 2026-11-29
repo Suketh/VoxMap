@@ -1,14 +1,15 @@
 # Roadmap för VoxMap
 
-Målet är att en spelledare ska kunna forma en hel kontinent och sedan bygga en trovärdig plats på samma karta. Lindeby är vår provplats. Där kan en medutvecklare följa samma hus från ortsmarkeringen på kontinenten till en enskild byggcell vid dörren.
+Målet är att en spelledare ska kunna börja med sin egen ritade karta och följa samma landskap från kontinent till enskild terrängruta. Utvecklingen prioriterar nu att kustlinjer, vattendrag, höjd och markanvändning överlever övergången till voxelvyn.
 
-## Utgångsläge i v0.2.0
+## Utgångsläge i v0.3.0
 
 | Område | Går att prova i utgåvan |
 | --- | --- |
 | Kontinent | Öppna Bellaria eller generera ett landskap från ett frö. Måla berg och sjöar, sätt ut byar och växla kartlager. |
+| Kartimport | Öppna en PNG eller JPEG, jämför bild och terrängtolkning och kalibrera kartans palett med färgprov. Prova därefter samma utsnitt i voxelvyn. |
 | Närbild | Markera en stuga i båda vyerna, dra den, finjustera en byggcell i taget, vrid runt tröskeln och byt takmaterial. Växla mellan byns kartbild och voxelvy med Tab. |
-| Projektfiler | Formatversion 3 sparar husets identitet och vägcellerna under det. Formatversion 1 och 2 går att öppna. Igenkända äldre husmallar går att flytta som hus. |
+| Projektfiler | Importerade projekt i formatversion 4 innehåller sitt eget bildunderlag. Formatversionerna 1–3 går att öppna. |
 
 En byggcell rymmer i dag en stapel med underkant och två materialskikt. Det påverkar vilka konstruktioner som går att beskriva, exempelvis ett gångbart brospann ovanför en separat byggd yta. [README och provkarta](README.md) · [Byggmodell](src/building.rs)
 
@@ -16,9 +17,9 @@ En byggcell rymmer i dag en stapel med underkant och två materialskikt. Det på
 
 | Prioritet | Vad användaren ska kunna göra | Så kan en medutvecklare visa att det fungerar |
 | --- | --- | --- |
-| 1. Låt en tillbyggnad följa huset | Knyt en egen farstukvist utanför husets nuvarande grund till stugan. Grannens mur och bygatan ska ligga kvar när huset flyttas. | Bygg två trappsteg utanför dörren, välj vilka celler som hör till huset, rotera och ångra. Spara, öppna igen och kontrollera i båda vyerna. |
+| 1. Korrigera tolkningen lokalt | Måla om en enstaka yta när två symboler på kartan delar färg. | Gör en enskild feltolkad åker till äng och behåll resten av åkrarna. Ångra, spara och jämför båda vyerna. |
 | 2. Behålla flytet i stora världar | Zooma från en kontinent till en tät by och dra en lång väg med följsam förhandsvisning. | Mät bildtid och minnesanvändning vid samma kameraåkning i Bellaria, Lindeby och en tät skog. Jämför före och efter på samma dator. Välj vilka delar av renderingen som ska optimeras utifrån mätningen. |
-| 3. Skapa eget kartunderlag och egna biomer | Hämta in en egen kontinentbild, ange kustlinjen och måla exempelvis skog, myr och öppet gräsland över större områden. | Skapa ett projekt från en liten PNG och måla två biomer intill varandra. Öppna projektet på en annan dator och kontrollera kust, material och övergången mellan biomer i båda vyerna. |
+| 3. Bevara smala floder och läs riktiga höjder | Låt en detaljerad karta behålla vattendrag som är smalare än en terrängruta. Komplettera färgkartan med en valfri höjdmodell. | Följ en biflod fram till mynningen i båda vyerna. Jämför bergspass och sjönivå med den inlästa höjdmodellen. |
 | 4. Bygga över och under samma plats | Lägg ett brospann över en väg eller ett vattendrag och redigera de två nivåerna var för sig. | Prova en modell med flera höjdintervall per byggcell. Kontrollera träffyta, ångra och återöppning för både bron och en karta från v0.1.0 innan sparformatet ändras. |
 
 ## Idéer från Wonderdraft att prova i Lindeby
@@ -51,7 +52,7 @@ Skogspaketet Treeblock har separata bildvarianter för mitt och kanter. I en Vox
 ## Beslut inför kommande versioner
 
 - Hur ska användaren lägga till och ta loss byggceller från en husgrupp när flera byggnader ligger vägg i vägg?
-- Ska ett importerat kartunderlag bäddas in i projektfilen eller följa med som en separat fil? En karta som flyttas mellan två datorer ger ett konkret testfall.
+- Vilken importupplösning behövs för en regional karta där floder eller karttecken bara är några pixlar breda i originalet?
 - Vilka licenser ska gälla för källkoden, Bellaria-kartan och övrig grafik? Projektägaren behöver ange villkoren för respektive del.
 
 För att ta en uppgift, leta upp eller öppna ett ärende och beskriv vilket arbetsmoment du vill förbättra. Länka ärendet från din pull request så går det att följa förslaget från kartutsnitt till färdig ändring. [GitHub Issues](https://github.com/Suketh/VoxMap/issues)

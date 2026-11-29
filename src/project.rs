@@ -3,6 +3,7 @@ use crate::{
     view::Camera,
     world::{Base, Edit, Village, World, MAX_HEIGHT},
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -30,6 +31,55 @@ struct Project {
     houses: Vec<crate::houses::House>,
     #[serde(default)]
     seed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<EmbeddedImage>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EmbeddedImage {
+    name: String,
+    original_size: [u32; 2],
+    png: String,
+    swatches: Vec<crate::import::Swatch>,
+}
+impl EmbeddedImage {
+    fn encode(m: &crate::import::Imported) -> Result<Self> {
+        let mut bytes = Vec::new();
+        m.source.image.write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )?;
+        Ok(Self {
+            name: m.source.name.clone(),
+            original_size: m.source.original_size,
+            png: STANDARD.encode(bytes),
+            swatches: m.swatches.clone(),
+        })
+    }
+    fn into_base(self, size: [usize; 2]) -> Result<Arc<Base>> {
+        use image::ImageDecoder;
+        if size
+            .iter()
+            .any(|&n| n == 0 || n > crate::import::MAX_SIDE as usize)
+            || self.original_size.contains(&0)
+            || self.swatches.len() > 32
+            || self.png.len() > 32 * 1024 * 1024
+        {
+            return Err("Ogiltigt bildunderlag.".into());
+        }
+        let bytes = STANDARD.decode(self.png)?;
+        let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes))?;
+        if decoder.dimensions() != (size[0] as u32, size[1] as u32) {
+            return Err("Bildens mått stämmer inte med kartan.".into());
+        }
+        let image = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
+        let source = crate::import::Source {
+            name: self.name,
+            original_size: self.original_size,
+            image,
+        };
+        Ok(crate::import::interpret(Arc::new(source), self.swatches))
+    }
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Packed {
@@ -84,8 +134,10 @@ impl Packed {
 }
 pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
     let data = Project {
-        version: 3,
-        source: if world.base.seed.is_some() {
+        version: if world.base.imported.is_some() { 4 } else { 3 },
+        source: if world.base.imported.is_some() {
+            "kartbild/v1"
+        } else if world.base.seed.is_some() {
             "landskap/v1"
         } else {
             SOURCE
@@ -96,6 +148,12 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         edits: world.edits.clone(),
         villages: world.villages.clone(),
         seed: world.base.seed,
+        image: world
+            .base
+            .imported
+            .as_ref()
+            .map(EmbeddedImage::encode)
+            .transpose()?,
         construction: Packed::encode(&world.build),
         houses: world
             .houses
@@ -120,11 +178,15 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
 }
 pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    if !(1..=3).contains(&data.version) {
+    if !(1..=4).contains(&data.version) {
         return Err("Okänd projektversion.".into());
     }
     let base = match (data.source.as_str(), data.seed) {
-        (SOURCE, None) if base.seed.is_none() => base,
+        ("kartbild/v1", None) if data.version == 4 => data
+            .image
+            .ok_or("Bildunderlaget saknas.")?
+            .into_base(data.size)?,
+        (SOURCE, None) if base.is_bellaria() => base,
         (SOURCE, None) => Base::bellaria(),
         ("landskap/v1", Some(seed)) if data.version >= 2 => {
             if base.seed == Some(seed) {
@@ -172,7 +234,7 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         world.base.level.h as i32 * 16,
     )?;
     for h in data.houses {
-        if data.version != 3 || !h.validate(&world) || world.houses.insert(h.id, h).is_some() {
+        if data.version < 3 || !h.validate(&world) || world.houses.insert(h.id, h).is_some() {
             return Err("Ogiltiga hus i kartfilen.".into());
         }
     }

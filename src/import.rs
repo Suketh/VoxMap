@@ -1,0 +1,486 @@
+use crate::world::{Area, Base, Cell, Level};
+use image::{imageops::FilterType, ImageFormat, ImageReader, RgbaImage};
+use serde::{Deserialize, Serialize};
+use std::{collections::VecDeque, path::Path, sync::Arc};
+
+pub const MAX_SIDE: u32 = 2048;
+const MAX_INPUT_PIXELS: u64 = 128 * 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Terrain {
+    Plain,
+    Water,
+    Sea,
+    Lake,
+    River,
+    Hill,
+    Mountain,
+    Tree,
+    Forest,
+    Crops,
+}
+use Terrain::*;
+impl Terrain {
+    pub const LEGEND: [Self; 9] = [Sea, Lake, River, Plain, Hill, Mountain, Tree, Forest, Crops];
+    pub fn label(self) -> &'static str {
+        match self {
+            Plain => "Öppen mark",
+            Water => "Vatten (automatiskt)",
+            Sea => "Hav",
+            Lake => "Sjö",
+            River => "Flod",
+            Hill => "Kulle",
+            Mountain => "Berg",
+            Tree => "Träd",
+            Forest => "Skog",
+            Crops => "Åker",
+        }
+    }
+    pub fn color(self) -> [u8; 3] {
+        match self {
+            Sea => [42, 83, 105],
+            Lake | Water => [71, 149, 177],
+            River => [96, 183, 191],
+            Plain => [157, 177, 107],
+            Hill => [174, 151, 103],
+            Mountain => [146, 143, 137],
+            Forest => [55, 105, 78],
+            Tree => [91, 139, 77],
+            Crops => [207, 177, 94],
+        }
+    }
+    fn wet(self) -> bool {
+        matches!(self, Water | Sea | Lake | River)
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Swatch {
+    pub rgb: [u8; 3],
+    pub terrain: Terrain,
+}
+
+pub struct Source {
+    pub name: String,
+    pub original_size: [u32; 2],
+    pub image: RgbaImage,
+}
+pub struct Imported {
+    pub source: Arc<Source>,
+    pub swatches: Vec<Swatch>,
+    pub terrain: Vec<Terrain>,
+}
+impl Imported {
+    pub fn at(&self, x: i32, y: i32) -> Option<Terrain> {
+        let (w, h) = self.source.image.dimensions();
+        (x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h)
+            .then(|| self.terrain[y as usize * w as usize + x as usize])
+    }
+}
+
+// Synthesize only the visible detail. Its position is anchored to the terrain grid at every zoom.
+pub fn vegetation(kind: Terrain, x: f32, y: f32, step: f32) -> Option<crate::building::Column> {
+    use crate::building::{noise, Column, Material, FOLLOW};
+    if step > 1. {
+        return None;
+    }
+    let seed = noise(x.floor() as i32, y.floor() as i32);
+    let (bottom, eave, top, side, cap) = match kind {
+        Forest | Tree => {
+            let jitter = |v: u32| (v % 101) as f32 / 500. - 0.1;
+            let dx = x.fract() - 0.5 - jitter(seed);
+            let dy = y.fract() - 0.5 - jitter(seed >> 8);
+            let radius = 0.31 + (seed % 11) as f32 * 0.009;
+            let d = (dx * dx + dy * dy) / (radius * radius);
+            if d > 1. {
+                return None;
+            }
+            let tall = 25 + (seed % 17) as u8;
+            let trunk = d < 0.08;
+            let shape = (1. - d).sqrt();
+            let top = tall + (shape * 22.) as u8;
+            (
+                if trunk { 0 } else { tall - 6 },
+                if trunk { tall - 5 } else { tall - 6 },
+                top,
+                Material::Timber,
+                if seed.is_multiple_of(3) {
+                    Material::Pine
+                } else {
+                    Material::Leaf
+                },
+            )
+        }
+        Crops if step <= 0.25 && (x * 4.).fract() < 0.48 => {
+            (0, 1, 4 + (seed % 3) as u8, Material::Earth, Material::Crop)
+        }
+        _ => return None,
+    };
+    Some(Column {
+        owner: 0,
+        floor: FOLLOW,
+        bottom,
+        eave,
+        top,
+        side,
+        cap,
+    })
+}
+
+pub fn is_image(path: &Path) -> bool {
+    path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
+        ["png", "jpg", "jpeg"]
+            .iter()
+            .any(|ext| s.eq_ignore_ascii_case(ext))
+    })
+}
+pub fn read(path: &Path) -> crate::project::Result<Arc<Source>> {
+    let reader = ImageReader::open(path)?.with_guessed_format()?;
+    if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg)) {
+        return Err("Välj en PNG- eller JPEG-bild.".into());
+    }
+    let mut decoder = reader.into_decoder()?;
+    use image::ImageDecoder;
+    let (w, h) = decoder.dimensions();
+    if w.min(h) == 0 || u64::from(w) * u64::from(h) > MAX_INPUT_PIXELS {
+        return Err(
+            "Bilden är för stor eller tom. Gränsen är 128 megapixlar (134 217 728 bildpunkter)."
+                .into(),
+        );
+    }
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    let original_size = [image.width(), image.height()];
+    if original_size[0].max(original_size[1]) > MAX_SIDE {
+        image = image.resize(MAX_SIDE, MAX_SIDE, FilterType::Triangle);
+    }
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    Ok(Arc::new(Source {
+        name,
+        original_size,
+        image: image.into_rgba8(),
+    }))
+}
+
+fn swatch_at([r, g, b]: [u8; 3], swatches: &[Swatch]) -> Option<Terrain> {
+    let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+    let nearest = swatches
+        .iter()
+        .rev()
+        .map(|s| {
+            let [sr, sg, sb] = s.rgb.map(i32::from);
+            (
+                2 * (r - sr).pow(2) + 3 * (g - sg).pow(2) + (b - sb).pow(2),
+                s.terrain,
+            )
+        })
+        .min_by_key(|s| s.0);
+    nearest.filter(|s| s.0 <= 6 * 26 * 26).map(|s| s.1)
+}
+fn classify([r, g, b]: [u8; 3]) -> Terrain {
+    let [r, g, b] = [r, g, b].map(i32::from);
+    if b > r + 13 && g > r + 5 && b + 23 > g {
+        return Water;
+    }
+    let spread = r.max(g).max(b) - r.min(g).min(b);
+    if (spread < 24 && (57..224).contains(&g)) || (r > g + 8 && g > b + 7 && r < 130) {
+        return Mountain;
+    }
+    if g > r + 4 && g > b + 13 && (g < 125 || (g < 172 && g - r > 23)) {
+        return Forest;
+    }
+    if r > g + 5 && r < g + 53 && g > b + 33 && g - b > r - g && r > 147 {
+        return Crops;
+    }
+    if r > g + 11 && g > b + 10 && r < 219 {
+        return Hill;
+    }
+    Plain
+}
+
+// Cold shadows on painted snow can have the same hue as water. Look for the
+// neighbouring bright snow and contrasting blue-grey ink before interpreting the hue.
+fn snowy_relief(image: &RgbaImage, x: u32, y: u32) -> bool {
+    let step = (image.width().max(image.height()) / 480).clamp(1, 5) as i32;
+    let mut snow = 0;
+    let mut shadow = 0;
+    let (mut darkest, mut brightest) = (255, 0);
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let (px, py) = (x as i32 + dx * step, y as i32 + dy * step);
+            if px < 0 || py < 0 || px >= image.width() as i32 || py >= image.height() as i32 {
+                continue;
+            }
+            let [r, g, b, a] = image.get_pixel(px as u32, py as u32).0.map(i32::from);
+            if a < 80 || b + 4 < g || g + 5 < r || b - r > 110 {
+                continue;
+            }
+            snow += i32::from(r >= 170 && b >= r);
+            shadow += i32::from(r < 158 && b > r + 10 && g > r + 3);
+            darkest = darkest.min(r);
+            brightest = brightest.max(r);
+        }
+    }
+    snow >= 4 && shadow >= 2 && brightest - darkest >= 48
+}
+
+fn neighbors(i: usize, w: usize, h: usize, mut f: impl FnMut(usize)) {
+    let x = i % w;
+    if x > 0 {
+        f(i - 1)
+    }
+    if x + 1 < w {
+        f(i + 1)
+    }
+    if i >= w {
+        f(i - w)
+    }
+    if i + w < w * h {
+        f(i + w)
+    }
+}
+// Two sweeps give the Manhattan distance to the nearest cell outside the mask.
+fn distance(kinds: &[Terrain], w: usize, h: usize, inside: impl Fn(Terrain) -> bool) -> Vec<u16> {
+    let mut d: Vec<u16> = kinds
+        .iter()
+        .map(|&k| if inside(k) { 8192 } else { 0 })
+        .collect();
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if x > 0 {
+                d[i] = d[i].min(d[i - 1] + 1)
+            }
+            if y > 0 {
+                d[i] = d[i].min(d[i - w] + 1)
+            }
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            let i = y * w + x;
+            if x + 1 < w {
+                d[i] = d[i].min(d[i + 1] + 1)
+            }
+            if y + 1 < h {
+                d[i] = d[i].min(d[i + w] + 1)
+            }
+        }
+    }
+    d
+}
+
+fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize) {
+    let width = (w.min(h) / 160).clamp(2, 7) as u16;
+    let depth = distance(kinds, w, h, Terrain::wet);
+    let mut seen = vec![false; kinds.len()];
+    let mut fringe = VecDeque::new();
+    let mut component = Vec::new();
+    // Wide water bodies form separate cores even when a thin river joins them.
+    for i in 0..kinds.len() {
+        if seen[i] || depth[i] < width {
+            continue;
+        }
+        component.clear();
+        component.push(i);
+        seen[i] = true;
+        let mut ocean = false;
+        let mut at = 0;
+        while at < component.len() {
+            let j = component[at];
+            at += 1;
+            ocean |=
+                j < w || j + w >= kinds.len() || j % w == 0 || j % w == w - 1 || kinds[j] == Sea;
+            neighbors(j, w, h, |n| {
+                if !seen[n] && depth[n] >= width {
+                    seen[n] = true;
+                    component.push(n)
+                }
+            });
+        }
+        let kind = if ocean { Sea } else { Lake };
+        for &j in &component {
+            if kinds[j] == Water {
+                kinds[j] = kind
+            }
+            if depth[j] == width {
+                fringe.push_back((j, kind, 1u16))
+            }
+        }
+    }
+    while let Some((j, kind, step)) = fringe.pop_front() {
+        neighbors(j, w, h, |n| {
+            if !seen[n] && depth[n] > 0 {
+                seen[n] = true;
+                if kinds[n] == Water {
+                    kinds[n] = kind
+                }
+                if step < width - 1 {
+                    fringe.push_back((n, kind, step + 1))
+                }
+            }
+        });
+    }
+    // Fine detached ponds and long watercourses may have no core at all.
+    for i in 0..kinds.len() {
+        if kinds[i] != Water {
+            continue;
+        }
+        component.clear();
+        component.push(i);
+        kinds[i] = River;
+        let (mut xmin, mut xmax, mut ymin, mut ymax) = (i % w, i % w, i / w, i / w);
+        let mut at = 0;
+        while at < component.len() {
+            let j = component[at];
+            at += 1;
+            xmin = xmin.min(j % w);
+            xmax = xmax.max(j % w);
+            ymin = ymin.min(j / w);
+            ymax = ymax.max(j / w);
+            neighbors(j, w, h, |n| {
+                if kinds[n] == Water {
+                    kinds[n] = River;
+                    component.push(n)
+                }
+            });
+        }
+        let (a, b) = (xmax - xmin + 1, ymax - ymin + 1);
+        if a.max(b) <= usize::from(width) * 2 && a.max(b) <= 2 * a.min(b) {
+            for &j in &component {
+                kinds[j] = Lake;
+            }
+        }
+    }
+}
+
+pub fn interpret(source: Arc<Source>, swatches: Vec<Swatch>) -> Arc<Base> {
+    let image = &source.image;
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let mut kinds: Vec<_> = image
+        .enumerate_pixels()
+        .map(|(x, y, p)| {
+            let [r, g, b, a] = p.0;
+            if a < 80 {
+                Sea
+            } else {
+                swatch_at([r, g, b], &swatches).unwrap_or_else(|| {
+                    let [red, green, blue] = [r, g, b].map(i32::from);
+                    if red >= 50
+                        && blue + 4 >= green
+                        && green + 5 >= red
+                        && (0..100).contains(&(blue - red))
+                        && snowy_relief(image, x, y)
+                    {
+                        Mountain
+                    } else {
+                        classify([r, g, b])
+                    }
+                })
+            }
+        })
+        .collect();
+    water_shapes(&mut kinds, w, h);
+    // An isolated green symbol is a tree. Continuous green areas form forest.
+    let green = kinds.clone();
+    for (i, k) in kinds.iter_mut().enumerate() {
+        if *k != Forest {
+            continue;
+        }
+        let mut count = 0;
+        for y in (i / w).saturating_sub(2)..=(i / w + 2).min(h - 1) {
+            for x in (i % w).saturating_sub(2)..=(i % w + 2).min(w - 1) {
+                count += usize::from(green[y * w + x] == Forest);
+            }
+        }
+        let [r, g, b, _] = image.get_pixel((i % w) as u32, (i / w) as u32).0;
+        if count <= 4 && swatch_at([r, g, b], &swatches) != Some(Forest) {
+            *k = Tree;
+        }
+    }
+    let shore = distance(&kinds, w, h, |k| !k.wet());
+    let upland = distance(&kinds, w, h, |k| matches!(k, Hill | Mountain));
+    let mut cells: Vec<_> = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, &kind)| {
+            let [r, g, b, _] = image.get_pixel((i % w) as u32, (i / w) as u32).0;
+            let tone = (r as f32 * 0.28 + g as f32 * 0.56 + b as f32 * 0.16) / 255.;
+            let inland = shore[i].min(24) as f32;
+            let foot = 2. + inland * 0.17;
+            let ridge = (upland[i] as f32).sqrt().min(6.);
+            let height = match kind {
+                Sea => 0.,
+                Lake | River | Water => 1.,
+                Hill => foot + 2. + ridge * 2.6,
+                Mountain => foot + 5. + ridge * (5.8 + 2.4 * tone),
+                _ => foot,
+            };
+            let mut rgb = kind
+                .color()
+                .map(|v| (v as f32 * (0.84 + 0.27 * tone)) as u8);
+            if kind == Mountain && b >= r {
+                let snow = ((tone - 0.46) * 2.1).clamp(0., 1.);
+                rgb = std::array::from_fn(|i| {
+                    (rgb[i] as f32 * (1. - snow) + [226., 233., 239.][i] * snow) as u8
+                });
+            }
+            Cell {
+                rgb,
+                height: height.round() as u8,
+                coverage: if kind == Sea { 0 } else { 255 },
+                lake: kind.wet() && kind != Sea,
+            }
+        })
+        .collect();
+    let heights: Vec<_> = cells.iter().map(|c| u16::from(c.height)).collect();
+    for (i, c) in cells.iter_mut().enumerate() {
+        if kinds[i].wet() {
+            continue;
+        }
+        let mut sum = 4 * heights[i];
+        let mut weight = 4;
+        neighbors(i, w, h, |j| {
+            sum += heights[j];
+            weight += 1;
+        });
+        c.height = ((sum + weight / 2) / weight) as u8;
+    }
+    let mut bounds = Area {
+        x0: w,
+        y0: h,
+        x1: 0,
+        y1: 0,
+    };
+    for (x, y, p) in image.enumerate_pixels() {
+        if p.0[3] >= 80 {
+            bounds.x0 = bounds.x0.min(x as usize);
+            bounds.y0 = bounds.y0.min(y as usize);
+            bounds.x1 = bounds.x1.max(x as usize + 1);
+            bounds.y1 = bounds.y1.max(y as usize + 1);
+        }
+    }
+    if bounds.x1 == 0 {
+        bounds = Area {
+            x0: 0,
+            y0: 0,
+            x1: w,
+            y1: h,
+        };
+    }
+    Arc::new(Base {
+        imported: Some(Imported {
+            source,
+            swatches,
+            terrain: kinds,
+        }),
+        seed: None,
+        level: Level { w, h, cells },
+        bounds,
+    })
+}

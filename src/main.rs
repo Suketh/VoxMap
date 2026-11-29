@@ -8,6 +8,7 @@ mod editor;
 mod example;
 mod firstperson;
 mod houses;
+mod import;
 mod materials;
 mod project;
 mod terrain;
@@ -20,7 +21,7 @@ fn main() -> eframe::Result<()> {
     let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("VoxMap")
+            .with_title(concat!("VoxMap ", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1300., 820.])
             .with_min_inner_size([840., 560.]),
         ..Default::default()

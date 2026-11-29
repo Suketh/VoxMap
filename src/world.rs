@@ -110,10 +110,14 @@ impl Area {
 
 pub struct Base {
     pub seed: Option<u32>,
+    pub imported: Option<crate::import::Imported>,
     pub level: Level,
     pub bounds: Area,
 }
 impl Base {
+    pub fn is_bellaria(&self) -> bool {
+        self.seed.is_none() && self.imported.is_none()
+    }
     pub fn generated(seed: u32) -> Arc<Self> {
         let (w, h) = (1024usize, 768usize);
         let mut cells = Vec::with_capacity(w * h);
@@ -172,6 +176,7 @@ impl Base {
         }
         Arc::new(Base {
             seed: Some(seed),
+            imported: None,
             level: Level { w, h, cells },
             bounds: bounds.unwrap(),
         })
@@ -239,6 +244,7 @@ impl Base {
         }
         Arc::new(Self {
             seed: None,
+            imported: None,
             level: Level { w, h, cells },
             bounds: bounds.unwrap(),
         })
@@ -274,7 +280,7 @@ pub struct World {
 impl World {
     pub fn new(base: Arc<Base>) -> Self {
         let mut levels = vec![base.level.clone()];
-        while levels.last().unwrap().w.max(levels.last().unwrap().h) > 1 {
+        while levels.len() < 3 || levels.last().unwrap().w.max(levels.last().unwrap().h) > 1 {
             let prev = levels.last().unwrap();
             let (w, h) = (prev.w.div_ceil(2), prev.h.div_ceil(2));
             let cells = (0..w * h).map(|i| prev.reduce(i % w, i / w)).collect();

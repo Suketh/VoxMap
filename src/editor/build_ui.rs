@@ -334,9 +334,17 @@ impl Editor {
         let mut choice = None;
         let mut example = false;
         let mut cancel = false;
+        let mut import = false;
         let response = egui::Modal::new(egui::Id::new("ny_värld")).show(ctx, |ui| {
             ui.heading("Ny värld");
-            ui.label("Skapa ett eget landskap med ett frö eller öppna Bellarias grundkarta.");
+            if ui
+                .button("Importera kartbild…")
+                .on_hover_text("Skapa voxelterräng från PNG eller JPG")
+                .clicked()
+            {
+                import = true;
+            }
+            ui.separator();
             ui.horizontal(|ui| {
                 ui.label("Världsfrö");
                 ui.add(egui::DragValue::new(&mut seed));
@@ -358,6 +366,10 @@ impl Editor {
             });
         });
         self.new_seed = Some(seed);
+        if import {
+            self.pick_image(ctx);
+            return;
+        }
         if cancel || response.should_close() {
             self.new_seed = None;
         }
@@ -371,34 +383,20 @@ impl Editor {
             } else {
                 let base = if generate {
                     Base::generated(seed)
-                } else if self.world.base.seed.is_none() {
+                } else if self.world.base.is_bellaria() {
                     self.world.base.clone()
                 } else {
                     Base::bellaria()
                 };
                 (World::new(base), Camera::default())
             };
-            self.world = world;
-            self.walker = None;
-            self.first_person = false;
-            self.house_preview = None;
+            self.replace_world(ctx, world, cam, None);
             self.selected_house = if example {
                 self.world.houses.last_key_value().map(|(&id, _)| id)
             } else {
                 None
             };
-            self.moving_house = false;
-            self.house_drag = None;
-            self.atlas = Atlas::new(ctx, &self.world);
-            self.detail = Default::default();
-            self.camera = cam;
             self.fit = !example;
-            self.mesh = None;
-            self.path = None;
-            self.undo.clear();
-            self.redo.clear();
-            self.line_start = None;
-            self.village_name.clear();
             self.tool = if example { Tool::Select } else { Tool::Pan };
             self.revision = if generate {
                 self.serial += 1;
