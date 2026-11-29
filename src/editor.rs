@@ -526,7 +526,11 @@ impl Editor {
                         ));
                     }
                     ui.label(RichText::new("VoxMap").size(23.).strong());
-                    ui.add_space(10.);
+                    ui.label(
+                        RichText::new(env!("CARGO_PKG_VERSION"))
+                            .size(14.)
+                            .color(MUTED),
+                    );
                     ui.separator();
                     ui.add_space(5.);
                     let name = self

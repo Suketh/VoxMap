@@ -2,7 +2,7 @@
 
 VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in en ritad karta som PNG eller JPG, kontrollera hur landskapet tolkas och öppna det som en redigerbar voxelvärld. Kartvyn och voxelvyn använder samma terräng.
 
-**[Hämta VoxMap 0.3.0 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.0/VoxMap.exe)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
+**[Hämta VoxMap 0.3.1 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.1/VoxMap.exe)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
 
 ## Från kartbild till voxelvärld
 
