@@ -16,6 +16,94 @@ pub fn lod(cam: Camera) -> usize {
 fn pitch(level: usize) -> f32 {
     (1 << level) as f32 / 16.
 }
+/// The camera seen from a grid turned in quarter steps so that the viewer always stands
+/// on its +x/+y side. Drawing order, visible faces and shadows then never change.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame {
+    q: i32,
+    pub c: f32,
+    pub s: f32,
+    pub tilt: f32,
+    pub rise: f32,
+    scale: f32,
+    center: Pos2,
+    origin: Pos2,
+}
+impl Frame {
+    pub fn new(cam: Camera, r: Rect) -> Self {
+        let h = cam.heading().rem_euclid(360.);
+        let mut q = (h / 90.).floor() as i32;
+        let mut f = h - q as f32 * 90.;
+        if q >= 4 {
+            (q, f) = (0, 0.);
+        }
+        let (s, c) = f.to_radians().sin_cos();
+        let center = Self::turn(q, pos2(cam.center[0], cam.center[1]));
+        Self {
+            q,
+            c,
+            s,
+            tilt: cam.tilt(),
+            rise: cam.relief(),
+            scale: cam.scale,
+            center,
+            origin: r.center(),
+        }
+    }
+    fn turn(q: i32, p: Pos2) -> Pos2 {
+        match q & 3 {
+            0 => p,
+            1 => pos2(-p.y, p.x),
+            2 => pos2(-p.x, -p.y),
+            _ => pos2(p.y, -p.x),
+        }
+    }
+    pub fn to_frame(self, p: Pos2) -> Pos2 {
+        Self::turn(self.q, p)
+    }
+    pub fn to_world(self, p: Pos2) -> Pos2 {
+        Self::turn(4 - self.q, p)
+    }
+    /// World cell index of frame cell (u, v).
+    pub fn cell(self, u: i32, v: i32) -> (i32, i32) {
+        match self.q & 3 {
+            0 => (u, v),
+            1 => (v, -u - 1),
+            2 => (-u - 1, -v - 1),
+            _ => (-v - 1, u),
+        }
+    }
+    /// Frame rectangle covering a world rectangle.
+    pub fn rect(self, r: Rect) -> Rect {
+        let mut b = Rect::NOTHING;
+        for p in [
+            r.left_top(),
+            r.right_top(),
+            r.left_bottom(),
+            r.right_bottom(),
+        ] {
+            b.extend_with(self.to_frame(p));
+        }
+        b
+    }
+    pub fn project(self, u: f32, v: f32, z: f32) -> Pos2 {
+        let (dx, dy) = (u - self.center.x, v - self.center.y);
+        self.origin
+            + vec2(
+                self.c * dx - self.s * dy,
+                (self.s * dx + self.c * dy) * self.tilt - z * self.rise,
+            ) * self.scale
+    }
+    pub fn plane(self, p: Pos2, z: f32) -> Pos2 {
+        let v = (p - self.origin) / self.scale;
+        let depth = (v.y + z * self.rise) / self.tilt;
+        self.center
+            + vec2(
+                self.c * v.x + self.s * depth,
+                -self.s * v.x + self.c * depth,
+            )
+    }
+}
 #[derive(Clone, Copy, Default)]
 struct Sample {
     land: bool,
@@ -105,25 +193,92 @@ fn interpolate(z: [f32; 4], u: f32, v: f32) -> f32 {
 pub fn height(cam: Camera, p: Pos2, w: &World) -> f32 {
     let l = lod(cam);
     let d = pitch(l);
+    // Roof cells split along the same diagonal as the drawn view, so use its frame.
+    let frame = Frame::new(cam, Rect::ZERO);
+    let p = frame.to_frame(p);
     let (x, y) = ((p.x / d).floor() as i32, (p.y / d).floor() as i32);
-    let s = sample(w, l, x, y);
+    let (wx, wy) = frame.cell(x, y);
+    let s = sample(w, l, wx, wy);
     if let Some(c) = s.object.filter(|&c| pitched(c, l)) {
         return s.z.max(interpolate(
-            roof_profile(c, x, y, |i, j| w.build.get(l, (i, j))),
+            roof_profile(c, x, y, |i, j| w.build.get(l, frame.cell(i, j))),
             p.x / d - x as f32,
             p.y / d - y as f32,
         ));
     }
     s.solid().map_or(s.z, |(_, top)| top)
 }
-pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
-    let ground = cam.plane(r, screen, 0.);
-    if !cam.voxel {
-        return (ground, 0.);
+/// What a first-person ray sees at one point: the highest surface and its colours.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Probe {
+    pub top: f32,
+    pub eave: f32,
+    /// Underside of a raised part (tree crown, eaves, bridge); equals `ground` otherwise.
+    pub under: f32,
+    pub surface: [u8; 3],
+    pub side: Option<[u8; 3]>,
+    pub water: bool,
+    pub ground: f32,
+    pub ground_rgb: [u8; 3],
+}
+/// Samples the same height field as the voxel view at `level` (0 = build cells).
+pub(crate) fn probe(w: &World, level: usize, p: Pos2) -> Probe {
+    let d = pitch(level);
+    let (x, y) = ((p.x / d).floor() as i32, (p.y / d).floor() as i32);
+    let s = sample(w, level, x, y);
+    let water = !s.land || s.lake;
+    let ground_rgb = if s.land { s.rgb } else { crate::world::OCEAN };
+    let ground = Probe {
+        top: s.z,
+        eave: s.z,
+        under: s.z,
+        surface: ground_rgb,
+        side: None,
+        water,
+        ground: s.z,
+        ground_rgb,
+    };
+    let Some(c) = s.object else {
+        return ground;
+    };
+    let Some((under, top)) = s.solid() else {
+        return ground;
+    };
+    let eave = c.heights(s.z)[1].max(s.z);
+    let top = if pitched(c, level) {
+        s.z.max(interpolate(
+            roof_profile(c, x, y, |i, j| w.build.get(level, (i, j))),
+            p.x / d - x as f32,
+            p.y / d - y as f32,
+        ))
+    } else {
+        top
+    };
+    Probe {
+        top,
+        eave: eave.min(top),
+        under: under.min(top),
+        surface: c.cap.rgb(),
+        side: Some(c.side.rgb()),
+        water,
+        ground: s.z,
+        ground_rgb,
     }
+}
+pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
+    if !cam.voxel || cam.relief() < 1e-4 {
+        return (cam.plane(r, screen, 0.), 0.);
+    }
+    let frame = Frame::new(cam, r);
+    let ground = frame.plane(screen, 0.);
     let l = lod(cam);
     let size = pitch(l);
-    let dir = vec2(0.4226183, 0.9063078) * cam.relief() / 0.68;
+    let at = |x, y| {
+        let (x, y) = frame.cell(x, y);
+        sample(w, l, x, y)
+    };
+    let built = |i, j| w.build.get(l, frame.cell(i, j));
+    let dir = vec2(frame.s, frame.c) * frame.rise / frame.tilt;
     let mut z = CEILING;
     let start = ground + dir * z;
     let (mut x, mut y) = (
@@ -131,15 +286,19 @@ pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
         (start.y / size).floor() as i32,
     );
     while z > 0. {
-        let zx = (x as f32 * size - ground.x) / dir.x;
+        let zx = if dir.x > 1e-6 {
+            (x as f32 * size - ground.x) / dir.x
+        } else {
+            f32::NEG_INFINITY
+        };
         let zy = (y as f32 * size - ground.y) / dir.y;
         let next = zx.max(zy).max(0.);
-        let s = sample(w, l, x, y);
+        let s = at(x, y);
         let hit = s
             .solid()
             .and_then(|(bottom, top)| {
                 if let Some(c) = s.object.filter(|&c| pitched(c, l)) {
-                    let cap = roof_profile(c, x, y, |i, j| w.build.get(l, (i, j)));
+                    let cap = roof_profile(c, x, y, built);
                     let lo = next.max(bottom);
                     if z < lo {
                         return None;
@@ -154,8 +313,12 @@ pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
                         let (u, v) = local(h);
                         h - interpolate(cap, u.clamp(0., 1.), v.clamp(0., 1.))
                     };
-                    let diagonal =
-                        ((x - y) as f32 * size - (ground.x - ground.y)) / (dir.x - dir.y);
+                    let slant = dir.x - dir.y;
+                    let diagonal = if slant.abs() > 1e-6 {
+                        ((x - y) as f32 * size - (ground.x - ground.y)) / slant
+                    } else {
+                        lo
+                    };
                     let mut upper = z;
                     for lower in [diagonal.clamp(lo, z), lo] {
                         let gu = gap(upper);
@@ -177,13 +340,11 @@ pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
         if let Some(h) = hit {
             let p = ground + dir * h;
             let eps = 0.0005;
-            return (
-                pos2(
-                    p.x.clamp(x as f32 * size + eps, (x + 1) as f32 * size - eps),
-                    p.y.clamp(y as f32 * size + eps, (y + 1) as f32 * size - eps),
-                ),
-                h,
+            let p = pos2(
+                p.x.clamp(x as f32 * size + eps, (x + 1) as f32 * size - eps),
+                p.y.clamp(y as f32 * size + eps, (y + 1) as f32 * size - eps),
             );
+            return (frame.to_world(p), h);
         }
         if zx >= zy {
             x -= 1;
@@ -193,7 +354,7 @@ pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
         }
         z = next;
     }
-    (ground, 0.)
+    (frame.to_world(ground), 0.)
 }
 pub fn map_objects(p: &eframe::egui::Painter, r: Rect, cam: Camera, w: &World) {
     let l = lod(cam);
@@ -255,7 +416,18 @@ pub fn ghost(p: &eframe::egui::Painter, r: Rect, cam: Camera, w: &World, plan: &
         });
         quad(&mut mesh, pts, ink);
         if let Some(c) = c.filter(|_| cam.voxel) {
-            for (q, a, b) in [((x + 1, y), 1, 2), ((x, y + 1), 2, 3)] {
+            let (cs, sn) = cam.axes();
+            let x_face = if sn >= 0. {
+                ((x + 1, y), 1, 2)
+            } else {
+                ((x - 1, y), 3, 0)
+            };
+            let y_face = if cs >= 0. {
+                ((x, y + 1), 2, 3)
+            } else {
+                ((x, y - 1), 0, 1)
+            };
+            for (q, a, b) in [x_face, y_face] {
                 let neighbor = planned(q.0, q.1);
                 if pitched.is_some()
                     && neighbor.is_some_and(|n| n.floor == c.floor && n.cap == c.cap)
@@ -429,7 +601,8 @@ impl Prism<'_> {
         s: Sample,
         near: [Sample; 4],
         c: Column,
-        at: (i32, i32),
+        // Frame cell and a noise seed from the world cell, so grain does not turn with the view.
+        at: (i32, i32, u32),
         shadow: f32,
         profile: Option<[f32; 4]>,
     ) {
@@ -440,7 +613,7 @@ impl Prism<'_> {
         let base = if c.bottom == 0 { s.z } else { bottom };
         let leafy = matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine);
         let roof = matches!(c.cap, Material::Tile | Material::Slate);
-        let grain = 0.96 + (building::noise(at.0, at.1) % 9) as f32 * 0.009;
+        let grain = 0.96 + (at.2 % 9) as f32 * 0.009;
         let height = |n: Sample| {
             n.object
                 .filter(|o| o.cap == c.cap)
@@ -588,9 +761,10 @@ fn bounds(cam: Camera, r: Rect, z0: f32, z1: f32) -> Rect {
     }
     b
 }
-pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
+pub fn mesh(rect: Rect, cam: Camera, w: &World, paint: &crate::drape::Mapping) -> Mesh {
     let level = lod(cam);
     let step = pitch(level);
+    let frame = Frame::new(cam, rect);
     let b = bounds(cam, rect, 0., CEILING);
     let (width, height) = (w.base.level.w as i32, w.base.level.h as i32);
     // First reject whole terrain cells vertically, before expanding them into microvoxels.
@@ -613,17 +787,13 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                     }
                 }
                 let built = have_build && w.build.get(4, (x, y)).is_some();
-                let min_y = cam
-                    .project(
-                        rect,
-                        x as f32,
-                        y as f32,
-                        if built { CEILING } else { hi as f32 },
-                    )
-                    .y;
-                let max_y = cam
-                    .project(rect, (x + 1) as f32, (y + 1) as f32, lo as f32)
-                    .y;
+                let corners = [(0, 0), (1, 0), (0, 1), (1, 1)];
+                let screen_y = |z: f32| {
+                    corners.map(|(dx, dy)| cam.project(rect, (x + dx) as f32, (y + dy) as f32, z).y)
+                };
+                let top = if built { CEILING } else { hi as f32 };
+                let min_y = screen_y(top).into_iter().fold(f32::MAX, f32::min);
+                let max_y = screen_y(lo as f32).into_iter().fold(f32::MIN, f32::max);
                 if min_y <= rect.bottom() && max_y >= rect.top() {
                     visible.extend_with(pos2(x as f32, y as f32));
                     visible.extend_with(pos2((x + 1) as f32, (y + 1) as f32));
@@ -637,35 +807,53 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
     if !b.is_positive() {
         return Mesh::default();
     }
-    let x0 = (b.left() / step).floor().max(0.) as i32;
-    let y0 = (b.top() / step).floor().max(0.) as i32;
-    let x1 = (b.right().min(width as f32) / step).ceil() as i32;
-    let y1 = (b.bottom().min(height as f32) / step).ceil() as i32;
-    if x0 >= x1 || y0 >= y1 {
-        return Mesh::default();
-    }
+    let world = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
     let detailed = level <= 3;
     // Query the sparse 4-terrain-cell overview before allocating a shadow halo.
     let cast = detailed && !w.build.cells().is_empty() && {
         let block = 1i32 << (6 - level);
-        ((y0 - 33).div_euclid(block)..=(y1 + 33).div_euclid(block)).any(|y| {
-            ((x0 - 33).div_euclid(block)..=(x1 + 33).div_euclid(block))
+        let near = b.expand(33. * step).intersect(world);
+        let (bx0, by0) = (
+            (near.left() / step).floor() as i32,
+            (near.top() / step).floor() as i32,
+        );
+        let (bx1, by1) = (
+            (near.right() / step).ceil() as i32,
+            (near.bottom() / step).ceil() as i32,
+        );
+        (by0.div_euclid(block)..=by1.div_euclid(block)).any(|y| {
+            (bx0.div_euclid(block)..=bx1.div_euclid(block))
                 .any(|x| w.build.get(6, (x, y)).is_some())
         })
     };
+    // From here on everything is in the turned frame (see `Frame`).
+    let b = frame.rect(b).intersect(frame.rect(world));
+    if !b.is_positive() {
+        return Mesh::default();
+    }
+    let x0 = (b.left() / step).floor() as i32;
+    let y0 = (b.top() / step).floor() as i32;
+    let x1 = (b.right() / step).ceil() as i32;
+    let y1 = (b.bottom() / step).ceil() as i32;
+    if x0 >= x1 || y0 >= y1 {
+        return Mesh::default();
+    }
     let halo = if cast { 33 } else { 1 };
     let stride = (x1 - x0 + 2 * halo + 1) as usize;
     let mut samples = Vec::with_capacity(stride * (y1 - y0 + 2 * halo + 1) as usize);
     for y in y0 - halo..=y1 + halo {
         for x in x0 - halo..=x1 + halo {
-            samples.push(sample(w, level, x, y));
+            let (wx, wy) = frame.cell(x, y);
+            samples.push(sample(w, level, wx, wy));
         }
     }
-    let origin = cam.project(rect, x0 as f32 * step, y0 as f32 * step, 0.);
-    let ex = vec2(0.9063078, 0.4226183 * 0.68) * cam.scale * step;
-    let ey = vec2(-0.4226183, 0.9063078 * 0.68) * cam.scale * step;
-    let rise = cam.relief() * cam.scale;
+    let origin = frame.project(x0 as f32 * step, y0 as f32 * step, 0.);
+    let ex = vec2(frame.c, frame.s * frame.tilt) * cam.scale * step;
+    let ey = vec2(-frame.s, frame.c * frame.tilt) * cam.scale * step;
+    let rise = frame.rise * cam.scale;
     let mut mesh = Mesh::default();
+    // Vertices that already address the map window; the rest use the material atlas.
+    let mut draped = Vec::new();
     for y in y0..y1 {
         for x in x0..x1 {
             let idx = (y - y0 + halo) as usize * stride + (x - x0 + halo) as usize;
@@ -738,7 +926,23 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
             } else {
                 Surface::Lime
             };
-            prism.top([s.z; 4], Finish::new(ground_skin, rgb, shade), false);
+            let corners = [(0, 0), (1, 0), (1, 1), (0, 1)]
+                .map(|(i, j)| frame.to_world(pos2((x + i) as f32 * step, (y + j) as f32 * step)));
+            if let Some(uv) = paint.drape(corners) {
+                // The painted map carries its own colours; light it, fading in as it tips.
+                let light = 1. + (shade / 1.04 - 1.) * cam.blend;
+                let grey = (light.clamp(0., 1.) * 255.) as u8;
+                draped.push(prism.mesh.vertices.len());
+                let z = vec2(0., s.z * rise);
+                textured(
+                    prism.mesh,
+                    prism.base.map(|b| b - z),
+                    uv,
+                    Color32::from_gray(grey),
+                );
+            } else {
+                prism.top([s.z; 4], Finish::new(ground_skin, rgb, shade), false);
+            }
             for (edge, n) in neighbors[..2].iter().enumerate() {
                 let ledge = ((s.z - n.z) * rise / 5.).clamp(0., 1.);
                 let side = if edge == 0 { 0.68 } else { 0.95 };
@@ -749,16 +953,39 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                     Finish::new(ground_skin, rgb, shade + (side - shade) * ledge),
                 );
             }
+            let (wx, wy) = frame.cell(x, y);
             if let Some(c) = s.object {
                 let profile = pitched(c, level)
-                    .then(|| roof_profile(c, x, y, |i, j| w.build.get(level, (i, j))));
-                prism.object(s, neighbors, c, (x, y), shadow(c.heights(s.z)[2]), profile);
+                    .then(|| roof_profile(c, x, y, |i, j| w.build.get(level, frame.cell(i, j))));
+                let seed = building::noise(wx, wy);
+                prism.object(
+                    s,
+                    neighbors,
+                    c,
+                    (x, y, seed),
+                    shadow(c.heights(s.z)[2]),
+                    profile,
+                );
             } else if grass && level == 0 {
-                let seed = building::noise(x, y);
-                if seed.is_multiple_of(37) {
+                let seed = building::noise(wx, wy);
+                if seed.is_multiple_of(37) && !paint.drapes() {
                     prism.tuft(s.z, rgb, shade, seed);
                 }
             }
+        }
+    }
+    if paint.material != vec2(1., 1.) {
+        let mut next = draped.into_iter().peekable();
+        let mut i = 0;
+        while i < mesh.vertices.len() {
+            if next.peek() == Some(&i) {
+                next.next();
+                i += 4;
+                continue;
+            }
+            let uv = &mut mesh.vertices[i].uv;
+            *uv = pos2(uv.x * paint.material.x, uv.y * paint.material.y);
+            i += 1;
         }
     }
     mesh

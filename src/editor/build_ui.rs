@@ -354,6 +354,8 @@ impl Editor {
                 (World::new(base), Camera::default())
             };
             self.world = world;
+            self.walker = None;
+            self.first_person = false;
             self.atlas = Atlas::new(ctx, &self.world);
             self.detail = Default::default();
             self.camera = cam;

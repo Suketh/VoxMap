@@ -1,6 +1,7 @@
 mod build_ui;
 use crate::{
     building::{self, Brush, Settings, Spot},
+    firstperson::{self, Walker},
     project,
     view::{self, Atlas, Camera},
     world::{Base, Command, Stroke as BrushStroke, Village, World},
@@ -22,6 +23,7 @@ enum Tool {
     Mountain,
     Lake,
     Village,
+    Figure,
     Build,
 }
 impl Tool {
@@ -31,6 +33,7 @@ impl Tool {
             Self::Mountain => "Berg",
             Self::Lake => "Sjö",
             Self::Village => "By",
+            Self::Figure => "Gubbe",
             Self::Build => "Bygg",
         }
     }
@@ -40,6 +43,16 @@ struct Gesture {
     last: Option<Pos2>,
     screen: Option<Pos2>,
 }
+/// Camera motion between map and voxel view, or between voxel headings.
+#[derive(Clone, Copy)]
+struct Motion {
+    start: f64,
+    /// Ground point held at the centre of the view while the camera moves.
+    focus: Pos2,
+    turn: (f32, f32),
+    blend: (f32, f32),
+}
+const MOTION_SECONDS: f64 = 0.45;
 struct Entry {
     before: u64,
     after: u64,
@@ -59,7 +72,7 @@ pub struct Editor {
     detail: crate::detail::Detail,
     world: World,
     atlas: Atlas,
-    materials: egui::TextureHandle,
+    drape: crate::drape::Drape,
     camera: Camera,
     fit: bool,
     canvas: Rect,
@@ -77,7 +90,11 @@ pub struct Editor {
     status: String,
     hovered: Option<Pos2>,
     close_ok: bool,
-    mesh: Option<(Rect, Camera, u64, Arc<egui::Mesh>)>,
+    mesh: Option<(Rect, Camera, u64, u64, Arc<egui::Mesh>)>,
+    walker: Option<Walker>,
+    first_person: bool,
+    view_image: Option<(Walker, [usize; 2], u64, egui::TextureHandle)>,
+    motion: Option<Motion>,
 }
 #[derive(Default)]
 struct BuildDrag {
@@ -126,7 +143,7 @@ impl Editor {
             loaded.unwrap_or_else(|| (World::new(base.unwrap()), Camera::default()));
         let atlas = Atlas::new(ctx, &world);
         Self {
-            materials: crate::materials::load(ctx),
+            drape: crate::drape::Drape::new(ctx),
             build_settings: Settings::default(),
             show_build_grid: false,
             show_grid: false,
@@ -157,6 +174,10 @@ impl Editor {
             hovered: None,
             close_ok: false,
             mesh: None,
+            walker: None,
+            first_person: false,
+            view_image: None,
+            motion: None,
         }
     }
     fn finish(&mut self) {
@@ -299,6 +320,8 @@ impl Editor {
                 self.atlas = Atlas::new(ctx, &world);
                 self.detail = Default::default();
                 self.world = world;
+                self.walker = None;
+                self.first_person = false;
                 self.camera = cam;
                 self.fit = false;
                 self.path = Some(path);
@@ -314,21 +337,88 @@ impl Editor {
     }
     fn change_tool(&mut self, t: Tool) {
         self.finish();
+        self.first_person = false;
         self.line_start = None;
         if t == Tool::Build
             && self.tool != Tool::Build
             && !self.camera.voxel
             && self.canvas.is_positive()
         {
-            self.camera.toggle(self.canvas, &self.world);
+            self.toggle();
         }
         self.tool = t;
     }
+    /// Tips between map and voxel view. The view animates; the point at the centre stays.
     fn toggle(&mut self) {
         self.finish();
-        if self.canvas.is_positive() {
-            self.camera.toggle(self.canvas, &self.world);
+        if !self.canvas.is_positive() {
+            return;
         }
+        let blend = self.camera.blend;
+        let to_voxel = !self.camera.voxel || self.motion.is_some_and(|m| m.blend.1 == 0.);
+        if to_voxel && !self.camera.voxel {
+            let (p, _) = self
+                .camera
+                .pick(self.canvas, self.canvas.center(), &self.world);
+            self.camera.voxel = true;
+            self.camera.blend = 0.;
+            self.camera.pin(self.canvas, self.canvas.center(), p, 0.);
+            self.animate(self.camera.turn, (0., 1.));
+        } else {
+            self.animate(self.camera.turn, (blend, if to_voxel { 1. } else { 0. }));
+        }
+    }
+    /// Turns the voxel view to the heading `target` (degrees).
+    fn turn_view(&mut self, target: f32) {
+        if !self.camera.voxel {
+            return;
+        }
+        let blend = self.motion.map_or(1., |m| m.blend.1);
+        self.animate(target, (self.camera.blend, blend));
+    }
+    fn animate(&mut self, turn: f32, blend: (f32, f32)) {
+        let r = self.canvas;
+        let focus = match self.motion {
+            Some(m) => m.focus,
+            None => self.camera.pick(r, r.center(), &self.world).0,
+        };
+        self.motion = Some(Motion {
+            start: f64::NAN,
+            focus,
+            turn: (self.camera.turn, turn),
+            blend,
+        });
+    }
+    /// Advances the camera motion one frame and keeps the centre of the view in place.
+    fn step_motion(&mut self, ctx: &egui::Context, r: Rect) {
+        let Some(m) = &mut self.motion else { return };
+        let now = ctx.input(|i| i.time);
+        if m.start.is_nan() {
+            m.start = now;
+        }
+        let m = *m;
+        let t = ((now - m.start) / MOTION_SECONDS).clamp(0., 1.) as f32;
+        let ease = if t < 0.5 {
+            4. * t * t * t
+        } else {
+            1. - (-2. * t + 2.).powi(3) / 2.
+        };
+        let focus = m.focus;
+        self.camera.turn = m.turn.0 + (m.turn.1 - m.turn.0) * ease;
+        self.camera.blend = m.blend.0 + (m.blend.1 - m.blend.0) * ease;
+        if t >= 1. {
+            self.motion = None;
+            self.camera.turn = m.turn.1.rem_euclid(360.);
+            if m.blend.1 == 0. {
+                self.camera.voxel = false;
+                self.camera.blend = 1.;
+            }
+        } else {
+            ctx.request_repaint();
+        }
+        let z = self.camera.display_height(focus, &self.world);
+        self.camera.pin(r, r.center(), focus, z);
+        self.camera.clamp(&self.world);
     }
     fn zoom(&mut self, r: Rect, screen: Pos2, scale: f32) {
         let (point, _) = self.camera.pick(r, screen, &self.world);
@@ -355,6 +445,12 @@ impl Editor {
         if focused.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some()) {
             return;
         }
+        if self.first_person {
+            if key(Key::Escape) || key(Key::F) {
+                self.first_person = false;
+            }
+            return;
+        }
         if command {
             if key(Key::Z) {
                 self.history(shift);
@@ -368,6 +464,7 @@ impl Editor {
             (Key::Num2, Tool::Mountain),
             (Key::Num3, Tool::Lake),
             (Key::Num4, Tool::Village),
+            (Key::Num5, Tool::Figure),
         ] {
             if key(k) {
                 self.change_tool(t);
@@ -375,6 +472,15 @@ impl Editor {
         }
         if key(Key::Tab) {
             self.toggle();
+        }
+        if self.camera.voxel {
+            let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
+            if key(Key::Q) {
+                self.turn_view(base - 90.);
+            }
+            if key(Key::E) {
+                self.turn_view(base + 90.);
+            }
         }
         if key(Key::B) {
             self.change_tool(if self.tool == Tool::Build {
@@ -397,6 +503,9 @@ impl Editor {
         }
         if key(Key::Home) {
             self.fit = true;
+        }
+        if key(Key::F) && self.walker.is_some() {
+            self.first_person = true;
         }
     }
     fn top(&mut self, ctx: &egui::Context) {
@@ -547,7 +656,7 @@ impl Editor {
                     if ui.selectable_label(self.tool==Tool::Build,"Bygg").on_hover_text("Byggläge (B)").clicked(){self.change_tool(Tool::Build);}
                 });
                 if self.tool==Tool::Build{self.building_panel(ui);}else{
-                for (tool,k) in [(Tool::Pan,"1"),(Tool::Mountain,"2"),(Tool::Lake,"3"),(Tool::Village,"4")] {
+                for (tool,k) in [(Tool::Pan,"1"),(Tool::Mountain,"2"),(Tool::Lake,"3"),(Tool::Village,"4"),(Tool::Figure,"5")] {
                     if tool_button(ui,tool,k,self.tool==tool) { self.change_tool(tool); }
                 }
                 ui.add_space(4.);ui.separator();
@@ -567,8 +676,16 @@ impl Editor {
                         ui.small("Klicka på torr mark för att placera byn.");
                     }
                     Tool::Pan=>{ui.label(RichText::new("Dra för att panorera. Dubbelklicka för att utforska en plats i närbild.").color(MUTED));}
+                    Tool::Figure=>{
+                        heading(ui,"Gubbe");
+                        ui.label(RichText::new("Klicka där gubben ska stå. Vyn växlar till förstapersonsvy och gubben tittar åt samma håll som kartan.").color(MUTED));
+                    }
                     Tool::Build=>{}
                 }
+                }
+                if self.walker.is_some() {
+                    ui.add_space(4.);
+                    if ui.button("Förstapersonsvy").on_hover_text("Se världen genom gubbens ögon (F)").clicked() {self.first_person=true;}
                 }
                 if !self.world.villages.is_empty() {
                     ui.add_space(4.);ui.separator();heading(ui,"Byar");
@@ -650,6 +767,11 @@ impl Editor {
         }
     }
     fn canvas(&mut self, ui: &mut Ui) {
+        if self.first_person && self.walker.is_some() {
+            self.first_person_canvas(ui);
+            return;
+        }
+        self.first_person = false;
         ui.horizontal(|ui| {
             ui.add_space(9.);
             for (voxel, label) in [(false, "Kartvy"), (true, "Voxelvy")] {
@@ -670,8 +792,33 @@ impl Editor {
                 ui.checkbox(&mut self.show_places, "Orter");
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
+                let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
+                if ui
+                    .button("⟲")
+                    .on_hover_text("Vrid vyn åt vänster (Q)")
+                    .clicked()
+                {
+                    self.turn_view(base - 90.);
+                }
+                if ui
+                    .button("⟳")
+                    .on_hover_text("Vrid vyn åt höger (E)")
+                    .clicked()
+                {
+                    self.turn_view(base + 90.);
+                }
+                let skew = base.rem_euclid(90.);
+                let mut slanted = skew > 1.;
+                if ui
+                    .checkbox(&mut slanted, "Snett")
+                    .on_hover_text("Vrid vyn 25° så att två husväggar syns. Av: norr rakt upp.")
+                    .changed()
+                {
+                    let square = base - skew;
+                    self.turn_view(if slanted { square + view::SKEW } else { square });
+                }
                 ui.label(
-                    RichText::new("Rulla för zoom  ·  Högerdra för panorering")
+                    RichText::new("Rulla för zoom  ·  Högerdra för panorering  ·  Q/E vrider")
                         .color(MUTED)
                         .size(12.),
                 );
@@ -679,6 +826,7 @@ impl Editor {
         });
         let (r, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.canvas = r;
+        self.step_motion(ui.ctx(), r);
         if self.fit {
             self.camera.fit(r, self.world.base.bounds);
             self.camera.clamp(&self.world);
@@ -718,6 +866,18 @@ impl Editor {
                 let h = self.camera.display_height(hit, &self.world);
                 self.camera.pin(r, r.center(), hit, h);
                 self.camera.clamp(&self.world);
+            } else if !translating && self.tool == Tool::Figure && response.clicked() {
+                let (w, h) = (
+                    self.world.base.level.w as f32,
+                    self.world.base.level.h as f32,
+                );
+                if (0. ..w).contains(&hit.x) && (0. ..h).contains(&hit.y) {
+                    self.walker = Some(Walker::new(hit, view::looking(self.camera)));
+                    self.first_person = true;
+                    self.status = "Gubben står på plats. Esc går tillbaka till kartan.".into();
+                } else {
+                    self.status = "Ställ gubben inom kartan.".into();
+                }
             } else if !translating && self.tool == Tool::Village && response.clicked() {
                 let name = self.village_name.trim();
                 if hit.x >= 0. && hit.y >= 0. {
@@ -780,23 +940,34 @@ impl Editor {
             view::grid(&p, r, self.camera);
         }
         if self.camera.voxel {
-            let fresh = self.mesh.as_ref().is_some_and(|(rect, c, generation, _)| {
-                *rect == r
-                    && c.center == self.camera.center
-                    && c.scale == self.camera.scale
-                    && *generation == self.world.build.generation
-            });
+            let edits = self.revision ^ (self.world.edits.len() as u64).rotate_left(40);
+            self.drape
+                .ensure(ui.ctx(), &self.world, self.camera, r, edits);
+            let fresh = self
+                .mesh
+                .as_ref()
+                .is_some_and(|(rect, c, generation, drape, _)| {
+                    *rect == r
+                        && c.center == self.camera.center
+                        && c.scale == self.camera.scale
+                        && c.turn == self.camera.turn
+                        && c.blend == self.camera.blend
+                        && *generation == self.world.build.generation
+                        && *drape == self.drape.version
+                });
             if !fresh {
-                let mut geometry = view::voxel_mesh(r, self.camera, &self.world);
-                geometry.texture_id = self.materials.id();
+                let mapping = self.drape.mapping();
+                let mut geometry = view::voxel_mesh(r, self.camera, &self.world, &mapping);
+                geometry.texture_id = self.drape.id();
                 self.mesh = Some((
                     r,
                     self.camera,
                     self.world.build.generation,
+                    self.drape.version,
                     Arc::new(geometry),
                 ));
             }
-            p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
+            p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().4.clone()));
         } else {
             view::map(&p, r, self.camera, &self.world, &self.atlas);
             if self.world.base.seed.is_none() {
@@ -830,6 +1001,7 @@ impl Editor {
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
         }
+        self.figure_marker(&p, r);
         if let Some(screen) = point {
             if self.tool == Tool::Build && !translating {
                 self.build_cursor(&p, r, screen);
@@ -888,6 +1060,137 @@ impl Editor {
             FontId::proportional(12.),
             Color32::WHITE,
         );
+    }
+    fn figure_marker(&self, p: &Painter, r: Rect) {
+        let Some(me) = self.walker else { return };
+        let z = self.camera.display_height(me.at(), &self.world);
+        let feet = self.camera.project(r, me.pos[0], me.pos[1], z);
+        if !r.expand(20.).contains(feet) {
+            return;
+        }
+        let [fx, fy] = me.forward();
+        let ahead = self.camera.project(r, me.pos[0] + fx, me.pos[1] + fy, z) - feet;
+        let ahead = ahead.normalized() * 15.;
+        let ink = Color32::from_rgb(43, 48, 48);
+        let line = |a: Pos2, b: Pos2| {
+            p.line_segment([a, b], Stroke::new(4.5_f32, ink));
+            p.line_segment([a, b], Stroke::new(2.2_f32, GOLD));
+        };
+        line(feet, feet + ahead);
+        let hip = feet - vec2(0., 9.);
+        let neck = hip - vec2(0., 9.);
+        line(hip, neck);
+        line(hip, feet + vec2(-4., 0.));
+        line(hip, feet + vec2(4., 0.));
+        line(neck + vec2(0., 2.), neck + vec2(-5., 7.));
+        line(neck + vec2(0., 2.), neck + vec2(5., 7.));
+        p.circle(neck - vec2(0., 4.), 4., GOLD, Stroke::new(1.5_f32, ink));
+    }
+    fn first_person_canvas(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.add_space(9.);
+            ui.label(RichText::new("Förstapersonsvy").strong());
+            ui.separator();
+            ui.label(
+                RichText::new(
+                    "W A S D går  ·  Skift springer  ·  Dra för att se dig om  ·  Esc avslutar",
+                )
+                .color(MUTED)
+                .size(12.),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Tillbaka till kartan").clicked() {
+                    self.first_person = false;
+                }
+            });
+        });
+        let (r, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        self.canvas = r;
+        let Some(mut me) = self.walker else { return };
+        let ctx = ui.ctx().clone();
+        use egui::Key;
+        let (dt, ahead, right, turn, run, delta) = ctx.input(|i| {
+            let down = |k| f32::from(u8::from(i.key_down(k)));
+            (
+                i.stable_dt.min(0.1),
+                down(Key::W) + down(Key::ArrowUp) - down(Key::S) - down(Key::ArrowDown),
+                down(Key::D) - down(Key::A),
+                down(Key::ArrowRight) - down(Key::ArrowLeft),
+                i.modifiers.shift,
+                i.pointer.delta(),
+            )
+        });
+        if response.dragged() {
+            me.yaw += delta.x * 0.005;
+            me.pitch = (me.pitch - delta.y * 0.005).clamp(-1.2, 1.2);
+        }
+        if turn != 0. {
+            me.yaw += turn * 1.8 * dt;
+        }
+        if ahead != 0. || right != 0. {
+            let speed = firstperson::WALK * if run { 6. } else { 1. } * dt;
+            let norm = ahead.hypot(right);
+            me.walk(&self.world, ahead / norm * speed, right / norm * speed);
+        }
+        if ahead != 0. || right != 0. || turn != 0. {
+            ctx.request_repaint();
+        }
+        self.walker = Some(me);
+        if !self.first_person {
+            return;
+        }
+        // Render at reduced resolution and let the GPU scale it up.
+        let width = ((r.width() / 1.6) as usize).clamp(160, 800);
+        let height = ((width as f32 * r.height() / r.width().max(1.)) as usize).max(90);
+        let stamp = self.revision ^ self.world.build.generation.rotate_left(32);
+        let fresh = self
+            .view_image
+            .as_ref()
+            .is_some_and(|(m, size, s, _)| *m == me && *size == [width, height] && *s == stamp);
+        if !fresh {
+            let image = firstperson::render(&self.world, &me, width, height);
+            match &mut self.view_image {
+                Some((m, size, s, texture)) => {
+                    texture.set(image, egui::TextureOptions::LINEAR);
+                    (*m, *size, *s) = (me, [width, height], stamp);
+                }
+                None => {
+                    let texture =
+                        ctx.load_texture("Förstapersonsvy", image, egui::TextureOptions::LINEAR);
+                    self.view_image = Some((me, [width, height], stamp, texture));
+                }
+            }
+        }
+        let p = ui.painter_at(r);
+        let texture = &self.view_image.as_ref().unwrap().3;
+        p.image(
+            texture.id(),
+            r,
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+        let c = r.center();
+        for (a, b) in [(vec2(-7., 0.), vec2(7., 0.)), (vec2(0., -7.), vec2(0., 7.))] {
+            p.line_segment(
+                [c + a, c + b],
+                Stroke::new(1.2_f32, Color32::from_white_alpha(170)),
+            );
+        }
+        p.text(
+            r.left_top() + vec2(14., 12.),
+            Align2::LEFT_TOP,
+            format!("{}   X {:.2}   Y {:.2}", me.compass(), me.pos[0], me.pos[1]),
+            FontId::monospace(13.),
+            Color32::WHITE,
+        );
+        if response.hovered() {
+            ctx.set_cursor_icon(if response.dragged() {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::Grab
+            });
+        }
+        self.hovered = None;
     }
     fn markers(&self, p: &Painter, r: Rect) {
         let mut occupied = Vec::<Rect>::new();
@@ -1049,6 +1352,12 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
             path(&[(-5., -1.), (-5., 6.), (5., 6.), (5., -1.)]);
         }
         Tool::Build => {}
+        Tool::Figure => {
+            p.circle_stroke(icon + vec2(0., -6.), 2.6, line);
+            path(&[(0., -3.), (0., 3.)]);
+            path(&[(-4., 8.), (0., 3.), (4., 8.)]);
+            path(&[(-5., 0.), (0., -2.), (5., 0.)]);
+        }
         Tool::Pan => {
             path(&[(-7., 0.), (7., 0.)]);
             path(&[(0., -7.), (0., 7.)]);
@@ -1141,6 +1450,162 @@ mod tests {
     }
 
     #[test]
+    fn figure_placed_in_voxel_view_opens_first_person_and_walks_with_keys() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, Some("--byggexempel".into()));
+        ed.change_tool(Tool::Figure);
+        ed.camera = Camera {
+            center: [512., 384.],
+            scale: building::BUILD_ZOOM,
+            voxel: true,
+            ..Camera::default()
+        };
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1100., 720.));
+        let mut tick = 0;
+        let mut frame = |ed: &mut Editor, events: Vec<egui::Event>| {
+            tick += 1;
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(tick as f64 / 20.),
+                predicted_dt: 1. / 20.,
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| ed.canvas(ui));
+            });
+        };
+        frame(&mut ed, vec![]);
+        let street = pos2(511., 384.);
+        let z = ed.camera.display_height(street, &ed.world);
+        ed.camera.pin(ed.canvas, ed.canvas.center(), street, z);
+        let pos = ed.camera.project(ed.canvas, street.x, street.y, z);
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut ed, vec![egui::Event::PointerMoved(pos), click(true)]);
+        frame(&mut ed, vec![click(false)]);
+        let me = ed.walker.expect("gubben står på kartan");
+        assert!(ed.first_person);
+        // The figure stands on the first surface under the pointer, roofs included.
+        let (expected, _) = ed.camera.pick(ed.canvas, pos, &ed.world);
+        assert!(me.at().distance(expected) < 1e-3, "{:?}", me.pos);
+        assert_eq!(me.yaw, view::looking(ed.camera));
+        // Walk east along the village street.
+        let me = Walker::new(street, 0.);
+        ed.walker = Some(me);
+        frame(&mut ed, vec![]);
+        assert!(ed.view_image.is_some(), "vyn ritades");
+        let key = |pressed| egui::Event::Key {
+            key: egui::Key::W,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut ed, vec![key(true)]);
+        for _ in 0..10 {
+            frame(&mut ed, vec![]);
+        }
+        frame(&mut ed, vec![key(false)]);
+        let moved = ed.walker.unwrap().at().distance(me.at());
+        assert!(moved > 0.05, "W flyttar gubben framåt: {moved}");
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![esc],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| ed.shortcuts(ctx));
+        assert!(!ed.first_person, "Esc går tillbaka till kartan");
+    }
+
+    #[test]
+    fn tab_tips_smoothly_between_views_and_q_turns_around_the_centre() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, Some("--byggexempel".into()));
+        ed.change_tool(Tool::Pan);
+        ed.camera = Camera {
+            center: [512.3, 384.6],
+            scale: 24.,
+            voxel: false,
+            ..Camera::default()
+        };
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1100., 720.));
+        let mut tick = 0;
+        let mut frame = |ed: &mut Editor, events: Vec<egui::Event>| {
+            tick += 1;
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(tick as f64 / 20.),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                ed.shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| ed.canvas(ui));
+            });
+        };
+        let press = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        frame(&mut ed, vec![]);
+        let r = ed.canvas;
+        // The focus point may hide behind a tree in some frames; its position must not move.
+        let centred = |ed: &Editor, p: Pos2| {
+            let z = ed.camera.display_height(p, &ed.world);
+            ed.camera.project(r, p.x, p.y, z).distance(r.center())
+        };
+        let focus = ed.camera.pick(r, r.center(), &ed.world).0;
+        frame(&mut ed, press(egui::Key::Tab));
+        let mut blends = vec![];
+        for _ in 0..14 {
+            frame(&mut ed, vec![]);
+            blends.push(ed.camera.blend);
+            let off = centred(&ed, focus);
+            assert!(off < 1., "mitten står still: {off} px");
+        }
+        assert!(ed.camera.voxel && ed.motion.is_none());
+        assert_eq!(ed.camera.blend, 1.);
+        assert!(
+            blends.iter().any(|&b| b > 0.1 && b < 0.9),
+            "mellanlägen: {blends:?}"
+        );
+        assert!(blends.windows(2).all(|w| w[0] <= w[1]));
+        frame(&mut ed, press(egui::Key::Q));
+        for _ in 0..14 {
+            frame(&mut ed, vec![]);
+        }
+        assert!((ed.camera.turn - (view::SKEW - 90.).rem_euclid(360.)).abs() < 1e-3);
+        let off = centred(&ed, focus);
+        assert!(off < 1., "vridningen sker runt mitten: {off} px");
+        // Back on the map, whatever was seen at the centre stays there.
+        let seen = ed.camera.pick(r, r.center(), &ed.world).0;
+        frame(&mut ed, press(egui::Key::Tab));
+        for _ in 0..14 {
+            frame(&mut ed, vec![]);
+        }
+        assert!(!ed.camera.voxel && ed.camera.blend == 1.);
+        let here = ed.camera.pick(r, r.center(), &ed.world).0;
+        assert!(here.distance(seen) < 0.05, "tillbaka på kartan: {here:?}");
+    }
+
+    #[test]
     fn fast_drag_between_two_frames_keeps_entire_path_as_one_undo_step() {
         let ctx = egui::Context::default();
         let mut editor = Editor::new(&ctx, None);
@@ -1148,6 +1613,7 @@ mod tests {
             center: [700.5, 630.5],
             scale: 6.,
             voxel: false,
+            ..Camera::default()
         };
         editor.tool = Tool::Mountain;
         editor.radius = 2.;

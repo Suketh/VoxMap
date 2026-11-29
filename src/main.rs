@@ -3,8 +3,10 @@
 mod building;
 mod cartography;
 mod detail;
+mod drape;
 mod editor;
 mod example;
+mod firstperson;
 mod materials;
 mod project;
 mod terrain;

@@ -1,7 +1,5 @@
 use crate::building::Material;
-use eframe::egui::{
-    self, pos2, Color32, ColorImage, Pos2, TextureFilter, TextureHandle, TextureOptions,
-};
+use eframe::egui::{pos2, Color32, ColorImage, Pos2, TextureFilter, TextureOptions};
 use image::imageops::{crop_imm, resize, FilterType};
 
 // Each 256 px square has its own eight-pixel gutter for trilinear minification.
@@ -93,7 +91,11 @@ impl Surface {
     }
 }
 
-pub fn load(ctx: &egui::Context) -> TextureHandle {
+pub fn options() -> TextureOptions {
+    TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear))
+}
+/// The material atlas on the CPU, so it can share a texture with the draped map.
+pub fn image() -> ColorImage {
     let source = image::load_from_memory(include_bytes!("../assets/landskapsmaterial.png"))
         .expect("Materialatlas")
         .into_rgb8();
@@ -154,11 +156,7 @@ pub fn load(ctx: &egui::Context) -> TextureHandle {
         let n = 198. + wave * (17. + 12. * (u * 12.).cos());
         Color32::from_rgb(n as u8, (n + wave * 7.) as u8, (n + wave * 12.) as u8)
     });
-    ctx.load_texture(
-        "Landskapsmaterial",
-        atlas,
-        TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear)),
-    )
+    atlas
 }
 fn fill_slot(
     image: &mut ColorImage,

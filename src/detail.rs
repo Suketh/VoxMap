@@ -9,6 +9,11 @@ use std::collections::HashMap;
 
 include!(concat!(env!("OUT_DIR"), "/tiles.rs"));
 
+/// Bellaria's original art in 512 px tiles: (x, y) of the top-left in terrain cells, PNG.
+pub(crate) fn art_tiles() -> &'static [(u32, u32, &'static [u8])] {
+    TILES
+}
+
 #[derive(Default)]
 pub struct Detail {
     tiles: HashMap<(u32, u32), TextureHandle>,

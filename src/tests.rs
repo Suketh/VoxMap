@@ -68,6 +68,7 @@ fn save_over_existing_file_reopens_camera_edits_and_villages() {
         center: [19.25, 8.75],
         scale: 8.,
         voxel: true,
+        ..Camera::default()
     };
     project::save(&path, &world, Camera::default()).unwrap();
     let v = Village {
@@ -108,6 +109,7 @@ fn both_views_pin_the_same_terrain_and_hit_visible_voxel_faces() {
         center: [13.5, 11.5],
         scale: 9.,
         voxel: false,
+        ..Camera::default()
     };
     let focus = cam.pick(r, r.center(), &world).0;
     cam.toggle(r, &world);
@@ -151,6 +153,7 @@ fn picking_follows_both_halves_of_a_pitched_roof_cell() {
         center: [10., 10.],
         scale: 120.,
         voxel: true,
+        ..Camera::default()
     };
     let r = Rect::from_center_size(Pos2::ZERO, vec2(900., 620.));
     let mut elevations = Vec::new();
@@ -192,12 +195,12 @@ fn embedded_bellaria_supports_both_overview_and_closeup_geometry() {
         ..Default::default()
     };
     cam.fit(r, w.base.bounds);
-    let overview = crate::view::voxel_mesh(r, cam, &w);
+    let overview = crate::view::voxel_mesh(r, cam, &w, &crate::drape::Mapping::plain());
     assert!(overview.is_valid() && overview.indices.len() > 1000);
     cam.center = [700., 630.];
     cam.scale = 8.;
     assert_eq!(crate::terrain::lod(cam), 4);
-    let closeup = crate::view::voxel_mesh(r, cam, &w);
+    let closeup = crate::view::voxel_mesh(r, cam, &w, &crate::drape::Mapping::plain());
     assert!(closeup.is_valid() && closeup.indices.len() > 1000);
 }
 
@@ -230,6 +233,7 @@ fn micro_grid_distinguishes_neighbors_and_undo_rebuilds_distant_lods() {
         center: [10.5, 9.5],
         scale: 160.,
         voxel: true,
+        ..Camera::default()
     };
     let r = Rect::from_min_size(Pos2::ZERO, vec2(600., 400.));
     let (x, y) = crate::building::center(left);
@@ -275,7 +279,7 @@ fn sample_settlement_roundtrips_with_scene_and_materials_across_map_sources() {
     let (w, cam) = crate::example::village();
     assert!(w.build.cells().len() > 2000);
     let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
-    let mesh = crate::terrain::mesh(r, cam, &w);
+    let mesh = crate::terrain::mesh(r, cam, &w, &crate::drape::Mapping::plain());
     assert!(mesh.is_valid() && mesh.vertices.len() > 10000);
     let folder = tempfile::tempdir().unwrap();
     let p = folder.path().join("Lindeby.voxmap");
@@ -314,7 +318,7 @@ fn first_version_files_keep_their_edits_and_can_be_extended() {
 fn distant_construction_does_not_increase_geometry_in_the_editing_view() {
     let (mut w, cam) = crate::example::village();
     let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
-    let before = crate::terrain::mesh(r, cam, &w);
+    let before = crate::terrain::mesh(r, cam, &w, &crate::drape::Mapping::plain());
     let initial = w.build.cells().len();
     let s = crate::building::Settings {
         brush: crate::building::Brush::Forest,
@@ -327,7 +331,195 @@ fn distant_construction_does_not_increase_geometry_in_the_editing_view() {
         w.build.apply(plan);
     }
     assert!(w.build.cells().len() > initial + 10000);
-    let after = crate::terrain::mesh(r, cam, &w);
+    let after = crate::terrain::mesh(r, cam, &w, &crate::drape::Mapping::plain());
     assert_eq!(before.vertices.len(), after.vertices.len());
     assert_eq!(before.indices.len(), after.indices.len());
+}
+
+/// Software rasteriser for `egui::Mesh` (vertex colours only), so tests can look at views.
+pub(crate) fn rasterise(mesh: &eframe::egui::Mesh, r: Rect, bg: [u8; 3]) -> image::RgbImage {
+    rasterise_with(mesh, r, bg, None)
+}
+/// As `rasterise`, sampling `texture` (nearest texel, alpha blended) when given.
+pub(crate) fn rasterise_with(
+    mesh: &eframe::egui::Mesh,
+    r: Rect,
+    bg: [u8; 3],
+    texture: Option<&eframe::egui::ColorImage>,
+) -> image::RgbImage {
+    let (w, h) = (r.width() as u32, r.height() as u32);
+    let mut img = image::RgbImage::from_pixel(w, h, image::Rgb(bg));
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let v = [t[0], t[1], t[2]].map(|i| mesh.vertices[i as usize]);
+        let p = v.map(|v| v.pos - r.min);
+        let area = (p[1] - p[0]).x * (p[2] - p[0]).y - (p[1] - p[0]).y * (p[2] - p[0]).x;
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let x0 = p
+            .iter()
+            .map(|q| q.x)
+            .fold(f32::MAX, f32::min)
+            .floor()
+            .max(0.) as u32;
+        let x1 = (p.iter().map(|q| q.x).fold(f32::MIN, f32::max).ceil() as u32).min(w);
+        let y0 = p
+            .iter()
+            .map(|q| q.y)
+            .fold(f32::MAX, f32::min)
+            .floor()
+            .max(0.) as u32;
+        let y1 = (p.iter().map(|q| q.y).fold(f32::MIN, f32::max).ceil() as u32).min(h);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let q = vec2(x as f32 + 0.5, y as f32 + 0.5);
+                let edge = |a: eframe::egui::Vec2, b: eframe::egui::Vec2| {
+                    (b - a).x * (q.y - a.y) - (b - a).y * (q.x - a.x)
+                };
+                let wts = [edge(p[1], p[2]), edge(p[2], p[0]), edge(p[0], p[1])].map(|e| e / area);
+                if wts.iter().all(|&e| e >= -1e-4) {
+                    let mut c = [0, 1, 2, 3].map(|ch| {
+                        (0..3)
+                            .map(|k| wts[k] * v[k].color.to_array()[ch] as f32)
+                            .sum::<f32>()
+                    });
+                    if let Some(t) = texture {
+                        let uv = (0..3).fold(vec2(0., 0.), |a, k| a + v[k].uv.to_vec2() * wts[k]);
+                        let tx = ((uv.x * t.size[0] as f32) as usize).min(t.size[0] - 1);
+                        let ty = ((uv.y * t.size[1] as f32) as usize).min(t.size[1] - 1);
+                        let texel = t.pixels[ty * t.size[0] + tx].to_array();
+                        for ch in 0..4 {
+                            c[ch] *= texel[ch] as f32 / 255.;
+                        }
+                    }
+                    let a = c[3] / 255.;
+                    let under = img.get_pixel(x, y).0;
+                    // Colours are premultiplied, as in egui.
+                    let out = [0, 1, 2].map(|ch| (c[ch] + under[ch] as f32 * (1. - a)) as u8);
+                    img.put_pixel(x, y, image::Rgb(out));
+                }
+            }
+        }
+    }
+    img
+}
+
+#[test]
+fn every_heading_and_tilt_picks_ground_and_roofs_where_they_are_drawn() {
+    let (mut w, cam) = crate::example::village();
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.));
+    let _ = &mut w;
+    let preview = std::env::var_os("VOXMAP_PREVIEW_DIR");
+    let mut failures = Vec::new();
+    for turn in [0., 25., 45., 90., 115., 180., 205., 270., 295., -65.] {
+        for blend in [1., 0.6] {
+            let mut cam = Camera {
+                center: [512., 384.],
+                scale: crate::building::BUILD_ZOOM,
+                voxel: true,
+                turn,
+                blend,
+            };
+            let _ = cam;
+            cam.center = [512., 384.];
+            // Village street, a house roof and open meadow.
+            for at in [
+                pos2(511.23, 384.03),
+                pos2(512.03, 383.28),
+                pos2(509.07, 386.53),
+            ] {
+                let z = cam.display_height(at, &w);
+                let screen = cam.project(r, at.x, at.y, z);
+                let (hit, height) = cam.pick(r, screen, &w);
+                // Something nearer the viewer may cover the point; then it must be higher.
+                if !(hit.distance(at) < 0.01 || height > z + 0.05) {
+                    failures.push(format!(
+                        "vridning {turn}° tippning {blend}: {at:?} gav {hit:?} ({height} mot {z})"
+                    ));
+                }
+            }
+            if let (Some(dir), true) = (&preview, blend == 1.) {
+                let mesh = crate::view::voxel_mesh(r, cam, &w, &crate::drape::Mapping::plain());
+                rasterise(&mesh, r, [25, 47, 58])
+                    .save(std::path::Path::new(dir).join(format!("vrid-{turn}.png")))
+                    .unwrap();
+            }
+        }
+    }
+    let _ = cam;
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore]
+fn mesh_timing() {
+    let w = World::new(Base::bellaria());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
+    for scale in [0.4, 1., 3., 8., 24., 96.] {
+        for blend in [0.1, 0.5, 1.] {
+            let cam = Camera {
+                center: [1000., 900.],
+                scale,
+                voxel: true,
+                blend,
+                ..Camera::default()
+            };
+            let t = std::time::Instant::now();
+            let m = crate::view::voxel_mesh(r, cam, &w, &crate::drape::Mapping::plain());
+            eprintln!(
+                "skala {scale:5} tippning {blend}: {:6.1} ms, {} trianglar",
+                t.elapsed().as_secs_f64() * 1e3,
+                m.indices.len() / 3
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn drape_preview() {
+    let Some(dir) = std::env::var_os("VOXMAP_PREVIEW_DIR") else {
+        return;
+    };
+    let w = World::new(Base::bellaria());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.));
+    let ctx = eframe::egui::Context::default();
+    let mut drape = crate::drape::Drape::new(&ctx);
+    for (name, scale, center) in [("naer", 24., [1100., 760.]), ("mellan", 6., [1100., 760.])] {
+        for blend in [0., 0.5, 1.] {
+            let cam = Camera {
+                center,
+                scale,
+                voxel: true,
+                blend,
+                ..Camera::default()
+            };
+            let input = eframe::egui::RawInput {
+                max_texture_side: Some(16384),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| drape.ensure(ctx, &w, cam, r, 0));
+            let mapping = drape.mapping();
+            let mesh = crate::view::voxel_mesh(r, cam, &w, &mapping);
+            let region = drape.region().unwrap();
+            let window = drape.compose(&w, region);
+            let material = crate::materials::image();
+            let size = drape.size();
+            let mut atlas = eframe::egui::ColorImage::new(size, eframe::egui::Color32::TRANSPARENT);
+            for y in 0..material.size[1] {
+                for x in 0..material.size[0] {
+                    atlas.pixels[y * size[0] + x] = material.pixels[y * material.size[0] + x];
+                }
+            }
+            for y in 0..window.size[1] {
+                for x in 0..window.size[0] {
+                    atlas.pixels[y * size[0] + material.size[0] + x] =
+                        window.pixels[y * window.size[0] + x];
+                }
+            }
+            rasterise_with(&mesh, r, [25, 47, 58], Some(&atlas))
+                .save(std::path::Path::new(&dir).join(format!("drape-{name}-{blend}.png")))
+                .unwrap();
+        }
+    }
 }

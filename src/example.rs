@@ -69,6 +69,7 @@ pub fn village() -> (World, Camera) {
         center: [512., 384.],
         scale: 98.,
         voxel: true,
+        ..Camera::default()
     };
     let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.));
     let focus = pos2(512., 384.);
