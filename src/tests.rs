@@ -1104,3 +1104,81 @@ fn micro_coastline_rounds_hard_convex_and_concave_corners() {
     let (shore_land, _, shore_z, _) = w.surface_sample(1.5, 1.01);
     assert!(shore_land && shore_z < 7., "shoreline should slope down smoothly");
 }
+
+#[test]
+fn village_styles_produce_distinct_materials_and_restyle_works() {
+    use crate::building::{Brush, Material, Settings, VillageStyle};
+    let mut w = World::new(island());
+    let spot = (240, 240);
+    let s = Settings {
+        brush: Brush::House,
+        style: VillageStyle::Desert,
+        ..Settings::default()
+    };
+    let plan = crate::building::design(&w, &s, spot, None).unwrap();
+    w.place_stamp(&s, spot, plan, None);
+    let id = *w.houses.keys().next().unwrap();
+    assert_eq!(w.houses[&id].style, VillageStyle::Desert);
+    let center = w.houses[&id].center();
+    let wall_col = w.build.get(0, (center.0 + 7, center.1 + 4)).unwrap();
+    assert_eq!(wall_col.side, Material::Sandstone);
+
+    w.restyle_house(id, VillageStyle::Nordic).unwrap();
+    assert_eq!(w.houses[&id].style, VillageStyle::Nordic);
+    let nordic_col = w.build.get(0, (center.0 + 2, center.1 + 5)).unwrap();
+    assert_eq!(nordic_col.side, Material::Timber);
+    let gable_post = w.build.get(0, (center.0 + 8, center.1)).unwrap();
+    assert_eq!(gable_post.top, 90);
+
+    // Placing a full Medieval village creates a stone well with water at its plaza center.
+    let vspot = (340, 240);
+    let vs = Settings {
+        brush: Brush::Village,
+        style: VillageStyle::Medieval,
+        ..Settings::default()
+    };
+    let vplan = crate::building::design(&w, &vs, vspot, None).unwrap();
+    w.place_stamp(&vs, vspot, vplan, None);
+    let well_center = w.build.get(0, (vspot.0, vspot.1 + 10)).unwrap();
+    assert_eq!(well_center.cap, Material::Glass);
+
+    // Individual round huts and tall towers are distinct, and Large villages place 18 buildings.
+    let hut_s = Settings {
+        brush: Brush::House,
+        house_kind: crate::building::HouseKind::Hut,
+        style: VillageStyle::Jungle,
+        ..Settings::default()
+    };
+    let hut_plan = crate::building::design(&w, &hut_s, (120, 120), None).unwrap();
+    assert!(hut_plan.get(&(126, 126)).is_none(), "round hut omits outer corners");
+    assert!(hut_plan.get(&(120, 120)).is_some(), "round hut has center peak");
+
+    let large_s = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Large,
+        style: VillageStyle::Nordic,
+        ..Settings::default()
+    };
+    assert_eq!(crate::houses::layout(&large_s, (200, 200)).len(), 18);
+}
+
+#[test]
+fn settlement_suggestions_find_candidates_and_avoid_existing_villages() {
+    let mut w = World::new(Base::bellaria());
+    let initial = crate::settlement::suggest(&w);
+    assert!(!initial.is_empty(), "Bellaria should have settlement suggestions");
+    let first = &initial[0];
+    w.add_village(Village {
+        name: first.name.clone(),
+        x: first.x,
+        y: first.y,
+    })
+    .unwrap();
+    let after = crate::settlement::suggest(&w);
+    assert!(
+        after.iter().all(|s| {
+            (s.x as i32 - first.x as i32).pow(2) + (s.y as i32 - first.y as i32).pow(2) >= 72 * 72
+        }),
+        "suggestions should stay clear of newly founded villages"
+    );
+}

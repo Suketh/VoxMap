@@ -141,7 +141,7 @@ impl Editor {
             ui.label("Klicka på ett tak i kartvyn eller på ett hus i voxelvyn.");
             return;
         };
-        heading(ui, if h.long { "Långhus" } else { "Stuga" });
+        heading(ui, h.kind.label());
         self.preview_house(ui, &h);
         ui.label(
             RichText::new(format!(
@@ -173,6 +173,24 @@ impl Editor {
             for (slate, label) in [(false, "Tegel"), (true, "Skiffer")] {
                 if ui.selectable_label(h.slate == slate, label).clicked() {
                     self.commit_house(h.door, h.turn, slate);
+                }
+            }
+        });
+        ui.label("Byggnadsstil");
+        ui.horizontal_wrapped(|ui| {
+            for style in building::VillageStyle::CONCRETE {
+                if ui
+                    .selectable_label(h.style == style, style.label())
+                    .clicked()
+                {
+                    match self.world.restyle_house(h.id, style) {
+                        Ok(Some(cmd)) => {
+                            self.record(cmd);
+                            self.status = format!("Ändrade stil till {}.", style.label());
+                        }
+                        Ok(None) => {}
+                        Err(e) => self.status = e.into(),
+                    }
                 }
             }
         });

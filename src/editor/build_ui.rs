@@ -68,9 +68,24 @@ impl Editor {
         }
         if matches!(s.brush, Brush::House | Brush::Village) {
             if s.brush == Brush::House {
+                ui.label("Byggnadstyp");
+                ui.horizontal_wrapped(|ui| {
+                    for kind in building::HouseKind::ALL {
+                        if ui
+                            .selectable_label(s.house_kind == kind, kind.label())
+                            .clicked()
+                        {
+                            s.house_kind = kind;
+                            s.longhouse = kind == building::HouseKind::Longhouse;
+                        }
+                    }
+                });
+            } else {
+                ui.label("Bystorlek");
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut s.longhouse, false, "Stuga");
-                    ui.selectable_value(&mut s.longhouse, true, "Långhus");
+                    for size in building::VillageSize::ALL {
+                        ui.selectable_value(&mut s.village_size, size, size.label());
+                    }
                 });
             }
             ui.horizontal(|ui| {
@@ -82,6 +97,12 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut s.slate, false, "Tegeltak");
                 ui.selectable_value(&mut s.slate, true, "Skiffertak");
+            });
+            ui.label("Stil");
+            ui.horizontal_wrapped(|ui| {
+                for style in building::VillageStyle::ALL {
+                    ui.selectable_value(&mut s.style, style, style.label());
+                }
             });
         }
         if s.brush == Brush::Village {
@@ -407,7 +428,11 @@ impl Editor {
                 } else {
                     Base::bellaria()
                 };
-                (World::new(base), Camera::default())
+                let mut w = World::new(base);
+                if generate {
+                    crate::settlement::populate(&mut w, 6);
+                }
+                (w, Camera::default())
             };
             self.replace_world(ctx, world, cam, None);
             self.selected_house = if example {

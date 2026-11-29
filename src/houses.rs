@@ -1,4 +1,7 @@
-use crate::building::{self, offset, Brush, Column, Material, Plan, Settings, Spot, FOLLOW, SUB};
+use crate::building::{
+    self, offset, Brush, Column, HouseKind, Material, Plan, Settings, Spot, VillageStyle, FOLLOW,
+    SUB,
+};
 use crate::world::{Command, Village, World, MAX_HEIGHT};
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +13,10 @@ pub struct House {
     pub turn: i32,
     pub long: bool,
     pub slate: bool,
+    #[serde(default)]
+    pub style: VillageStyle,
+    #[serde(default)]
+    pub kind: HouseKind,
     pub floor: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub underneath: Vec<(Spot, Column)>,
@@ -19,14 +26,41 @@ impl House {
     fn door_offset(turn: i32) -> Spot {
         [(1, 6), (-5, 1), (0, -5), (6, 0)][turn.rem_euclid(4) as usize]
     }
-    fn at(center: Spot, turn: i32, slate: bool, long: bool) -> Self {
+    fn at(
+        center: Spot,
+        turn: i32,
+        slate: bool,
+        long: bool,
+        style: VillageStyle,
+    ) -> Self {
+        Self::with_kind(
+            center,
+            turn,
+            slate,
+            if long {
+                HouseKind::Longhouse
+            } else {
+                HouseKind::Cottage
+            },
+            style,
+        )
+    }
+    fn with_kind(
+        center: Spot,
+        turn: i32,
+        slate: bool,
+        kind: HouseKind,
+        style: VillageStyle,
+    ) -> Self {
         let (x, y) = Self::door_offset(turn);
         Self {
             id: 0,
             door: (center.0 + x, center.1 + y),
             turn: turn.rem_euclid(4),
             slate,
-            long,
+            long: kind == HouseKind::Longhouse,
+            style,
+            kind,
             floor: 0,
             underneath: vec![],
         }
@@ -100,16 +134,24 @@ impl House {
 
 pub fn layout(s: &Settings, p: Spot) -> Vec<House> {
     match s.brush {
-        Brush::House => vec![House::at(p, s.turn, s.slate, s.longhouse)],
-        Brush::Village => building::VILLAGE_HOUSES
+        Brush::House => {
+            let kind = if s.longhouse && s.house_kind == HouseKind::Cottage {
+                HouseKind::Longhouse
+            } else {
+                s.house_kind
+            };
+            vec![House::with_kind(p, s.turn, s.slate, kind, s.style)]
+        }
+        Brush::Village => building::village_slots(s.village_size)
             .iter()
             .enumerate()
-            .map(|(i, &(x, y))| {
-                House::at(
+            .map(|(i, &(x, y, kind))| {
+                House::with_kind(
                     offset(p, x, y, s.turn),
                     s.turn + if y > 0 { 2 } else { 0 },
-                    s.slate ^ (i == 2),
-                    i == 3,
+                    s.slate ^ (i % 3 == 2),
+                    kind,
+                    s.style,
                 )
             })
             .collect(),
@@ -142,12 +184,14 @@ impl World {
             return Command::Build(self.build.apply(plan), marker);
         }
         let roads = if s.brush == Brush::Village {
-            building::village_roads(p, s.turn)
+            building::village_roads_sized(p, s.turn, s.village_size)
         } else {
             Plan::new()
         };
+        let resolved_style = s.style.resolve(self, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
         for h in &mut houses {
             h.id = self.house_id();
+            h.style = resolved_style;
             h.floor = h.ground_floor(self);
             for q in h.cells() {
                 if let Some(Some(c)) = plan.get_mut(&q) {
@@ -249,6 +293,50 @@ impl World {
             None,
         )))
     }
+    pub fn restyle_house(
+        &mut self,
+        id: u32,
+        style: VillageStyle,
+    ) -> Result<Option<Command>, &'static str> {
+        let old = self.houses.get(&id).ok_or("Välj ett hus.")?.clone();
+        let style = style.resolve(
+            self,
+            old.center().0.div_euclid(SUB),
+            old.center().1.div_euclid(SUB),
+        );
+        if old.style == style {
+            return Ok(None);
+        }
+        let mut plan = Plan::new();
+        building::house_with_kind(
+            &mut plan,
+            self,
+            old.center(),
+            old.turn,
+            old.slate,
+            old.kind,
+            style,
+        );
+        for (q, col) in &mut plan {
+            if let Some(c) = col {
+                c.owner = id;
+                if c.floor != FOLLOW {
+                    c.floor = old.floor;
+                }
+            } else {
+                *col = old.background(*q);
+            }
+        }
+        let mut next = old.clone();
+        next.style = style;
+        self.houses.insert(id, next.clone());
+        Ok(Some(Command::Houses(
+            self.build.apply(plan),
+            vec![old],
+            vec![next],
+            None,
+        )))
+    }
 
     /// Old projects have no object IDs. Match the door pair, roof and chimney against
     /// the original stamp and leave unrelated hand-built columns untouched.
@@ -277,7 +365,7 @@ impl World {
                 // The longer template has the same interior as a cottage.
                 for long in [true, false] {
                     let slate = door.cap == Material::Slate;
-                    let mut h = House::at(center, turn, slate, long);
+                    let mut h = House::at(center, turn, slate, long, VillageStyle::Medieval);
                     let mut stamp = Plan::new();
                     building::house(&mut stamp, self, center, turn, slate, long);
                     let matches: Vec<_> = stamp

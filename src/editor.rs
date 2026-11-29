@@ -88,6 +88,8 @@ pub struct Editor {
     show_coast: bool,
     show_relief: bool,
     show_places: bool,
+    show_suggestions: bool,
+    suggestions: Vec<crate::settlement::Suggestion>,
     line_start: Option<Spot>,
     build_drag: Option<BuildDrag>,
     new_seed: Option<u32>,
@@ -172,6 +174,7 @@ impl Editor {
             loaded.unwrap_or_else(|| (World::new(base.unwrap()), Camera::default()));
         let atlas = Atlas::new(ctx, &world);
         let materials = crate::materials::load(ctx);
+        let suggestions = crate::settlement::suggest(&world);
         Self {
             import_dialog,
             emitters: Vec::new(),
@@ -184,12 +187,17 @@ impl Editor {
             },
             moving_house: false,
             house_drag: None,
-            build_settings: Settings::default(),
+            build_settings: Settings {
+                style: building::VillageStyle::Auto,
+                ..Settings::default()
+            },
             show_build_grid: false,
             show_grid: false,
             show_coast: true,
             show_relief: true,
             show_places: true,
+            show_suggestions: true,
+            suggestions,
             line_start: None,
             build_drag: None,
             new_seed: None,
@@ -391,6 +399,7 @@ impl Editor {
         self.atlas = Atlas::new(ctx, &world);
         self.detail = Default::default();
         self.world = world;
+        self.suggestions = crate::settlement::suggest(&self.world);
         self.walker = None;
         self.first_person = false;
         self.show_original = false;
@@ -863,7 +872,26 @@ impl Editor {
                     Tool::Village=>{
                         heading(ui,"Bynamn");
                         ui.add(egui::TextEdit::singleline(&mut self.village_name).char_limit(64).hint_text(format!("By {}",self.world.villages.len()+1)));
-                        ui.small("Klicka på torr mark för att placera byn.");
+                        ui.label("Bystorlek");
+                        ui.horizontal_wrapped(|ui| {
+                            for size in building::VillageSize::ALL {
+                                ui.selectable_value(&mut self.build_settings.village_size, size, size.label());
+                            }
+                        });
+                        ui.label("Bystil");
+                        ui.horizontal_wrapped(|ui| {
+                            for style in building::VillageStyle::ALL {
+                                ui.selectable_value(&mut self.build_settings.style, style, style.label());
+                            }
+                        });
+                        ui.small("Klicka på torr mark (eller på ett byförslag) för att placera byn.");
+                        if !self.suggestions.is_empty()
+                            && ui
+                                .button(format!("Bygg alla förslag ({})", self.suggestions.len()))
+                                .clicked()
+                        {
+                            self.build_all_suggestions();
+                        }
                     }
                     Tool::Pan=>{ui.label(RichText::new("Dra för att panorera. Dubbelklicka för att utforska en plats i närbild.").color(MUTED));}
                     Tool::Figure=>{
@@ -876,6 +904,16 @@ impl Editor {
                 if self.walker.is_some() {
                     ui.add_space(4.);
                     if ui.button("Förstapersonsvy").on_hover_text("Se världen genom gubbens ögon (F)").clicked() {self.first_person=true;}
+                }
+                if !self.suggestions.is_empty() {
+                    ui.add_space(4.);
+                    if ui
+                        .button(format!("Bygg alla byförslag ({})", self.suggestions.len()))
+                        .on_hover_text("Bygger hus och torg på alla föreslagna platser")
+                        .clicked()
+                    {
+                        self.build_all_suggestions();
+                    }
                 }
                 if !self.world.villages.is_empty() {
                     ui.add_space(4.);ui.separator();heading(ui,"Byar");
@@ -984,6 +1022,7 @@ impl Editor {
                 ui.checkbox(&mut self.show_coast, "Kust");
                 ui.checkbox(&mut self.show_relief, "Höjdrelief");
                 ui.checkbox(&mut self.show_places, "Orter");
+                ui.checkbox(&mut self.show_suggestions, "Byförslag");
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
                 let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
@@ -1063,6 +1102,46 @@ impl Editor {
             }
             let (hit, _) = self.camera.pick(r, screen, &self.world);
             self.hovered = Some(hit);
+            let hovered_suggestion = if !self.camera.voxel
+                && self.camera.scale < 6.0
+                && self.show_suggestions
+                && matches!(self.tool, Tool::Pan | Tool::Village)
+            {
+                self.suggestions
+                    .iter()
+                    .find(|s| {
+                        let at = self
+                            .camera
+                            .project(r, s.x as f32 + 0.5, s.y as f32 + 0.5, 0.);
+                        at.distance(screen) < 14.
+                    })
+                    .cloned()
+            } else {
+                None
+            };
+            if let Some(sugg) = hovered_suggestion {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                egui::show_tooltip_at_pointer(
+                    ctx,
+                    ui.layer_id(),
+                    egui::Id::new("suggestion_tip"),
+                    |ui| {
+                        ui.label(format!(
+                            "{} {} – {} ({})",
+                            sugg.kind.icon(),
+                            sugg.name,
+                            sugg.kind.label(),
+                            sugg.style.label()
+                        ));
+                        ui.small(sugg.reason);
+                        ui.small("Klicka för att grunda by här.");
+                    },
+                );
+                if !translating && response.clicked() {
+                    self.found_suggested_village(&sugg);
+                    return;
+                }
+            }
             if self.tool == Tool::Pan && response.double_clicked() {
                 self.zoom(
                     r,
@@ -1098,6 +1177,8 @@ impl Editor {
                             let spot = building::snapped(hit.x, hit.y, 1);
                             let s = Settings {
                                 brush: Brush::Village,
+                                style: self.build_settings.style,
+                                village_size: self.build_settings.village_size,
                                 ..Settings::default()
                             };
                             match building::design(&self.world, &s, spot, None) {
@@ -1492,6 +1573,90 @@ impl Editor {
                 p.galley(bounds.min, label, ivory);
             }
         }
+        if !self.camera.voxel && self.camera.scale < 6.0 && self.show_suggestions {
+            let teal = Color32::from_rgb(132, 206, 224);
+            let bg = Color32::from_rgba_unmultiplied(21, 32, 38, 190);
+            for s in &self.suggestions {
+                let xy = pos2(s.x as f32 + 0.5, s.y as f32 + 0.5);
+                let at = self.camera.project(r, xy.x, xy.y, 0.);
+                if !r.expand(8.).contains(at) {
+                    continue;
+                }
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        at + vec2(0., -7.),
+                        at + vec2(7., 0.),
+                        at + vec2(0., 7.),
+                        at + vec2(-7., 0.),
+                    ],
+                    bg,
+                    Stroke::new(1.5_f32, teal),
+                ));
+                let text = format!("{} {}", s.kind.icon(), s.name);
+                let label = p.layout_no_wrap(text, FontId::proportional(12.), teal);
+                let size = label.size();
+                let box_ = Rect::from_min_size(at + vec2(10., -size.y / 2.), size);
+                if r.contains_rect(box_) && occupied.iter().all(|b| !b.intersects(box_)) {
+                    occupied.push(box_.expand(2.));
+                    p.galley_with_override_text_color(box_.min + vec2(1., 1.), label.clone(), ink);
+                    p.galley(box_.min, label, teal);
+                }
+            }
+        }
+    }
+    fn found_suggested_village(&mut self, s: &crate::settlement::Suggestion) {
+        let village = Village {
+            name: s.name.clone(),
+            x: s.x,
+            y: s.y,
+        };
+        match self.world.add_village(village.clone()) {
+            Ok(marker) => {
+                let spot = building::snapped(s.x as f32 + 0.5, s.y as f32 + 0.5, 1);
+                let style = if self.build_settings.style == building::VillageStyle::Auto {
+                    s.style
+                } else {
+                    self.build_settings.style
+                };
+                let settings = Settings {
+                    brush: Brush::Village,
+                    style,
+                    village_size: self.build_settings.village_size,
+                    ..Settings::default()
+                };
+                match building::design(&self.world, &settings, spot, None) {
+                    Ok(plan) => {
+                        let cmd = self
+                            .world
+                            .place_stamp(&settings, spot, plan, Some(village));
+                        self.mesh = None;
+                        self.record(cmd);
+                        self.status = format!(
+                            "Grundade {} ({}, {}).",
+                            s.name,
+                            s.kind.label(),
+                            style.label()
+                        );
+                    }
+                    Err(_) => {
+                        self.record(marker);
+                        self.status = format!("Markerade {}.", s.name);
+                    }
+                }
+                self.suggestions = crate::settlement::suggest(&self.world);
+            }
+            Err(msg) => self.status = msg.into(),
+        }
+    }
+    fn build_all_suggestions(&mut self) {
+        let list = std::mem::take(&mut self.suggestions);
+        let mut count = 0;
+        for s in &list {
+            self.found_suggested_village(s);
+            count += 1;
+        }
+        self.suggestions = crate::settlement::suggest(&self.world);
+        self.status = format!("Byggde {count} föreslagna byar/städer.");
     }
 }
 

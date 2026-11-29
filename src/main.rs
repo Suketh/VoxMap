@@ -13,6 +13,7 @@ mod import;
 mod landscape;
 mod materials;
 mod project;
+mod settlement;
 mod terrain;
 #[cfg(test)]
 mod tests;
