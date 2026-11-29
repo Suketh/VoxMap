@@ -84,13 +84,29 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
 impl Sample {
     fn ground_skin(self, detailed: bool) -> Surface {
         let [r, g, b] = self.rgb.map(i16::from);
+        use crate::import::Terrain;
         if !detailed {
-            Surface::Plain
-        } else if self.lake {
-            Surface::Water
-        } else if self.kind == Some(crate::import::Terrain::Mountain) {
-            Surface::Stone
-        } else if g > b + 12 && g + 12 > r {
+            return Surface::Plain;
+        }
+        if self.lake {
+            return match self.kind {
+                Some(Terrain::Sea) => Surface::OpenWater,
+                Some(Terrain::River | Terrain::Lake) => Surface::ShallowWater,
+                _ => Surface::Water,
+            };
+        }
+        if let Some(kind) = self.kind {
+            if kind == Terrain::Mountain && b >= r && r > 178 {
+                return Surface::Snow;
+            }
+            if !matches!(
+                kind,
+                Terrain::Sea | Terrain::River | Terrain::Lake | Terrain::Water
+            ) {
+                return Surface::for_terrain(kind);
+            }
+        }
+        if g > b + 12 && g + 12 > r {
             Surface::Meadow
         } else if r > b + 30 {
             Surface::Gravel
@@ -554,7 +570,14 @@ impl Prism<'_> {
             return;
         }
         let base = if c.bottom == 0 { s.z } else { bottom };
-        let leafy = matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine);
+        let leafy = matches!(
+            c.cap,
+            Material::Leaf
+                | Material::Birch
+                | Material::Pine
+                | Material::Palm
+                | Material::Broadleaf
+        );
         let roof = matches!(c.cap, Material::Tile | Material::Slate);
         let grain = 0.96 + (building::noise(at.0, at.1) % 9) as f32 * 0.009;
         let height = |n: Sample| {

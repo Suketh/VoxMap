@@ -29,21 +29,40 @@ impl Editor {
         }
         if s.brush == Brush::Block {
             ui.add(egui::Slider::new(&mut s.bottom, 0..=96).text("Underkant"));
+            let materials = [
+                (Material::Stone, "Sten"),
+                (Material::Timber, "Trä"),
+                (Material::Tile, "Tegel"),
+                (Material::Earth, "Jord"),
+                (Material::Sand, "Sand"),
+                (Material::Granite, "Granit"),
+                (Material::Basalt, "Basalt"),
+                (Material::Sandstone, "Sandsten"),
+                (Material::IronOre, "Järnmalm"),
+                (Material::CopperOre, "Kopparmalm"),
+                (Material::Coal, "Kol"),
+                (Material::Lava, "Lava"),
+                (Material::Flame, "Eld"),
+            ];
             egui::ComboBox::from_label("Material")
-                .selected_text(match s.material {
-                    Material::Timber => "Trä",
-                    Material::Tile => "Tegel",
-                    Material::Earth => "Jord",
-                    _ => "Sten",
-                })
+                .selected_text(
+                    materials
+                        .iter()
+                        .find(|(m, _)| *m == s.material)
+                        .map_or("Sten", |(_, label)| *label),
+                )
                 .show_ui(ui, |ui| {
-                    for (m, t) in [
-                        (Material::Stone, "Sten"),
-                        (Material::Timber, "Trä"),
-                        (Material::Tile, "Tegel"),
-                        (Material::Earth, "Jord"),
-                    ] {
-                        ui.selectable_value(&mut s.material, m, t);
+                    for (m, t) in materials {
+                        if crate::materials::Surface::for_material(m).sample_button(
+                            ui,
+                            self.materials.id(),
+                            m.rgb(),
+                            t,
+                            s.material == m,
+                        ) {
+                            s.material = m;
+                            ui.close_menu();
+                        }
                     }
                 });
         }

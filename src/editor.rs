@@ -51,6 +51,7 @@ struct Entry {
 }
 
 pub struct Editor {
+    emitters: Vec<crate::ambient::Emitter>,
     import_dialog: Option<import_ui::ImportDialog>,
     show_original: bool,
     house_preview: Option<house_ui::Preview>,
@@ -143,6 +144,7 @@ impl Editor {
         let atlas = Atlas::new(ctx, &world);
         Self {
             import_dialog,
+            emitters: Vec::new(),
             show_original: false,
             house_preview: None,
             selected_house: if example {
@@ -956,6 +958,7 @@ impl Editor {
                 && *generation == self.world.build.generation
         });
         if !fresh {
+            self.emitters = crate::ambient::visible(r, self.camera, &self.world);
             let mut geometry = if self.camera.voxel {
                 view::voxel_mesh(r, self.camera, &self.world)
             } else {
@@ -972,6 +975,7 @@ impl Editor {
         if self.camera.voxel || !self.show_original {
             p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
         }
+        crate::ambient::paint(&p, &self.emitters, ctx.input(|i| i.time));
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
         }
@@ -1131,6 +1135,16 @@ impl eframe::App for Editor {
                     ui.label(RichText::new(&self.status).color(MUTED).size(12.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(pt) = self.hovered {
+                            if let Some(kind) = self
+                                .world
+                                .base
+                                .imported
+                                .as_ref()
+                                .and_then(|m| m.at(pt.x.floor() as i32, pt.y.floor() as i32))
+                            {
+                                ui.label(kind.label())
+                                    .on_hover_text("Terrängtyp i bildimporten");
+                            }
                             if self.tool == Tool::Build {
                                 let q = building::snapped(pt.x, pt.y, self.build_settings.snap);
                                 ui.monospace(format!(

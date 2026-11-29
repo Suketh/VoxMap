@@ -8,6 +8,8 @@ use image::imageops::{crop_imm, resize, FilterType};
 const TILE: usize = 256;
 const BORDER: usize = 8;
 const INNER: usize = TILE - 2 * BORDER;
+const COLUMNS: usize = 4;
+const ROWS: usize = 8;
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Surface {
@@ -22,11 +24,30 @@ pub enum Surface {
     Lime,
     Gravel,
     Water,
+    Sand,
+    Soil,
+    Granite,
+    Basalt,
+    Sandstone,
+    IronOre,
+    CopperOre,
+    Coal,
+    Tropical,
+    Lava,
+    WetSand,
+    ShallowWater,
+    OpenWater,
+    JungleFloor,
+    NeedleFloor,
+    PalmFronds,
+    Snow,
+    Furrows,
 }
 impl Surface {
     pub fn for_material(m: Material) -> Self {
         match m {
-            Material::Earth | Material::Gravel => Self::Gravel,
+            Material::Earth => Self::Soil,
+            Material::Gravel => Self::Gravel,
             Material::Stone | Material::Mortar => Self::Stone,
             Material::Timber | Material::Door => Self::Oak,
             Material::Plaster => Self::Lime,
@@ -36,13 +57,62 @@ impl Surface {
             Material::Leaf | Material::Birch => Self::Leaves,
             Material::Pine => Self::Needles,
             Material::Crop => Self::Meadow,
+            Material::Palm => Self::PalmFronds,
+            Material::Broadleaf => Self::Tropical,
+            Material::Sand => Self::Sand,
+            Material::Granite => Self::Granite,
+            Material::Basalt => Self::Basalt,
+            Material::Sandstone => Self::Sandstone,
+            Material::IronOre => Self::IronOre,
+            Material::CopperOre => Self::CopperOre,
+            Material::Coal => Self::Coal,
+            Material::Lava => Self::Lava,
+            Material::Flame => Self::Plain,
         }
+    }
+    pub fn for_terrain(kind: crate::import::Terrain) -> Self {
+        use crate::import::Terrain::*;
+        match kind {
+            Water | River | Lake => Self::ShallowWater,
+            Sea => Self::OpenWater,
+            Plain | Tree | Forest => Self::Meadow,
+            Hill => Self::Gravel,
+            Mountain => Self::Stone,
+            Jungle => Self::JungleFloor,
+            Taiga => Self::NeedleFloor,
+            Beach => Self::WetSand,
+            Desert => Self::Sand,
+            Crops => Self::Furrows,
+            Soil => Self::Soil,
+            Granite => Self::Granite,
+            Basalt => Self::Basalt,
+            Sandstone => Self::Sandstone,
+            IronOre => Self::IronOre,
+            CopperOre => Self::CopperOre,
+            Coal | Fire => Self::Coal,
+            Lava => Self::Lava,
+        }
+    }
+    pub fn sample_button(
+        self,
+        ui: &mut egui::Ui,
+        atlas: egui::TextureId,
+        rgb: [u8; 3],
+        label: &str,
+        selected: bool,
+    ) -> bool {
+        let uv = egui::Rect::from_min_max(self.uv(0.04, 0.04), self.uv(0.96, 0.96));
+        let image = egui::Image::new((atlas, egui::vec2(26., 20.)))
+            .uv(uv)
+            .tint(self.light(rgb, 1.));
+        ui.add(egui::Button::image_and_text(image, label).selected(selected))
+            .clicked()
     }
     pub fn uv(self, u: f32, v: f32) -> Pos2 {
         let slot = self as usize;
         let fold = |x: f32| 1. - (x.rem_euclid(2.) - 1.).abs();
         if self == Self::Plain {
-            return pos2(0.125, 1. / 6.);
+            return pos2(0.5 / COLUMNS as f32, 0.5 / ROWS as f32);
         }
         let (u, v) = if self == Self::Meadow {
             (
@@ -56,8 +126,8 @@ impl Surface {
             (index * TILE + BORDER) as f32 + 0.5 + fold(t) * (INNER - 1) as f32
         };
         pos2(
-            coord(slot % 4, u) / (4 * TILE) as f32,
-            coord(slot / 4, v) / (3 * TILE) as f32,
+            coord(slot % COLUMNS, u) / (COLUMNS * TILE) as f32,
+            coord(slot / COLUMNS, v) / (ROWS * TILE) as f32,
         )
     }
     pub fn period(self) -> f32 {
@@ -69,7 +139,12 @@ impl Surface {
             | Self::Oak
             | Self::Terracotta
             | Self::Slate => 0.5,
-            Self::Water => 2.,
+            Self::Water
+            | Self::ShallowWater
+            | Self::OpenWater
+            | Self::Sand
+            | Self::WetSand
+            | Self::Sandstone => 2.,
             _ => 1.,
         }
     }
@@ -83,6 +158,9 @@ impl Surface {
     }
     // Warm direct sunlight and cool skylight; albedo remains independent of orientation.
     pub fn light(self, base: [u8; 3], value: f32) -> Color32 {
+        if self == Self::Lava {
+            return Color32::from_gray((215. + 36. * value) as u8);
+        }
         let t = ((value - 0.52) / 0.65).clamp(0., 1.);
         let gain = value * 255. / self.midpoint();
         let [r, g, b] = base;
@@ -94,25 +172,11 @@ impl Surface {
     }
 }
 
-pub fn load(ctx: &egui::Context) -> TextureHandle {
-    let source = image::load_from_memory(include_bytes!("../assets/landskapsmaterial.png"))
+fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
+    let source = image::load_from_memory(bytes)
         .expect("Materialatlas")
         .into_rgb8();
-    let mut atlas = ColorImage::new([TILE * 4, TILE * 3], Color32::WHITE);
-    for (i, skin) in [
-        Surface::Meadow,
-        Surface::Terracotta,
-        Surface::Slate,
-        Surface::Leaves,
-        Surface::Needles,
-        Surface::Stone,
-        Surface::Oak,
-        Surface::Lime,
-        Surface::Gravel,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (i, skin) in slots.into_iter().enumerate() {
         let (w, h) = (source.width() / 3, source.height() / 3);
         let cut = crop_imm(
             &source,
@@ -138,14 +202,50 @@ pub fn load(ctx: &egui::Context) -> TextureHandle {
             Surface::Leaves | Surface::Needles => 0.96,
             _ => 0.88,
         };
-        fill_slot(&mut atlas, skin, |x, y| {
+        fill_slot(atlas, skin, |x, y| {
             let px = tile.get_pixel(x as u32, y as u32).0;
+            if skin == Surface::Lava {
+                return Color32::from_rgb(px[0], px[1], px[2]);
+            }
             let [r, g, b] = std::array::from_fn(|k| {
                 (skin.midpoint() + (px[k] as f32 - mean[k]) * contrast) as u8
             });
             Color32::from_rgb(r, g, b)
         });
     }
+}
+pub fn load(ctx: &egui::Context) -> TextureHandle {
+    use Surface::*;
+    let mut atlas = ColorImage::new([TILE * COLUMNS, TILE * ROWS], Color32::WHITE);
+    fill_sheet(
+        &mut atlas,
+        include_bytes!("../assets/landskapsmaterial.png"),
+        [
+            Meadow, Terracotta, Slate, Leaves, Needles, Stone, Oak, Lime, Gravel,
+        ],
+    );
+    fill_sheet(
+        &mut atlas,
+        include_bytes!("../assets/biommaterial.png"),
+        [
+            Sand, Soil, Granite, Basalt, Sandstone, IronOre, CopperOre, Coal, Tropical,
+        ],
+    );
+    fill_sheet(
+        &mut atlas,
+        include_bytes!("../assets/biomytor.png"),
+        [
+            WetSand,
+            ShallowWater,
+            OpenWater,
+            JungleFloor,
+            NeedleFloor,
+            PalmFronds,
+            Snow,
+            Lava,
+            Furrows,
+        ],
+    );
     fill_slot(&mut atlas, Surface::Water, |x, y| {
         let (u, v) = (x as f32 / INNER as f32, y as f32 / INNER as f32);
         let wave = (v * 48. + 3. * (u * 8. + v * 5.).sin() + 0.8 * (u * 16. - v * 9.).cos())
@@ -169,10 +269,11 @@ fn fill_slot(
     let slot = skin as usize;
     for y in 0..TILE {
         for x in 0..TILE {
-            image.pixels[(slot / 4 * TILE + y) * image.size[0] + slot % 4 * TILE + x] = pixel(
-                x.saturating_sub(BORDER).min(INNER - 1),
-                y.saturating_sub(BORDER).min(INNER - 1),
-            );
+            image.pixels[(slot / COLUMNS * TILE + y) * image.size[0] + slot % COLUMNS * TILE + x] =
+                pixel(
+                    x.saturating_sub(BORDER).min(INNER - 1),
+                    y.saturating_sub(BORDER).min(INNER - 1),
+                );
         }
     }
 }

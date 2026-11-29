@@ -112,9 +112,15 @@ impl ImportDialog {
         picked
     }
 
-    fn settings(ui: &mut Ui, selected: &mut Terrain, count: usize) -> bool {
+    fn settings(
+        ui: &mut Ui,
+        selected: &mut Terrain,
+        count: usize,
+        present: &[Terrain],
+        atlas: egui::TextureId,
+    ) -> bool {
         ui.horizontal_wrapped(|ui| {
-            for kind in Terrain::LEGEND {
+            for &kind in present {
                 let [r, g, b] = kind.color();
                 ui.horizontal(|ui| {
                     let (swatch, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
@@ -131,7 +137,24 @@ impl ImportDialog {
                 .selected_text(selected.label())
                 .show_ui(ui, |ui| {
                     for kind in std::iter::once(Terrain::Water).chain(Terrain::LEGEND) {
-                        ui.selectable_value(selected, kind, kind.label());
+                        use crate::materials::Surface;
+                        let texture = match kind {
+                            Terrain::Jungle => Surface::Tropical,
+                            Terrain::Taiga => Surface::Needles,
+                            Terrain::Tree | Terrain::Forest => Surface::Leaves,
+                            Terrain::Fire => Surface::Lava,
+                            _ => Surface::for_terrain(kind),
+                        };
+                        if texture.sample_button(
+                            ui,
+                            atlas,
+                            kind.color(),
+                            kind.label(),
+                            *selected == kind,
+                        ) {
+                            *selected = kind;
+                            ui.close_menu();
+                        }
                     }
                 });
             let undo = ui
@@ -142,7 +165,7 @@ impl ImportDialog {
         })
         .inner
     }
-    fn show(&mut self, ctx: &egui::Context) -> (bool, Option<Arc<Base>>) {
+    fn show(&mut self, ctx: &egui::Context, atlas: egui::TextureId) -> (bool, Option<Arc<Base>>) {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(result) => {
@@ -179,7 +202,7 @@ impl ImportDialog {
                 let count = imported.swatches.len();
                 let undo = ui
                     .add_enabled_ui(self.pending.is_none(), |ui| {
-                        Self::settings(ui, &mut self.selected, count)
+                        Self::settings(ui, &mut self.selected, count, &imported.present, atlas)
                     })
                     .inner;
                 if undo {
@@ -236,7 +259,7 @@ impl Editor {
         let Some(dialog) = &mut self.import_dialog else {
             return;
         };
-        let (cancel, apply) = dialog.show(ctx);
+        let (cancel, apply) = dialog.show(ctx, self.materials.id());
         if let Some(base) = apply {
             if self.may_leave() {
                 let status = format!(
