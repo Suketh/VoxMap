@@ -82,11 +82,12 @@ impl Editor {
                 });
             } else {
                 ui.label("Bystorlek");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for size in building::VillageSize::ALL {
                         ui.selectable_value(&mut s.village_size, size, size.label());
                     }
                 });
+                ui.checkbox(&mut s.enclosure, "Mur / staket / pålar");
             }
             ui.horizontal(|ui| {
                 if ui.button("Rotera (R)").clicked() {

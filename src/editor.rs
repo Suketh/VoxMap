@@ -89,6 +89,8 @@ pub struct Editor {
     show_relief: bool,
     show_places: bool,
     show_suggestions: bool,
+    show_wildlife: bool,
+    show_clouds: bool,
     suggestions: Vec<crate::settlement::Suggestion>,
     line_start: Option<Spot>,
     build_drag: Option<BuildDrag>,
@@ -197,6 +199,8 @@ impl Editor {
             show_relief: true,
             show_places: true,
             show_suggestions: true,
+            show_wildlife: true,
+            show_clouds: true,
             suggestions,
             line_start: None,
             build_drag: None,
@@ -878,6 +882,7 @@ impl Editor {
                                 ui.selectable_value(&mut self.build_settings.village_size, size, size.label());
                             }
                         });
+                        ui.checkbox(&mut self.build_settings.enclosure, "Mur / staket / pålar");
                         ui.label("Bystil");
                         ui.horizontal_wrapped(|ui| {
                             for style in building::VillageStyle::ALL {
@@ -917,6 +922,20 @@ impl Editor {
                 }
                 if !self.world.villages.is_empty() {
                     ui.add_space(4.);ui.separator();heading(ui,"Byar");
+                    if self.world.villages.len() >= 2
+                        && ui
+                            .button("Bygg vägar mellan byar")
+                            .on_hover_text("Anlägger naturliga vägar längs terrängen mellan alla byar")
+                            .clicked()
+                    {
+                        if let Some((cmd, count)) = crate::settlement::build_road_network(&mut self.world) {
+                            self.mesh = None;
+                            self.record(cmd);
+                            self.status = format!("Byggde {count} naturliga landsvägar mellan byarna.");
+                        } else {
+                            self.status = "Kunde inte hitta någon ny landväg mellan byarna.".into();
+                        }
+                    }
                     let mut go=None;
                     for v in &self.world.villages {
                         if ui.selectable_label(false,&v.name).on_hover_text("Visa byn i närbild").clicked() { go=Some(pos2(v.x as f32+0.5,v.y as f32+0.5)); }
@@ -1023,6 +1042,10 @@ impl Editor {
                 ui.checkbox(&mut self.show_relief, "Höjdrelief");
                 ui.checkbox(&mut self.show_places, "Orter");
                 ui.checkbox(&mut self.show_suggestions, "Byförslag");
+                if ui.checkbox(&mut self.show_wildlife, "Djurliv").changed() {
+                    self.mesh = None;
+                }
+                ui.checkbox(&mut self.show_clouds, "Moln");
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
                 let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
@@ -1179,6 +1202,7 @@ impl Editor {
                                 brush: Brush::Village,
                                 style: self.build_settings.style,
                                 village_size: self.build_settings.village_size,
+                                enclosure: self.build_settings.enclosure,
                                 ..Settings::default()
                             };
                             match building::design(&self.world, &s, spot, None) {
@@ -1286,7 +1310,8 @@ impl Editor {
             });
         if !fresh {
             let mapping = crate::drape::Mapping::plain();
-            self.emitters = crate::ambient::visible(r, self.camera, &self.world);
+            self.emitters =
+                crate::ambient::visible_with_wildlife(r, self.camera, &self.world, self.show_wildlife);
             let mut geometry = if self.camera.voxel {
                 view::voxel_mesh(r, self.camera, &self.world, &mapping)
             } else {
@@ -1304,6 +1329,9 @@ impl Editor {
             p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
         }
         crate::ambient::paint(&p, &self.emitters, ctx.input(|i| i.time));
+        if self.show_clouds {
+            crate::ambient::paint_clouds(&p, r, self.camera, ctx.input(|i| i.time));
+        }
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
         }
@@ -1622,6 +1650,7 @@ impl Editor {
                     brush: Brush::Village,
                     style,
                     village_size: self.build_settings.village_size,
+                    enclosure: self.build_settings.enclosure,
                     ..Settings::default()
                 };
                 match building::design(&self.world, &settings, spot, None) {

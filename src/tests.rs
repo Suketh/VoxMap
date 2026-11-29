@@ -1160,6 +1160,120 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         ..Settings::default()
     };
     assert_eq!(crate::houses::layout(&large_s, (200, 200)).len(), 18);
+
+    // Ringborg (Fortress) places 14 buildings with circular walls, water moat, and drawbridges.
+    let w_fort = World::new(island());
+    let fort_s = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Fortress,
+        style: VillageStyle::Medieval,
+        ..Settings::default()
+    };
+    assert_eq!(crate::houses::layout(&fort_s, (250, 250)).len(), 14);
+    let fort_plan = crate::building::design(&w_fort, &fort_s, (250, 250), None).unwrap();
+    let gate_arch = fort_plan.get(&(250 + 58, 250)).unwrap().unwrap();
+    assert_eq!(gate_arch.bottom, 36);
+    assert_eq!(gate_arch.side, Material::Stone);
+    let drawbridge = fort_plan.get(&(250 + 62, 250)).unwrap().unwrap();
+    assert_eq!(drawbridge.side, Material::Timber);
+    let moat = fort_plan.get(&(250 + 62, 250 + 10)).unwrap().unwrap();
+    assert_eq!(moat.cap, Material::Glass);
+
+    // Citadell places 12 buildings with corner bastions, moat, and drawbridges.
+    let cit_s = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Citadel,
+        style: VillageStyle::Medieval,
+        ..Settings::default()
+    };
+    assert_eq!(crate::houses::layout(&cit_s, (250, 250)).len(), 12);
+    let cit_plan = crate::building::design(&w_fort, &cit_s, (250, 250), None).unwrap();
+    let cit_bridge = cit_plan.get(&(250 + 57, 250)).unwrap().unwrap();
+    assert_eq!(cit_bridge.side, Material::Timber);
+
+    // Nordic villages get rounded oval wooden palisades and cleared forest ground between houses.
+    let nordic_v = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Small,
+        style: VillageStyle::Nordic,
+        ..Settings::default()
+    };
+    let nordic_plan = crate::building::design(&w_fort, &nordic_v, (350, 350), None).unwrap();
+    let stake = nordic_plan.get(&(350 + 42, 350 + 4)).unwrap().unwrap();
+    assert_eq!(stake.side, Material::Timber);
+
+    // Coastal villages near water extend a wooden harbor pier out over the water.
+    let coastal_v = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Small,
+        style: VillageStyle::Coastal,
+        ..Settings::default()
+    };
+    let pier_spot = (80, 120); // near left shoreline of `island()` (x=16 is water edge)
+    let pier_plan = crate::building::design(&w_fort, &coastal_v, pier_spot, None).unwrap();
+    assert!(
+        pier_plan.iter().any(|(&(px, _), col)| px < 16 && col.is_some()),
+        "coastal village should extend a pier out over water"
+    );
+}
+
+#[test]
+fn wildlife_emitters_appear_in_voxel_view_and_toggle_cleanly() {
+    let w = World::new(Base::bellaria());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(960., 720.));
+    let cam = Camera {
+        voxel: true,
+        center: [940., 800.],
+        scale: 18.,
+        ..Camera::default()
+    };
+    let on = crate::ambient::visible_with_wildlife(r, cam, &w, true);
+    let off = crate::ambient::visible_with_wildlife(r, cam, &w, false);
+    assert!(!on.is_empty(), "wildlife emitters should appear in voxel view");
+    assert!(on.len() >= off.len());
+}
+
+#[test]
+fn natural_road_network_routes_around_lakes_and_connects_villages() {
+    let mut w = World::new(island());
+    // Put a lake barrier in the middle between (6, 14) and (26, 14).
+    for y in 10..=18 {
+        for x in 14..=17 {
+            w.set(
+                y * w.base.level.w as usize + x,
+                Some(crate::world::Edit {
+                    height: 3,
+                    lake: true,
+                }),
+            );
+        }
+    }
+    w.flush();
+    w.add_village(Village {
+        name: "Västby".into(),
+        x: 6,
+        y: 14,
+    })
+    .unwrap();
+    w.add_village(Village {
+        name: "Östby".into(),
+        x: 26,
+        y: 14,
+    })
+    .unwrap();
+
+    let path = crate::settlement::natural_path(&w, (6, 14), (26, 14));
+    assert!(path.len() > 20, "path should connect the two villages");
+    assert!(
+        path.iter().all(|&(x, y)| !w.cell(x, y).lake),
+        "natural path should route around the lake"
+    );
+
+    let (cmd, count) = crate::settlement::build_road_network(&mut w).unwrap();
+    assert_eq!(count, 1);
+    assert!(!w.build.cells().is_empty());
+    w.replay(&cmd, false);
+    assert!(w.build.cells().is_empty());
 }
 
 #[test]

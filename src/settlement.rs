@@ -1,6 +1,8 @@
-use crate::building::{self, VillageStyle};
+use crate::building::{self, Plan, VillageStyle, SUB};
 use crate::import::Terrain;
-use crate::world::World;
+use crate::world::{Command, World};
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettlementKind {
@@ -247,11 +249,16 @@ pub fn populate(w: &mut World, limit: usize) -> usize {
         let spot = building::snapped(s.x as f32 + 0.5, s.y as f32 + 0.5, 1);
         let sizes = match idx {
             0 => [
+                building::VillageSize::Citadel,
+                building::VillageSize::Fortress,
+                building::VillageSize::Large,
+            ],
+            1 => [
+                building::VillageSize::Fortress,
                 building::VillageSize::Large,
                 building::VillageSize::Medium,
-                building::VillageSize::Small,
             ],
-            1..=2 => [
+            2 => [
                 building::VillageSize::Medium,
                 building::VillageSize::Small,
                 building::VillageSize::Small,
@@ -277,4 +284,177 @@ pub fn populate(w: &mut World, limit: usize) -> usize {
         built += 1;
     }
     built
+}
+
+#[derive(Copy, Clone, PartialEq)]
+struct Node {
+    f: f32,
+    g: f32,
+    pos: (i32, i32),
+}
+impl Eq for Node {}
+impl Ord for Node {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.f.total_cmp(&self.f)
+    }
+}
+impl PartialOrd for Node {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Finds a natural terrain-following path (avoiding steep slopes, water, and buildings) between two cell coordinates.
+pub fn natural_path(w: &World, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32, i32)> {
+    let (mw, mh) = (w.base.level.w as i32, w.base.level.h as i32);
+    let mut open = BinaryHeap::new();
+    let mut g_score: HashMap<(i32, i32), f32> = HashMap::new();
+    let mut came_from: HashMap<(i32, i32), (i32, i32)> = HashMap::new();
+
+    let h = |a: (i32, i32), b: (i32, i32)| {
+        let dx = (a.0 - b.0) as f32;
+        let dy = (a.1 - b.1) as f32;
+        dx.hypot(dy)
+    };
+    g_score.insert(start, 0.);
+    open.push(Node {
+        f: h(start, goal),
+        g: 0.,
+        pos: start,
+    });
+
+    let dirs = [
+        (1, 0, 1.0f32),
+        (-1, 0, 1.0),
+        (0, 1, 1.0),
+        (0, -1, 1.0),
+        (1, 1, 1.414),
+        (1, -1, 1.414),
+        (-1, 1, 1.414),
+        (-1, -1, 1.414),
+    ];
+
+    let max_visits = 60_000usize;
+    let mut visits = 0usize;
+    while let Some(Node { g, pos, .. }) = open.pop() {
+        if pos == goal {
+            let mut path = vec![goal];
+            let mut cur = goal;
+            while let Some(&prev) = came_from.get(&cur) {
+                path.push(prev);
+                cur = prev;
+                if cur == start {
+                    break;
+                }
+            }
+            path.reverse();
+            return path;
+        }
+        visits += 1;
+        if visits > max_visits {
+            break;
+        }
+        if g > *g_score.get(&pos).unwrap_or(&f32::INFINITY) {
+            continue;
+        }
+        let c_cur = w.cell(pos.0, pos.1);
+        for (dx, dy, dist) in dirs {
+            let next = (pos.0 + dx, pos.1 + dy);
+            if next.0 < 0 || next.1 < 0 || next.0 >= mw || next.1 >= mh {
+                continue;
+            }
+            let c_next = w.cell(next.0, next.1);
+            if !c_next.land() {
+                continue;
+            }
+            let slope = (c_next.height as i32 - c_cur.height as i32).abs() as f32;
+            let mut step_cost = dist * (1.0 + slope * slope * 3.5 + c_next.height as f32 * 0.12);
+            if c_next.lake {
+                step_cost += 30.0 * dist;
+            }
+            if let Some(col) = w.build.get(4, next) {
+                if col.is_path() {
+                    step_cost *= 0.35;
+                } else if col.owner != 0 {
+                    step_cost += 40.0;
+                }
+            }
+            let ng = g + step_cost;
+            if ng < *g_score.get(&next).unwrap_or(&f32::INFINITY) {
+                g_score.insert(next, ng);
+                came_from.insert(next, pos);
+                open.push(Node {
+                    f: ng + h(next, goal),
+                    g: ng,
+                    pos: next,
+                });
+            }
+        }
+    }
+    vec![]
+}
+
+/// Connects all villages in `w` via a Minimum Spanning Tree of natural terrain-following roads.
+pub fn build_road_network(w: &mut World) -> Option<(Command, usize)> {
+    let n = w.villages.len();
+    if n < 2 {
+        return None;
+    }
+    // Prim's MST over villages so every village is connected cleanly without criss-crossing.
+    let mut in_tree = vec![false; n];
+    in_tree[0] = true;
+    let mut edges = Vec::with_capacity(n - 1);
+    for _ in 1..n {
+        let mut best = None;
+        let mut best_d2 = i64::MAX;
+        for i in 0..n {
+            if !in_tree[i] {
+                continue;
+            }
+            for j in 0..n {
+                if in_tree[j] {
+                    continue;
+                }
+                let dx = w.villages[i].x as i64 - w.villages[j].x as i64;
+                let dy = w.villages[i].y as i64 - w.villages[j].y as i64;
+                let d2 = dx * dx + dy * dy;
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best = Some((i, j));
+                }
+            }
+        }
+        if let Some((u, v)) = best {
+            in_tree[v] = true;
+            edges.push((u, v));
+        }
+    }
+
+    let mut plan = Plan::new();
+    let mut connected = 0usize;
+    for (u, v) in edges {
+        let a = (w.villages[u].x as i32, w.villages[u].y as i32);
+        let b = (w.villages[v].x as i32, w.villages[v].y as i32);
+        let path = natural_path(w, a, b);
+        if path.len() < 2 {
+            continue;
+        }
+        connected += 1;
+        // Convert cell path to sub-cell road segments, skipping existing buildings/walls/water.
+        for pair in path.windows(2) {
+            let p0 = (pair[0].0 * SUB + SUB / 2, pair[0].1 * SUB + SUB / 2);
+            let p1 = (pair[1].0 * SUB + SUB / 2, pair[1].1 * SUB + SUB / 2);
+            building::line(&mut plan, p0, p1, 5, false, 0);
+        }
+    }
+    plan.retain(|&q, _| {
+        let cx = q.0.div_euclid(SUB);
+        let cy = q.1.div_euclid(SUB);
+        let c = w.cell(cx, cy);
+        c.land() && !c.lake && w.build.get(0, q).is_none_or(|col| col.is_path())
+    });
+    if plan.is_empty() {
+        return None;
+    }
+    Some((Command::Build(w.build.apply(plan), None), connected))
 }

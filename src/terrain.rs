@@ -177,6 +177,12 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
         if !is_land || is_lake {
             return None;
         }
+        if w.villages
+            .iter()
+            .any(|v| (px - (v.x as f32 + 0.5)).powi(2) + (py - (v.y as f32 + 0.5)).powi(2) <= 25.)
+        {
+            return None;
+        }
         crate::import::vegetation(kind?, px, py, step)
     });
     Sample {
