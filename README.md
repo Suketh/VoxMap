@@ -72,6 +72,24 @@ cargo run --release --locked -- --byggexempel
 
 Utelämna `-- --byggexempel` för att starta på Bellaria. För att bygga en fristående programfil, kör `cargo build --release --locked`. På Windows hamnar den i `target/release/voxmap.exe`.
 
+### Linux
+
+VoxMap är provad på Arch Linux under Wayland (Hyprland) med Rust 1.100.1. Programmet fungerar under både Wayland och X11. Du behöver Git, Rust via rustup och en C-kompilator för att bygga. För att köra behövs libxkbcommon, OpenGL (Mesa eller grafikkortets drivrutin) och xdg-desktop-portal, som visar dialogerna för **Öppna** och **Spara**. På Arch installeras de med:
+
+```bash
+sudo pacman -S --needed git base-devel libxkbcommon mesa xdg-desktop-portal
+```
+
+Andra distributioner har paket med motsvarande namn. Bygg och starta sedan som på Windows:
+
+```bash
+git clone https://github.com/Suketh/VoxMap.git
+cd VoxMap
+cargo run --release --locked -- --byggexempel
+```
+
+Programfilen hamnar i `target/release/voxmap`. Kartunderlag och material är inbyggda i den, så den kan startas från vilken mapp som helst. Efter en ändring i koden bygger `cargo build --release --locked` bara om det som har ändrats.
+
 ### Hitta i koden
 
 | För att ändra | Börja här |
