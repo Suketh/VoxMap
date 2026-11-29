@@ -1,0 +1,333 @@
+use crate::{
+    project,
+    view::Camera,
+    world::{Area, Base, Cell, Level, Stroke, Village, World},
+};
+use eframe::egui::{pos2, vec2, Pos2, Rect};
+use std::sync::Arc;
+
+fn island() -> Arc<Base> {
+    let (w, h) = (35, 29);
+    let cells = (0..w * h)
+        .map(|i| {
+            if i % w == 0 || i / w == 0 {
+                Cell::default()
+            } else {
+                Cell {
+                    rgb: [90, 145, 78],
+                    coverage: 255,
+                    height: 7,
+                    lake: false,
+                }
+            }
+        })
+        .collect();
+    Arc::new(Base {
+        seed: None,
+        level: Level { w, h, cells },
+        bounds: Area {
+            x0: 1,
+            y0: 1,
+            x1: w,
+            y1: h,
+        },
+    })
+}
+
+#[test]
+fn brush_is_independent_of_frame_count_and_history_recovers_both_layers() {
+    let mut w = World::new(island());
+    let mut brush = Stroke::default();
+    for _ in 0..6 {
+        w.dab(&mut brush, [12.5, 9.5], 5., true, 24);
+    }
+    let ridge = w.finish(brush).unwrap();
+    assert_eq!(w.cell(12, 9).height, 31);
+    let mut brush = Stroke::default();
+    w.dab(&mut brush, [12.5, 9.5], 3., false, 1);
+    let lake = w.finish(brush).unwrap();
+    assert!(w.cell(12, 9).lake);
+    w.replay(&lake, false);
+    assert_eq!(w.cell(12, 9).height, 31);
+    w.replay(&ridge, false);
+    assert!(w.edits.is_empty());
+    w.replay(&ridge, true);
+    w.replay(&lake, true);
+    w.flush().unwrap();
+    assert_eq!(w.cell(12, 9).height, 29);
+    assert!(w.levels[1].get(6, 4).lake);
+}
+
+#[test]
+fn save_over_existing_file_reopens_camera_edits_and_villages() {
+    let base = island();
+    let mut world = World::new(base.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Övärld.voxmap");
+    let cam = Camera {
+        center: [19.25, 8.75],
+        scale: 8.,
+        voxel: true,
+    };
+    project::save(&path, &world, Camera::default()).unwrap();
+    let v = Village {
+        name: "Björkudden".into(),
+        x: 10,
+        y: 9,
+    };
+    world.add_village(v.clone()).unwrap();
+    let mut stroke = Stroke::default();
+    world.dab(&mut stroke, [9.5, 9.5], 4., false, 1);
+    world.dab(&mut stroke, [31.5, 27.5], 4., true, 33);
+    world.flush();
+    assert!(!world.cell(10, 9).lake);
+    project::save(&path, &world, cam).unwrap();
+    let (copy, view) = project::load(&path, base.clone()).unwrap();
+    assert_eq!(copy.edits, world.edits);
+    assert_eq!(copy.villages, vec![v]);
+    assert_eq!(
+        (view.center, view.scale, view.voxel),
+        (cam.center, cam.scale, cam.voxel)
+    );
+    assert_eq!(
+        copy.levels[1].get(15, 13).height,
+        world.levels[1].get(15, 13).height
+    );
+    let mut invalid: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    invalid["edits"]["99999999"] = serde_json::json!({"height":1,"lake":false});
+    std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert!(project::load(&path, base).is_err());
+}
+
+#[test]
+fn both_views_pin_the_same_terrain_and_hit_visible_voxel_faces() {
+    let mut world = World::new(island());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(900., 640.));
+    let mut cam = Camera {
+        center: [13.5, 11.5],
+        scale: 9.,
+        voxel: false,
+    };
+    let focus = cam.pick(r, r.center(), &world).0;
+    cam.toggle(r, &world);
+    assert!(cam.pick(r, r.center(), &world).0.distance(focus) < 0.002);
+    cam.toggle(r, &world);
+    assert!(cam.pick(r, r.center(), &world).0.distance(focus) < 0.002);
+    let i = 12 * world.base.level.w + 20;
+    world.set(
+        i,
+        Some(crate::world::Edit {
+            height: 45,
+            lake: false,
+        }),
+    );
+    world.flush();
+    cam.voxel = true;
+    for (point, z) in [
+        (pos2(20.4, 12.7), 45.),
+        (pos2(21., 12.5), 30.),
+        (pos2(20.5, 13.), 22.),
+    ] {
+        let screen = cam.project(r, point.x, point.y, z);
+        let (hit, elevation) = cam.pick(r, screen, &world);
+        assert_eq!((hit.x.floor(), hit.y.floor()), (20., 12.));
+        assert!((elevation - z).abs() < 0.01);
+    }
+}
+
+#[test]
+fn picking_follows_both_halves_of_a_pitched_roof_cell() {
+    use crate::building::{self, Brush, Settings};
+    let mut w = World::new(island());
+    let p = (160, 160);
+    let settings = Settings {
+        brush: Brush::House,
+        ..Settings::default()
+    };
+    w.build
+        .apply(building::design(&w, &settings, p, None).unwrap());
+    let cam = Camera {
+        center: [10., 10.],
+        scale: 120.,
+        voxel: true,
+    };
+    let r = Rect::from_center_size(Pos2::ZERO, vec2(900., 620.));
+    let mut elevations = Vec::new();
+    for (u, v) in [(0.74, 0.22), (0.19, 0.82)] {
+        let at = pos2((p.0 as f32 + u) / 16., (p.1 as f32 + 3. + v) / 16.);
+        let z = cam.display_height(at, &w);
+        let (hit, height) = cam.pick(r, cam.project(r, at.x, at.y, z), &w);
+        assert!(at.distance(hit) < 0.0002 && (z - height).abs() < 0.001);
+        elevations.push(z);
+    }
+    assert!(elevations[0] - elevations[1] > 0.15);
+}
+
+#[test]
+fn coastal_wash_extends_past_map_edges_and_leaves_land_clear() {
+    use crate::cartography::{coastal_water, SHORE_MARGIN};
+    let mut l = Level {
+        w: 5,
+        h: 7,
+        cells: vec![Cell::default(); 35],
+    };
+    l.cells[0].coverage = 255;
+    let coast = coastal_water(&l);
+    let at = |x: usize, y: usize| coast.pixels[y * coast.size[0] + x].a();
+    let m = SHORE_MARGIN;
+    assert_eq!(at(m, m), 0);
+    assert_eq!(at(m - 3, m - 4), at(m + 3, m + 4));
+    assert!(at(m - 3, m - 4) > at(m + 18, m));
+    assert_eq!(at(0, 0), 0);
+}
+
+#[test]
+fn embedded_bellaria_supports_both_overview_and_closeup_geometry() {
+    let w = World::new(Base::bellaria());
+    assert_eq!((w.base.level.w, w.base.level.h), (2048, 1958));
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1100., 700.));
+    let mut cam = Camera {
+        voxel: true,
+        ..Default::default()
+    };
+    cam.fit(r, w.base.bounds);
+    let overview = crate::view::voxel_mesh(r, cam, &w);
+    assert!(overview.is_valid() && overview.indices.len() > 1000);
+    cam.center = [700., 630.];
+    cam.scale = 8.;
+    assert_eq!(crate::terrain::lod(cam), 4);
+    let closeup = crate::view::voxel_mesh(r, cam, &w);
+    assert!(closeup.is_valid() && closeup.indices.len() > 1000);
+}
+
+#[test]
+fn micro_grid_distinguishes_neighbors_and_undo_rebuilds_distant_lods() {
+    use crate::building::{design, Brush, Settings};
+    let mut w = World::new(island());
+    let s = Settings {
+        brush: Brush::Block,
+        width: 1,
+        height: 50,
+        ..Settings::default()
+    };
+    let left = (170, 154);
+    let right = (171, 154);
+    let a = w.build.apply(design(&w, &s, left, None).unwrap());
+    let b = w
+        .build
+        .apply(design(&w, &Settings { height: 15, ..s }, right, None).unwrap());
+    assert_eq!(w.build.cells().len(), 2);
+    assert_eq!(w.build.get(0, left).unwrap().top, 50);
+    assert_eq!(w.build.get(0, right).unwrap().top, 15);
+    assert_eq!(w.build.get(4, (10, 9)).unwrap().top, 50);
+    w.build.replay(&a, false);
+    assert_eq!(w.build.get(4, (10, 9)).unwrap().top, 15);
+    w.build.replay(&b, false);
+    assert!(w.build.get(6, (2, 2)).is_none());
+    w.build.replay(&a, true);
+    let cam = Camera {
+        center: [10.5, 9.5],
+        scale: 160.,
+        voxel: true,
+    };
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(600., 400.));
+    let (x, y) = crate::building::center(left);
+    let z = 7. + 50. / 16.;
+    let (hit, height) = cam.pick(r, cam.project(r, x, y, z), &w);
+    assert_eq!(crate::building::snapped(hit.x, hit.y, 1), left);
+    assert!((height - z).abs() < 0.01);
+}
+
+#[test]
+fn authored_lines_roofs_and_forest_footprints_are_reproducible() {
+    use crate::building::{self, Brush, Material, Settings};
+    let mut w = World::new(island());
+    let p = (170, 154);
+    let mut s = Settings {
+        brush: Brush::Road,
+        width: 1,
+        ..Settings::default()
+    };
+    let line = building::design(&w, &s, (190, 180), Some(p)).unwrap();
+    building::along(p, (190, 180), |q| assert!(line.contains_key(&q)));
+    w.build.apply(line);
+    s.brush = Brush::Forest;
+    s.radius = 32;
+    let forest = building::design(&w, &s, p, None).unwrap();
+    assert_eq!(forest, building::design(&w, &s, p, None).unwrap());
+    assert!(!forest.contains_key(&p));
+    assert!(forest.values().flatten().any(|c| c.bottom > 0));
+    s.brush = Brush::House;
+    let house = building::design(&w, &s, p, None).unwrap();
+    assert!(house.values().flatten().any(|c| c.side == Material::Glass));
+    assert!(house.values().flatten().any(|c| c.side == Material::Door));
+    s.turn = 1;
+    let turned = building::design(&w, &s, p, None).unwrap();
+    for (&(x, y), v) in &house {
+        assert_eq!(turned.get(&(p.0 - (y - p.1), p.1 + (x - p.0))), Some(v));
+    }
+    assert!(building::design(&w, &s, (1, 1), None).is_err());
+}
+
+#[test]
+fn sample_settlement_roundtrips_with_scene_and_materials_across_map_sources() {
+    let (w, cam) = crate::example::village();
+    assert!(w.build.cells().len() > 2000);
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
+    let mesh = crate::terrain::mesh(r, cam, &w);
+    assert!(mesh.is_valid() && mesh.vertices.len() > 10000);
+    let folder = tempfile::tempdir().unwrap();
+    let p = folder.path().join("Lindeby.voxmap");
+    project::save(&p, &w, cam).unwrap();
+    let (copy, view) = project::load(&p, island()).unwrap();
+    assert_eq!(w.build.cells(), copy.build.cells());
+    assert_eq!(w.villages, copy.villages);
+    assert_eq!(w.base.seed, copy.base.seed);
+    assert_eq!(view.scale, cam.scale);
+    assert_eq!(view.center, cam.center);
+    let coarse = Camera { scale: 0.4, ..cam };
+    assert!(crate::terrain::lod(coarse) > 4);
+    assert_eq!(crate::terrain::lod(cam), 0);
+}
+
+#[test]
+fn first_version_files_keep_their_edits_and_can_be_extended() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("Äldre.voxmap");
+    let json = serde_json::json!({"version":1,"source":"Bellaria-sammansatt/4/v1","size":[35,29],
+        "camera":{"center":[12.5,11.5],"scale":7.0,"voxel":false},
+        "edits":{"395":{"height":22,"lake":false}},"villages":[{"x":10,"y":11,"name":"Ängby"}]});
+    std::fs::write(&p, serde_json::to_vec(&json).unwrap()).unwrap();
+    let (mut w, c) = project::load(&p, island()).unwrap();
+    assert_eq!(w.villages[0].name, "Ängby");
+    assert_eq!(w.edits[&395].height, 22);
+    assert!(w.build.cells().is_empty());
+    let plan = crate::building::design(&w, &Default::default(), (170, 180), None).unwrap();
+    w.build.apply(plan);
+    project::save(&p, &w, c).unwrap();
+    let (after, _) = project::load(&p, island()).unwrap();
+    assert_eq!(after.build.cells(), w.build.cells());
+}
+
+#[test]
+fn distant_construction_does_not_increase_geometry_in_the_editing_view() {
+    let (mut w, cam) = crate::example::village();
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
+    let before = crate::terrain::mesh(r, cam, &w);
+    let initial = w.build.cells().len();
+    let s = crate::building::Settings {
+        brush: crate::building::Brush::Forest,
+        radius: 55,
+        ..Default::default()
+    };
+    for i in 0..8 {
+        let p = (16 * 420 + i * 88, 16 * 340);
+        let plan = crate::building::design(&w, &s, p, None).unwrap();
+        w.build.apply(plan);
+    }
+    assert!(w.build.cells().len() > initial + 10000);
+    let after = crate::terrain::mesh(r, cam, &w);
+    assert_eq!(before.vertices.len(), after.vertices.len());
+    assert_eq!(before.indices.len(), after.indices.len());
+}

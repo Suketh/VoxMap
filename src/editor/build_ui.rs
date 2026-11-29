@@ -1,0 +1,384 @@
+use super::*;
+use crate::building::{Material, Plan};
+use egui::{Event, PointerButton};
+
+impl Editor {
+    pub(super) fn building_panel(&mut self, ui: &mut Ui) {
+        let previous = self.build_settings.brush;
+        let s = &mut self.build_settings;
+        for pair in Brush::ALL.chunks(2) {
+            ui.horizontal(|ui| {
+                for &brush in pair {
+                    let button = egui::Button::new(brush.label()).selected(s.brush == brush);
+                    if ui.add_sized([90., 25.], button).clicked() {
+                        s.brush = brush;
+                    }
+                }
+            });
+        }
+        if s.brush != previous {
+            self.line_start = None;
+        }
+        ui.separator();
+        heading(ui, s.brush.label());
+        if s.brush.line() || matches!(s.brush, Brush::Block | Brush::Erase) {
+            ui.add(egui::Slider::new(&mut s.width, 1..=17).text("Bredd"));
+        }
+        if matches!(s.brush, Brush::Wall | Brush::Block) {
+            ui.add(egui::Slider::new(&mut s.height, 2..=120).text("Höjd"));
+        }
+        if s.brush == Brush::Block {
+            ui.add(egui::Slider::new(&mut s.bottom, 0..=96).text("Underkant"));
+            egui::ComboBox::from_label("Material")
+                .selected_text(match s.material {
+                    Material::Timber => "Trä",
+                    Material::Tile => "Tegel",
+                    Material::Earth => "Jord",
+                    _ => "Sten",
+                })
+                .show_ui(ui, |ui| {
+                    for (m, t) in [
+                        (Material::Stone, "Sten"),
+                        (Material::Timber, "Trä"),
+                        (Material::Tile, "Tegel"),
+                        (Material::Earth, "Jord"),
+                    ] {
+                        ui.selectable_value(&mut s.material, m, t);
+                    }
+                });
+        }
+        if matches!(s.brush, Brush::House | Brush::Village) {
+            if s.brush == Brush::House {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut s.longhouse, false, "Stuga");
+                    ui.selectable_value(&mut s.longhouse, true, "Långhus");
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Rotera (R)").clicked() {
+                    s.turn = (s.turn + 1) % 4;
+                }
+                ui.label(format!("{}°", s.turn * 90));
+            });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut s.slate, false, "Tegeltak");
+                ui.selectable_value(&mut s.slate, true, "Skiffertak");
+            });
+        }
+        if s.brush == Brush::Village {
+            ui.label("Bynamn");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.village_name)
+                    .char_limit(64)
+                    .hint_text(format!("By {}", self.world.villages.len() + 1)),
+            );
+        }
+        if matches!(s.brush, Brush::Tree | Brush::Forest) {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut s.pine, false, "Lövträd");
+                ui.selectable_value(&mut s.pine, true, "Gran");
+            });
+            if s.brush == Brush::Forest {
+                ui.add(egui::Slider::new(&mut s.radius, 8..=60).text("Radie"));
+                ui.add(egui::Slider::new(&mut s.spacing, 8..=26).text("Trädavstånd"));
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label("Fäststeg");
+            for (v, text) in [(1, "1/16"), (4, "1/4"), (16, "1 ruta")] {
+                ui.selectable_value(&mut s.snap, v, text);
+            }
+        });
+        let tip = if self.camera.scale < 16. {
+            "Klicka i kartan där du vill bygga för att gå till detaljzoom."
+        } else if s.brush.line() {
+            if self.line_start.is_some() {
+                "Klicka för nästa sträcka. Esc avslutar."
+            } else {
+                "Klicka på startpunkten och sedan på slutpunkten."
+            }
+        } else if s.brush.paint() {
+            "Dra över marken. Ett drag kan ångras i ett steg."
+        } else {
+            "Klicka för att placera förhandsvisningen."
+        };
+        ui.label(RichText::new(tip).color(MUTED).size(12.));
+        if self.line_start.is_some() && ui.button("Avsluta sträckan").clicked() {
+            self.line_start = None;
+        }
+        ui.checkbox(&mut self.show_build_grid, "Visa lokalt byggnät");
+    }
+
+    pub(super) fn snap_at(&self, rect: Rect, pos: Pos2) -> Spot {
+        let (hit, _) = self.camera.pick(rect, pos, &self.world);
+        building::snapped(hit.x, hit.y, self.build_settings.snap)
+    }
+
+    fn place(&mut self, p: Spot) {
+        let s = &self.build_settings;
+        if s.brush.line() && self.line_start.is_none() {
+            match building::design(&self.world, s, p, None) {
+                Ok(_) => {
+                    self.line_start = Some(p);
+                    self.status = "Startpunkt vald.".into();
+                }
+                Err(msg) => self.status = msg.into(),
+            }
+            return;
+        }
+        let plan = match building::design(&self.world, s, p, self.line_start) {
+            Ok(plan) => plan,
+            Err(msg) => {
+                self.status = msg.into();
+                return;
+            }
+        };
+        let marker = if s.brush == Brush::Village {
+            let v = building::village_name(&self.world, p, &self.village_name);
+            match self.world.add_village(v.clone()) {
+                Ok(_) => Some(v),
+                Err(msg) => {
+                    self.status = msg.into();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        if s.brush.line() {
+            self.line_start = Some(p);
+        }
+        let changes = self.world.build.apply(plan);
+        if !changes.is_empty() || marker.is_some() {
+            self.mesh = None;
+            if marker.is_some() {
+                self.village_name.clear();
+            }
+            self.status = format!("{} · klar", s.brush.label());
+            self.record(Command::Build(changes, marker));
+        }
+    }
+    fn build_dab(&mut self, at: Spot) {
+        let Some(gesture) = self.build_drag.as_mut() else {
+            return;
+        };
+        if gesture.last == Some(at) {
+            return;
+        }
+        let last = gesture.last.unwrap_or(at);
+        let s = &self.build_settings;
+        let spacing = if s.brush == Brush::Forest {
+            (s.radius / 3).max(1)
+        } else {
+            (s.width / 3).max(1)
+        };
+        let length = (at.0 - last.0).abs().max((at.1 - last.1).abs());
+        let steps = (length + spacing - 1) / spacing;
+        let mut plan = Plan::new();
+        for i in 1..=steps.max(1) {
+            let t = i as f32 / steps.max(1) as f32;
+            let p = (
+                last.0 + ((at.0 - last.0) as f32 * t).round() as i32,
+                last.1 + ((at.1 - last.1) as f32 * t).round() as i32,
+            );
+            match building::design(&self.world, s, p, None) {
+                Ok(stamp) => plan.extend(stamp),
+                Err(msg) => self.status = msg.into(),
+            }
+        }
+        let changes = self.world.build.apply(plan);
+        if !changes.is_empty() {
+            self.mesh = None;
+        }
+        for (p, before, after) in changes {
+            gesture.changes.entry(p).or_insert((before, after)).1 = after;
+        }
+        gesture.last = Some(at);
+    }
+    pub(super) fn build_input(
+        &mut self,
+        r: Rect,
+        resp: &egui::Response,
+        ctx: &egui::Context,
+        pan: bool,
+    ) {
+        if pan || ctx.input(|i| i.key_down(egui::Key::Space)) {
+            self.finish();
+            return;
+        }
+        if self.camera.scale < 16. {
+            if resp.clicked() {
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    self.build_zoom(r, pos);
+                }
+            }
+            return;
+        }
+        if !self.build_settings.brush.paint() {
+            if resp.clicked() {
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    let spot = self.snap_at(r, pos);
+                    self.place(spot);
+                }
+            }
+            return;
+        }
+        ctx.input(|input| {
+            for e in &input.events {
+                let (pos, start, end) = match *e {
+                    Event::PointerMoved(pos) => (pos, false, false),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        ..
+                    } => (pos, pressed, !pressed),
+                    Event::PointerGone => {
+                        self.finish();
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if r.contains(pos) {
+                    if start {
+                        self.finish();
+                        self.build_drag = Some(BuildDrag::default());
+                    }
+                    if self.build_drag.is_some() {
+                        let spot = self.snap_at(r, pos);
+                        self.build_dab(spot);
+                    }
+                } else if let Some(d) = &mut self.build_drag {
+                    d.last = None;
+                }
+                if end {
+                    self.finish();
+                }
+            }
+        });
+    }
+    pub(super) fn build_zoom(&mut self, r: Rect, pos: Pos2) {
+        let (hit, _) = self.camera.pick(r, pos, &self.world);
+        self.camera.scale = building::BUILD_ZOOM;
+        self.camera.pin(
+            r,
+            r.center(),
+            hit,
+            self.camera.display_height(hit, &self.world),
+        );
+        self.camera.clamp(&self.world);
+    }
+    pub(super) fn build_cursor(&self, p: &Painter, r: Rect, screen: Pos2) {
+        if self.camera.scale < 16. {
+            return;
+        }
+        let spot = self.snap_at(r, screen);
+        if self.show_build_grid {
+            let step = self.build_settings.snap;
+            let point = |x: i32, y: i32| {
+                let wx = x as f32 / 16.;
+                let wy = y as f32 / 16.;
+                self.camera.project(r, wx, wy, self.world.surface(wx, wy).0)
+            };
+            let ink = Stroke::new(0.65_f32, Color32::from_white_alpha(72));
+            for a in -6..=6 {
+                for b in -6..6 {
+                    let (x, y) = (spot.0 + a * step, spot.1 + b * step);
+                    p.line_segment([point(x, y), point(x, y + step)], ink);
+                    let (x, y) = (spot.0 + b * step, spot.1 + a * step);
+                    p.line_segment([point(x, y), point(x + step, y)], ink);
+                }
+            }
+        }
+        let result = building::design(&self.world, &self.build_settings, spot, self.line_start);
+        match result {
+            Ok(plan) => crate::terrain::ghost(p, r, self.camera, &self.world, &plan),
+            Err(_) => {
+                p.circle_stroke(screen, 8., Stroke::new(2_f32, Color32::LIGHT_RED));
+                p.line_segment(
+                    [screen - vec2(5., -5.), screen + vec2(5., -5.)],
+                    Stroke::new(2_f32, Color32::LIGHT_RED),
+                );
+            }
+        }
+    }
+    pub(super) fn new_world_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut seed) = self.new_seed else {
+            return;
+        };
+        let mut choice = None;
+        let mut example = false;
+        let mut cancel = false;
+        let response = egui::Modal::new(egui::Id::new("ny_värld")).show(ctx, |ui| {
+            ui.heading("Ny värld");
+            ui.label("Skapa ett eget landskap med ett frö eller öppna Bellarias grundkarta.");
+            ui.horizontal(|ui| {
+                ui.label("Världsfrö");
+                ui.add(egui::DragValue::new(&mut seed));
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Skapa landskap").clicked() {
+                    choice = Some(true);
+                }
+                if ui.button("Bellaria").clicked() {
+                    choice = Some(false);
+                }
+                if ui.button("Byggexempel").clicked() {
+                    choice = Some(true);
+                    example = true;
+                }
+                if ui.button("Avbryt").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        self.new_seed = Some(seed);
+        if cancel || response.should_close() {
+            self.new_seed = None;
+        }
+        if let Some(generate) = choice {
+            self.new_seed = None;
+            if !self.may_leave() {
+                return;
+            }
+            let (world, cam) = if example {
+                crate::example::village()
+            } else {
+                let base = if generate {
+                    Base::generated(seed)
+                } else if self.world.base.seed.is_none() {
+                    self.world.base.clone()
+                } else {
+                    Base::bellaria()
+                };
+                (World::new(base), Camera::default())
+            };
+            self.world = world;
+            self.atlas = Atlas::new(ctx, &self.world);
+            self.detail = Default::default();
+            self.camera = cam;
+            self.fit = !example;
+            self.mesh = None;
+            self.path = None;
+            self.undo.clear();
+            self.redo.clear();
+            self.line_start = None;
+            self.village_name.clear();
+            self.tool = if example { Tool::Build } else { Tool::Pan };
+            self.revision = if generate {
+                self.serial += 1;
+                self.serial
+            } else {
+                0
+            };
+            self.saved = 0;
+            self.status = if example {
+                "Lindeby · byggexempel".into()
+            } else if generate {
+                format!("Nytt landskap · frö {seed}")
+            } else {
+                "Bellaria är redo.".into()
+            };
+        }
+    }
+}

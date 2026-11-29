@@ -1,0 +1,98 @@
+# VoxMap
+
+VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Rita en bergsrygg på kontinentkartan, zooma in på en by och lägg en väg fram till en enskild stuga. Kartvyn och den isometriska voxelvyn redigerar samma värld.
+
+**[Hämta VoxMap för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.1.0/VoxMap.exe)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
+
+![Byggvyn i Lindeby med tegelhus, skiffertak, mur och skog](assets/Lindeby-materialvy.png)
+
+## Prova Lindeby på Windows
+
+1. Hämta och starta **VoxMap.exe**. Programmet öppnar Bellarias kontinentkarta. Kartunderlag och material ingår i programfilen.
+2. Välj **Ny värld → Byggexempel** för att öppna Lindeby. Välj **Bygg → Väg**, klicka på bygatan och sedan där den nya vägen ska sluta. Tryck **Esc** för att avsluta sträckan.
+3. Välj **Hus**, rotera stugan med **R** och klicka intill vägen. **Ctrl+Z** ångrar den senaste placeringen.
+4. Tryck **Ctrl+S** och välj en plats för din `.voxmap`-fil. Nästa gång återgår **Öppna** till den sparade vyn.
+
+Vill du börja med en egen kontinent, välj **Ny värld → Skapa landskap** och ange ett världsfrö. Den medföljande provkartan kan också öppnas i editorn. [Hämta Provkarta.voxmap](https://raw.githubusercontent.com/Suketh/VoxMap/main/assets/Provkarta.voxmap)
+
+## Bygg i voxelvyn
+
+Välj **Bygg** i sidopanelen. Från kontinentvyn klickar du på platsen du vill arbeta med. Kameran går då till byggzoom. I närbild visar den ljusgröna förhandsvisningen var nästa placering hamnar. En röd cirkel visar att placeringen går utanför byggbar mark.
+
+| Verktyg | Användning |
+| --- | --- |
+| Väg och mur | Klicka på startpunkten och på nästa punkt. Fortsätt för att lägga fler sammanhängande sträckor. Esc avslutar. Bredden styrs i byggceller. |
+| Hus och by | Välj takmaterial, rotera med R och klicka. Husverktyget har stuga och långhus. Byverktyget anlägger fem hus och en bygata som sedan kan redigeras ruta för ruta. |
+| Träd och skog | Placera lövträd eller granar. Skogspenselns radie och trädavstånd styr utbredning och täthet. |
+| Byggblock och sudd | Forma egna detaljer med vald bredd, höjd, underkant och material. Sudd tar bort byggceller. Ett penseldrag motsvarar ett ångrasteg. |
+
+**Fäststeg** växlar mellan en sextondels, en fjärdedels och en hel terrängruta. **Visa lokalt byggnät** visar steget runt pekaren. Byggblockens höjd och underkant anges i sextondelar av terrängens höjdenhet. En byggcell kan innehålla en stapel med underkant och två materialskikt.
+
+## Testa från kontinent till by
+
+![Bellaria i kartvyn med kust, höjdrelief och minikarta](assets/Bellaria-kartlager.png)
+
+1. Välj **Panorera** och dubbelklicka på en plats på kontinenten. Rulla för att finjustera zoomen runt pekaren.
+2. Växla mellan **Kartvy** och **Voxelvy** med knapparna ovanför kartan eller med **Tab**. Båda vyerna redigerar samma värld.
+3. Välj **Berg**, ställ in radie och höjd och dra ut en bergsrygg. Ett nytt drag på samma plats höjer marken igen. Höjd och sluttning styr bergets skuggning. **Sjö** använder startpunktens höjd för hela draget. Börja i en befintlig sjö för att förlänga den på samma nivå.
+4. Välj **By**, skriv ett namn och klicka på torr mark. Klicka senare på bynamnet i sidopanelen för att återvända dit.
+5. Välj **Spara** och ge kartan ett namn. **Öppna** återställer berg, sjöar, byar, vy och kameraposition från en `.voxmap`-fil.
+
+Minikartan visar det synliga utsnittet. Klicka eller dra där för att förflytta dig. **Hela kartan** ramar in kontinenten och **Närbild** zoomar in kring mitten. Höger musknapp eller mittenknappen panorerar även medan ett målarverktyg är valt.
+
+Under **Kartlager** ovanför kartvyn kan du växla kustvatten, höjdrelief, ortsmarkörer och havsrutnät. I voxelvyn syns material som tegel, skiffer, timmer och grus när du zoomar in. Ljuset visar takens lutning och var träd och byggnader skuggar marken. Texturerna är framtagna för VoxMap och ingår i programmet.
+
+| Tangent | Funktion |
+| --- | --- |
+| 1 / 2 / 3 / 4 | Panorera / berg / sjö / by |
+| Tab / Home | Växla vy / hela kartan |
+| B / R / Esc | Växla byggläge / rotera hus eller by / avsluta väg eller mur |
+| Ctrl+Z / Ctrl+Y | Ångra / gör om |
+| Ctrl+S / Ctrl+Skift+S / Ctrl+O | Spara / spara som / öppna |
+
+## Kartunderlag
+
+Bellarias originalbild är 8 192 × 7 832 pixlar. Terrängen har 2 048 × 1 958 rutor. Kusten kommer från bildens genomskinlighet. Grundhöjder och vatten uppskattas från färgerna. Det frögenererade landskapet har 1 024 × 768 terrängrutor och fungerar oberoende av Bellaria.
+
+Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efter zoom och bygger geometrin för kartutsnittet på skärmen. Bygglagret använder minne för placerade detaljer och deras översiktsnivåer. Kartvyn visar samma bygglager ovanpå kartunderlaget.
+
+En `.voxmap` är en JSON-fil. Den hänvisar till Bellaria eller till generatorn och ett världsfrö. Den lagrar terrängändringar, bynamn, byggceller och kamera. Editorn läser formatversion 1 och 2 och skriver version 2. Välj **Spara som** om du öppnar en äldre karta och vill behålla originalfilen.
+
+## Bygga från källkod
+
+Utgåvan är provad på Windows x64 med Rust 1.99.1 och MSVC. Installera Git, Rust via rustup och Visual Studio Build Tools med arbetsbelastningen **Desktop development with C++** och Windows SDK. [Installera Rust](https://rust-lang.org/tools/install/) · [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+
+```powershell
+git clone https://github.com/Suketh/VoxMap.git
+cd VoxMap
+cargo run --release --locked -- --byggexempel
+```
+
+Utelämna `-- --byggexempel` för att starta på Bellaria. För att bygga en fristående programfil, kör `cargo build --release --locked`. På Windows hamnar den i `target/release/voxmap.exe`.
+
+### Hitta i koden
+
+| För att ändra | Börja här |
+| --- | --- |
+| Grundterräng, berg, sjöar och frögenerering | [world.rs](src/world.rs) |
+| Hus, byar, vägar, skog och byggcellernas detaljnivåer | [building.rs](src/building.rs). [example.rs](src/example.rs) bygger Lindeby med samma verktyg som editorn. |
+| Voxelgrafik och hur pekaren träffar mark och tak | [terrain.rs](src/terrain.rs), [materials.rs](src/materials.rs) och kameran i [view.rs](src/view.rs) |
+| Kartlager och Bellarias högupplösta bildrutor | [cartography.rs](src/cartography.rs), [detail.rs](src/detail.rs) och [build.rs](build.rs) |
+| Gränssnitt, inmatning och ångra | [editor.rs](src/editor.rs) och [build_ui.rs](src/editor/build_ui.rs) |
+| Sparformat och kompatibilitet | [project.rs](src/project.rs), [tests.rs](src/tests.rs) och [provkartan i version 1](assets/Provkarta.voxmap) |
+
+Gränssnittet använder eframe/egui med OpenGL. Vid bygget delar `build.rs` upp Bellarias PNG i bildrutor för närbild och skapar ett mindre kartunderlag för terrängen. Alla indata till byggsteget finns i repot.
+
+## Bidra
+
+Välj gärna en av startuppgifterna i roadmapen. För en felrapport, ange VoxMap-version, kartunderlag och hur felet går att upprepa. Ange gärna världsfrö eller bifoga en liten provkarta om felet gäller terräng eller höjder. [Roadmap och startuppgifter](ROADMAP.md) · [GitHub Issues](https://github.com/Suketh/VoxMap/issues)
+
+Gör ändringen i en egen gren, i en fork om du saknar skrivrättighet. Öppna en pull request mot `main`. Beskriv hur ändringen kan provas och bifoga gärna samma kartutsnitt före och efter om den påverkar grafiken. [Pull requests](https://github.com/Suketh/VoxMap/pulls)
+
+Kör projektets kontroller från repots rot före en pull request.
+
+```powershell
+cargo fmt --check
+cargo clippy --release --locked --all-targets -- -D warnings
+cargo test --release --locked
+```

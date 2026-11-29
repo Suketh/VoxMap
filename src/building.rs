@@ -1,0 +1,541 @@
+use crate::world::{Village, World};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub const SUB: i32 = 16;
+pub const BUILD_ZOOM: f32 = 96.;
+pub const MAX_ZOOM: f32 = 320.;
+pub const FOLLOW: u16 = u16::MAX;
+pub type Spot = (i32, i32);
+pub type Plan = BTreeMap<Spot, Option<Column>>;
+pub type Changes = Vec<(Spot, Option<Column>, Option<Column>)>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Material {
+    Earth,
+    Gravel,
+    Stone,
+    Mortar,
+    Timber,
+    Plaster,
+    Glass,
+    Door,
+    Tile,
+    Slate,
+    Leaf,
+    Birch,
+    Pine,
+}
+impl Material {
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::Earth => [149, 127, 87],
+            Self::Gravel => [166, 146, 104],
+            Self::Stone => [143, 146, 139],
+            Self::Mortar => [100, 102, 94],
+            Self::Timber => [96, 67, 46],
+            Self::Plaster => [222, 201, 158],
+            Self::Glass => [69, 113, 128],
+            Self::Door => [89, 55, 36],
+            Self::Tile => [160, 77, 52],
+            Self::Slate => [82, 98, 112],
+            Self::Leaf => [82, 131, 65],
+            Self::Birch => [109, 144, 71],
+            Self::Pine => [51, 100, 75],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Column {
+    // Heights in sixteenths of the terrain elevation unit. FOLLOW anchors to local ground.
+    pub floor: u16,
+    pub bottom: u8,
+    pub eave: u8,
+    pub top: u8,
+    pub side: Material,
+    pub cap: Material,
+}
+impl Column {
+    pub fn valid(self) -> bool {
+        (self.floor == FOLLOW || self.floor <= crate::world::MAX_HEIGHT as u16 * 16)
+            && self.bottom <= self.eave
+            && self.eave <= self.top
+            && self.bottom < self.top
+    }
+    pub fn heights(self, ground: f32) -> [f32; 3] {
+        let base = if self.floor == FOLLOW {
+            ground
+        } else {
+            self.floor as f32 / 16.
+        };
+        [self.bottom, self.eave, self.top].map(|n| base + n as f32 / 16.)
+    }
+    fn solid(mat: Material, top: u8) -> Self {
+        Self {
+            floor: FOLLOW,
+            bottom: 0,
+            eave: top,
+            top,
+            side: mat,
+            cap: mat,
+        }
+    }
+}
+
+// Each level stores only occupied squares. A local change propagates once per parent.
+#[derive(Default)]
+pub struct Construction {
+    levels: [HashMap<Spot, Column>; 7],
+    pub generation: u64,
+}
+impl Construction {
+    pub fn cells(&self) -> &HashMap<Spot, Column> {
+        &self.levels[0]
+    }
+    pub fn get(&self, lod: usize, at: Spot) -> Option<Column> {
+        self.levels.get(lod)?.get(&at).copied()
+    }
+    pub fn apply(&mut self, plan: Plan) -> Changes {
+        let mut changes = Vec::new();
+        for (at, new) in plan {
+            let old = self.get(0, at);
+            if old != new {
+                changes.push((at, old, new));
+            }
+        }
+        self.replay(&changes, true);
+        changes
+    }
+    pub fn replay(&mut self, changes: &Changes, forward: bool) {
+        if changes.is_empty() {
+            return;
+        }
+        let mut parents = HashSet::new();
+        for &(at, before, after) in changes {
+            let value = if forward { after } else { before };
+            if let Some(c) = value {
+                self.levels[0].insert(at, c);
+            } else {
+                self.levels[0].remove(&at);
+            }
+            parents.insert((at.0 >> 1, at.1 >> 1));
+        }
+        for n in 1..self.levels.len() {
+            let mut next = HashSet::new();
+            for (x, y) in parents {
+                let four = [
+                    (2 * x, 2 * y),
+                    (2 * x + 1, 2 * y),
+                    (2 * x, 2 * y + 1),
+                    (2 * x + 1, 2 * y + 1),
+                ];
+                let rep = four
+                    .iter()
+                    .filter_map(|p| self.get(n - 1, *p))
+                    .max_by_key(|c| c.top);
+                if self.get(n, (x, y)) != rep {
+                    if let Some(c) = rep {
+                        self.levels[n].insert((x, y), c);
+                    } else {
+                        self.levels[n].remove(&(x, y));
+                    }
+                    next.insert((x >> 1, y >> 1));
+                }
+            }
+            parents = next;
+        }
+        self.generation = self.generation.wrapping_add(1);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Brush {
+    Road,
+    Wall,
+    House,
+    Village,
+    Tree,
+    Forest,
+    Block,
+    Erase,
+}
+impl Brush {
+    pub const ALL: [Self; 8] = [
+        Self::Road,
+        Self::Wall,
+        Self::House,
+        Self::Village,
+        Self::Tree,
+        Self::Forest,
+        Self::Block,
+        Self::Erase,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Road => "Väg",
+            Self::Wall => "Mur",
+            Self::House => "Hus",
+            Self::Village => "By",
+            Self::Tree => "Träd",
+            Self::Forest => "Skog",
+            Self::Block => "Byggblock",
+            Self::Erase => "Sudd",
+        }
+    }
+    pub fn line(self) -> bool {
+        matches!(self, Self::Road | Self::Wall)
+    }
+    pub fn paint(self) -> bool {
+        matches!(self, Self::Forest | Self::Block | Self::Erase)
+    }
+}
+#[derive(Clone)]
+pub struct Settings {
+    pub brush: Brush,
+    pub turn: i32,
+    pub width: i32,
+    pub radius: i32,
+    pub height: u8,
+    pub bottom: u8,
+    pub longhouse: bool,
+    pub spacing: i32,
+    pub snap: i32,
+    pub slate: bool,
+    pub pine: bool,
+    pub material: Material,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            brush: Brush::House,
+            turn: 0,
+            width: 5,
+            radius: 18,
+            height: 32,
+            bottom: 0,
+            longhouse: false,
+            spacing: 13,
+            snap: 1,
+            slate: false,
+            pine: false,
+            material: Material::Stone,
+        }
+    }
+}
+pub fn noise(x: i32, y: i32) -> u32 {
+    let mut n = (x as u32).wrapping_mul(0x85ebca77) ^ (y as u32).wrapping_mul(0xc2b2ae3d);
+    n = (n ^ (n >> 16)).wrapping_mul(0x7feb352d);
+    n ^ (n >> 15)
+}
+pub fn snapped(x: f32, y: f32, step: i32) -> Spot {
+    let snap = |v: f32| ((v * SUB as f32 - 0.5) / step as f32).round() as i32 * step;
+    (snap(x), snap(y))
+}
+pub fn center(p: Spot) -> (f32, f32) {
+    ((p.0 as f32 + 0.5) / 16., (p.1 as f32 + 0.5) / 16.)
+}
+fn offset(p: Spot, x: i32, y: i32, turn: i32) -> Spot {
+    let (a, b) = match turn.rem_euclid(4) {
+        0 => (x, y),
+        1 => (-y, x),
+        2 => (-x, -y),
+        _ => (y, -x),
+    };
+    (p.0 + a, p.1 + b)
+}
+fn dry(w: &World, p: Spot) -> bool {
+    let c = w.cell(p.0.div_euclid(SUB), p.1.div_euclid(SUB));
+    c.land() && !c.lake
+}
+fn datum(w: &World, p: Spot) -> u16 {
+    let (x, y) = center(p);
+    (w.surface(x, y).0 * 16.).round() as u16
+}
+
+fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool) {
+    let cap = if slate {
+        Material::Slate
+    } else {
+        Material::Tile
+    };
+    // A level foundation and roof ridge span the whole footprint, even on a slope.
+    let end = if long { 10 } else { 7 };
+    let floor = [(-end, -5), (end, -5), (end, 5), (-end, 5), (0, 0)]
+        .map(|(x, y)| datum(w, offset(p, x, y, turn)))
+        .into_iter()
+        .max()
+        .unwrap();
+    for y in -6i32..=6 {
+        for x in -end - 1..=end + 1 {
+            let overhang = x.abs() == end + 1 || y.abs() == 6;
+            let frame = x.abs() == end || y.abs() == 5;
+            let side = if frame && (x.abs() == end && y.abs() >= 4 || x % 7 == -1) {
+                Material::Timber
+            } else if y == 5 && (0..=1).contains(&x) {
+                Material::Door
+            } else if (y.abs() == 5 && matches!(x, -5 | -4 | 4 | 5))
+                || (x.abs() == end && y.abs() <= 1)
+            {
+                Material::Glass
+            } else {
+                Material::Plaster
+            };
+            let mut c = Column {
+                floor,
+                bottom: if overhang { 41 } else { 0 },
+                eave: 44,
+                top: (48 + (6 - y.abs()) * 5) as u8,
+                side,
+                cap,
+            };
+            if c.bottom == 0 && !overhang && !frame && (4..=5).contains(&x) && (-2..=0).contains(&y)
+            {
+                c.eave = c.top;
+                c.top = 91;
+                c.cap = Material::Stone;
+            }
+            plan.insert(offset(p, x, y, turn), Some(c));
+        }
+    }
+}
+fn tree(plan: &mut Plan, p: Spot, pine: bool, w: &World) {
+    let h = noise(p.0, p.1);
+    let radius = if pine { 5 } else { 7 } + (h % 3) as i32;
+    let mat = if pine {
+        Material::Pine
+    } else if h.is_multiple_of(4) {
+        Material::Birch
+    } else {
+        Material::Leaf
+    };
+    let floor = datum(w, p);
+    let theta = (h % 628) as f32 * 0.01;
+    let (sn, cs) = theta.sin_cos();
+    let vigor = 0.84 + ((h >> 12) % 32) as f32 / 100.;
+    for y in -radius..=radius {
+        for x in -radius..=radius {
+            let (u, v) = (x as f32 / radius as f32, y as f32 / radius as f32);
+            let (u, v) = (u * cs - v * sn, u * sn + v * cs);
+            let mut top = 0.0_f32;
+            let mut under = f32::MAX;
+            if pine {
+                // Each whorl has a broad, irregular skirt and a narrower upright terminal shoot.
+                let angle = v.atan2(u);
+                let d = u.hypot(v)
+                    * (1. + 0.095 * (5. * angle + theta).sin() + 0.065 * (3. * angle - 0.4).cos());
+                for (width, base, tip) in [
+                    (1., 28., 69.),
+                    (0.76, 46., 87.),
+                    (0.52, 66., 101.),
+                    (0.28, 86., 116.),
+                ] {
+                    let r = d / width;
+                    if r <= 1. {
+                        top = top.max(base + (tip - base) * (1. - r).powf(0.78));
+                        under = under.min(base - 4. + r * 4.);
+                    }
+                }
+            } else {
+                // Overlapping ellipsoids give each crown a rounded underside and irregular silhouette.
+                for (ox, oy, rx, ry, mid, rz) in [
+                    (0., -0.04, 0.66, 0.66, 64., 26.),
+                    (-0.40, 0.08, 0.54, 0.54, 48., 18.),
+                    (0.30, 0.32, 0.55, 0.61, 53., 21.),
+                    (0.24, -0.38, 0.55, 0.48, 55., 23.),
+                    (-0.17, -0.34, 0.59, 0.49, 59., 21.),
+                    (-0.23, 0.45, 0.49, 0.45, 51., 19.),
+                ] {
+                    let d = ((u - ox) / rx).powi(2) + ((v - oy) / ry).powi(2);
+                    if d < 1. {
+                        let span = (1. - d).sqrt() * rz;
+                        top = top.max(mid + span);
+                        under = under.min(mid - span);
+                    }
+                }
+            }
+            if top == 0. {
+                continue;
+            }
+            let grain = (noise(p.0 + x, p.1 + y) % 5) as f32;
+            let trunk = x.abs() <= 1 && y.abs() <= 1;
+            let fork = !pine && ((x == 0 && y.abs() <= 3) || (y == 1 && x.abs() <= 3));
+            let bottom = if trunk {
+                0
+            } else if fork {
+                (16. + u.hypot(v) * 34.) as u8
+            } else {
+                (under * vigor) as u8
+            };
+            let eave = if trunk || fork {
+                (under * vigor) as u8
+            } else {
+                bottom
+            };
+            plan.insert(
+                (p.0 + x, p.1 + y),
+                Some(Column {
+                    floor,
+                    bottom,
+                    eave: eave.max(bottom),
+                    top: ((top * vigor + grain) as u8).max(eave.max(bottom) + 1),
+                    side: Material::Timber,
+                    cap: mat,
+                }),
+            );
+        }
+    }
+}
+
+fn disk(p: Spot, r: f32, mut f: impl FnMut(Spot)) {
+    let n = r.ceil() as i32;
+    for y in -n..=n {
+        for x in -n..=n {
+            if (x * x + y * y) as f32 <= r * r {
+                f((p.0 + x, p.1 + y));
+            }
+        }
+    }
+}
+pub fn along(a: Spot, b: Spot, mut f: impl FnMut(Spot)) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let count = dx.abs().max(dy.abs()).max(1);
+    for i in 0..=count {
+        let t = i as f32 / count as f32;
+        f((
+            a.0 + (dx as f32 * t).round() as i32,
+            a.1 + (dy as f32 * t).round() as i32,
+        ));
+    }
+}
+fn line(plan: &mut Plan, a: Spot, b: Spot, width: i32, wall: bool, height: u8) {
+    along(a, b, |p| {
+        disk(p, width as f32 * 0.5, |q| {
+            let h = noise(q.0, q.1);
+            let c = if wall {
+                let battlement = (q.0 + q.1).rem_euclid(7) < 3;
+                Column {
+                    top: height.saturating_add(if battlement { 8 } else { 0 }),
+                    ..Column::solid(Material::Stone, height)
+                }
+            } else {
+                Column::solid(
+                    if h % 9 < 2 {
+                        Material::Earth
+                    } else {
+                        Material::Gravel
+                    },
+                    2,
+                )
+            };
+            plan.insert(q, Some(c));
+        })
+    });
+}
+pub fn design(
+    w: &World,
+    s: &Settings,
+    p: Spot,
+    anchor: Option<Spot>,
+) -> Result<Plan, &'static str> {
+    let mut plan = Plan::new();
+    match s.brush {
+        Brush::Road | Brush::Wall => {
+            let a = anchor.unwrap_or(p);
+            if a.0.abs_diff(p.0).max(a.1.abs_diff(p.1)) > 2048 {
+                return Err("Dela upp sträckan i kortare etapper.");
+            }
+            line(&mut plan, a, p, s.width, s.brush == Brush::Wall, s.height);
+        }
+        Brush::House => house(&mut plan, w, p, s.turn, s.slate, s.longhouse),
+        Brush::Village => {
+            line(
+                &mut plan,
+                offset(p, -34, 0, s.turn),
+                offset(p, 34, 0, s.turn),
+                6,
+                false,
+                0,
+            );
+            for (i, (x, y)) in [(-23, -12), (0, -12), (23, -12), (-13, 12), (13, 12)]
+                .into_iter()
+                .enumerate()
+            {
+                let door_y = if y < 0 { y + 6 } else { y - 6 };
+                line(
+                    &mut plan,
+                    offset(p, x, door_y, s.turn),
+                    offset(p, x, 0, s.turn),
+                    3,
+                    false,
+                    0,
+                );
+                house(
+                    &mut plan,
+                    w,
+                    offset(p, x, y, s.turn),
+                    s.turn + if y > 0 { 2 } else { 0 },
+                    s.slate ^ (i == 2),
+                    i == 3,
+                );
+            }
+        }
+        Brush::Tree => tree(&mut plan, p, s.pine, w),
+        Brush::Forest => {
+            let r = s.radius;
+            let spacing = s.spacing;
+            for gy in (p.1 - r - spacing).div_euclid(spacing)..=(p.1 + r).div_euclid(spacing) {
+                for gx in (p.0 - r - spacing).div_euclid(spacing)..=(p.0 + r).div_euclid(spacing) {
+                    let h = noise(gx, gy);
+                    let j = (spacing - 3).max(1) as u32;
+                    let q = (
+                        gx * spacing + (h % j) as i32,
+                        gy * spacing + ((h >> 9) % j) as i32,
+                    );
+                    if (q.0 - p.0).pow(2) + (q.1 - p.1).pow(2) <= r * r && dry(w, q) {
+                        let mut crown = Plan::new();
+                        tree(&mut crown, q, s.pine, w);
+                        if crown.keys().all(|&cell| {
+                            dry(w, cell)
+                                && w.build.get(0, cell).is_none_or(|v| {
+                                    matches!(
+                                        v.cap,
+                                        Material::Leaf | Material::Birch | Material::Pine
+                                    )
+                                })
+                        }) {
+                            plan.extend(crown);
+                        }
+                    }
+                }
+            }
+        }
+        Brush::Block | Brush::Erase => disk(p, (s.width as f32 / 2.).max(0.5), |q| {
+            plan.insert(
+                q,
+                if s.brush == Brush::Erase {
+                    None
+                } else {
+                    Some(Column {
+                        bottom: s.bottom,
+                        ..Column::solid(s.material, s.bottom.saturating_add(s.height))
+                    })
+                },
+            );
+        }),
+    }
+    if !matches!(s.brush, Brush::Erase | Brush::Forest) && plan.keys().any(|&q| !dry(w, q)) {
+        return Err("Hela placeringen behöver ligga på torr mark.");
+    }
+    Ok(plan)
+}
+pub fn village_name(w: &World, p: Spot, name: &str) -> Village {
+    Village {
+        x: p.0.div_euclid(SUB) as u32,
+        y: p.1.div_euclid(SUB) as u32,
+        name: if name.trim().is_empty() {
+            format!("By {}", w.villages.len() + 1)
+        } else {
+            name.trim().into()
+        },
+    }
+}

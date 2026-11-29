@@ -1,0 +1,540 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+pub const MAX_HEIGHT: u8 = 96;
+pub const OCEAN: [u8; 3] = [25, 47, 58];
+
+#[derive(Clone, Copy, Default)]
+pub struct Cell {
+    pub rgb: [u8; 3],
+    pub height: u8,
+    pub coverage: u8,
+    pub lake: bool,
+}
+
+impl Cell {
+    pub fn land(self) -> bool {
+        self.coverage >= 80
+    }
+}
+
+#[derive(Clone)]
+pub struct Level {
+    pub w: usize,
+    pub h: usize,
+    pub cells: Vec<Cell>,
+}
+
+impl Level {
+    pub fn get(&self, x: i32, y: i32) -> Cell {
+        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
+            return Cell::default();
+        }
+        self.cells[y as usize * self.w + x as usize]
+    }
+
+    fn reduce(&self, x: usize, y: usize) -> Cell {
+        let mut weight = 0;
+        let mut sum = [0u32; 3];
+        let mut elev = 0;
+        let mut wet = 0;
+        for dy in 0..2 {
+            for dx in 0..2 {
+                let c = self.get((2 * x + dx) as i32, (2 * y + dy) as i32);
+                let a = c.coverage as u32;
+                weight += a;
+                elev += c.height as u32 * a;
+                wet += u32::from(c.lake) * a;
+                for (v, channel) in sum.iter_mut().zip(c.rgb) {
+                    *v += channel as u32 * a;
+                }
+            }
+        }
+        if weight == 0 {
+            return Cell::default();
+        }
+        Cell {
+            rgb: sum.map(|v| (v / weight) as u8),
+            height: (elev / weight) as u8,
+            coverage: (weight / 4) as u8,
+            lake: wet * 2 > weight,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edit {
+    pub height: u8,
+    pub lake: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Village {
+    pub name: String,
+    pub x: u32,
+    pub y: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Area {
+    pub x0: usize,
+    pub y0: usize,
+    pub x1: usize,
+    pub y1: usize,
+}
+impl Area {
+    fn point(x: usize, y: usize) -> Self {
+        Self {
+            x0: x,
+            y0: y,
+            x1: x + 1,
+            y1: y + 1,
+        }
+    }
+    fn include(&mut self, a: Self) {
+        self.x0 = self.x0.min(a.x0);
+        self.y0 = self.y0.min(a.y0);
+        self.x1 = self.x1.max(a.x1);
+        self.y1 = self.y1.max(a.y1);
+    }
+    fn parent(self) -> Self {
+        Self {
+            x0: self.x0 / 2,
+            y0: self.y0 / 2,
+            x1: self.x1.div_ceil(2),
+            y1: self.y1.div_ceil(2),
+        }
+    }
+}
+
+pub struct Base {
+    pub seed: Option<u32>,
+    pub level: Level,
+    pub bounds: Area,
+}
+impl Base {
+    pub fn generated(seed: u32) -> Arc<Self> {
+        let (w, h) = (1024usize, 768usize);
+        let mut cells = Vec::with_capacity(w * h);
+        let mut bounds = None;
+        let noise = |x: f32, y: f32, period: f32, salt: u32| {
+            let a = x / period;
+            let b = y / period;
+            let smooth = |t: f32| t * t * (3. - 2. * t);
+            let u = smooth(a.fract());
+            let v = smooth(b.fract());
+            let sample = |i: i32, j: i32| {
+                crate::building::noise(i.wrapping_add((seed ^ salt) as i32), j) as f32
+                    / u32::MAX as f32
+            };
+            let (i, j) = (a.floor() as i32, b.floor() as i32);
+            (sample(i, j) * (1. - u) + sample(i + 1, j) * u) * (1. - v)
+                + (sample(i, j + 1) * (1. - u) + sample(i + 1, j + 1) * u) * v
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let (px, py) = (x as f32, y as f32);
+                let d = (((px - 512.) / 465.).powi(2) + ((py - 384.) / 341.).powi(2)).sqrt();
+                let n = noise(px, py, 105., 0x2468);
+                let fine = noise(px, py, 25., 0xa141);
+                let coast = (1. - d) + (n - 0.5) * 0.62 + (fine - 0.5) * 0.12;
+                let c = if coast <= 0. {
+                    Cell::default()
+                } else {
+                    let ridge = (1. - (noise(px, py, 169., 0x1234) * 2. - 1.).abs()).powi(4);
+                    let elev =
+                        (3. + coast.min(0.75) * 8. + ridge * n * 51. + fine * 3.).round() as u8;
+                    let lush = noise(px, py, 65., 0x7531);
+                    let rgb = if coast < 0.038 {
+                        [197, 178, 127]
+                    } else if elev > 46 {
+                        [173, 174, 153]
+                    } else {
+                        [
+                            (135. - lush * 42. + fine * 12.) as u8,
+                            (146. - lush * 16. + fine * 16.) as u8,
+                            (89. - lush * 19. + fine * 10.) as u8,
+                        ]
+                    };
+                    bounds
+                        .get_or_insert(Area::point(x, y))
+                        .include(Area::point(x, y));
+                    Cell {
+                        rgb,
+                        height: elev,
+                        coverage: 255,
+                        lake: false,
+                    }
+                };
+                cells.push(c);
+            }
+        }
+        Arc::new(Base {
+            seed: Some(seed),
+            level: Level { w, h, cells },
+            bounds: bounds.unwrap(),
+        })
+    }
+    pub fn bellaria() -> Arc<Self> {
+        let img =
+            image::load_from_memory(include_bytes!(concat!(env!("OUT_DIR"), "/bellaria.png")))
+                .expect("Inbyggt kartunderlag")
+                .into_rgba8();
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let mut cells = Vec::with_capacity(w * h);
+        let mut bounds = None;
+        for (x, y, p) in img.enumerate_pixels() {
+            let [r, g, b, a] = p.0;
+            let water =
+                b as i16 > r as i16 + 17 && g as i16 > r as i16 + 18 && b as i16 >= g as i16 - 22;
+            let (r1, g1, b1) = (r as f32, g as f32, b as f32);
+            let pale = (r1.min(g1).min(b1) - 107.).max(0.) / 3.8;
+            let stone = (1. - (r1.max(g1).max(b1) - r1.min(g1).min(b1)) / 55.).clamp(0., 1.);
+            let ridges = (x as f32 * 0.032 + (y as f32 * 0.043).sin() * 2.)
+                .sin()
+                .abs();
+            let height = if a == 0 {
+                0
+            } else if water {
+                3
+            } else {
+                (5. + pale + stone * (7. + 15. * ridges) + (r1 - g1).clamp(0., 65.) * 0.12) as u8
+            };
+            let c = Cell {
+                rgb: [r, g, b],
+                height,
+                coverage: a,
+                lake: water,
+            };
+            if c.land() {
+                bounds
+                    .get_or_insert(Area::point(x as usize, y as usize))
+                    .include(Area::point(x as usize, y as usize));
+            }
+            cells.push(c);
+        }
+        // Printed shadows and highlights carry color detail but are noisy elevation samples.
+        // Smooth the inferred relief across nearby land while keeping water surfaces level.
+        for stride in [1, w] {
+            let heights: Vec<_> = cells.iter().map(|c| c.height).collect();
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    if !cells[i].land() || cells[i].lake {
+                        continue;
+                    }
+                    let (coord, limit) = if stride == 1 { (x, w) } else { (y, h) };
+                    let mut sum = 0u32;
+                    let mut weights = 0;
+                    for k in coord.saturating_sub(4)..=(coord + 4).min(limit - 1) {
+                        let j = i - coord * stride + k * stride;
+                        let weight = (5 - coord.abs_diff(k)) as u32;
+                        sum += heights[j] as u32 * weight;
+                        weights += weight;
+                    }
+                    cells[i].height = ((sum / weights * 4 + heights[i] as u32) / 5) as u8;
+                }
+            }
+        }
+        Arc::new(Self {
+            seed: None,
+            level: Level { w, h, cells },
+            bounds: bounds.unwrap(),
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Stroke {
+    lake_level: Option<u8>,
+    original: HashMap<usize, Option<Edit>>,
+}
+
+pub enum Command {
+    Build(crate::building::Changes, Option<Village>),
+    Paint(Vec<(usize, Option<Edit>, Option<Edit>)>),
+    Village(Village),
+}
+pub struct World {
+    pub build: crate::building::Construction,
+    pub base: Arc<Base>,
+    pub levels: Vec<Level>,
+    pub edits: BTreeMap<usize, Edit>,
+    pub villages: Vec<Village>,
+    dirty: Option<Area>,
+}
+impl World {
+    pub fn new(base: Arc<Base>) -> Self {
+        let mut levels = vec![base.level.clone()];
+        while levels.last().unwrap().w.max(levels.last().unwrap().h) > 1 {
+            let prev = levels.last().unwrap();
+            let (w, h) = (prev.w.div_ceil(2), prev.h.div_ceil(2));
+            let cells = (0..w * h).map(|i| prev.reduce(i % w, i / w)).collect();
+            levels.push(Level { w, h, cells });
+        }
+        Self {
+            build: Default::default(),
+            base,
+            levels,
+            edits: BTreeMap::new(),
+            villages: vec![],
+            dirty: None,
+        }
+    }
+    pub fn cell(&self, x: i32, y: i32) -> Cell {
+        self.levels[0].get(x, y)
+    }
+    // Interpolate within a material region. Coasts and flat lake beds keep their edges.
+    pub fn surface(&self, x: f32, y: f32) -> (f32, [u8; 3]) {
+        let c = self.cell(x.floor() as i32, y.floor() as i32);
+        if !c.land() || c.lake {
+            return (c.height as f32, c.rgb);
+        }
+        let (u, v) = (x - 0.5, y - 0.5);
+        let (ix, iy) = (u.floor() as i32, v.floor() as i32);
+        let (fx, fy) = (u - u.floor(), v - v.floor());
+        let mut height = 0.;
+        let mut rgb = [0.; 3];
+        for (dx, dy, weight) in [
+            (0, 0, (1. - fx) * (1. - fy)),
+            (1, 0, fx * (1. - fy)),
+            (0, 1, (1. - fx) * fy),
+            (1, 1, fx * fy),
+        ] {
+            let neighbor = self.cell(ix + dx, iy + dy);
+            let n = if neighbor.land() && !neighbor.lake {
+                neighbor
+            } else {
+                c
+            };
+            height += n.height as f32 * weight;
+            for (out, ch) in rgb.iter_mut().zip(n.rgb) {
+                *out += ch as f32 * weight;
+            }
+        }
+        (height, rgb.map(|v| v as u8))
+    }
+
+    pub fn set(&mut self, i: usize, change: Option<Edit>) {
+        let base = self.base.level.cells[i];
+        let c = match change {
+            None => {
+                self.edits.remove(&i);
+                base
+            }
+            Some(e) => {
+                self.edits.insert(i, e);
+                Cell {
+                    height: e.height,
+                    lake: e.lake,
+                    ..base
+                }
+            }
+        };
+        self.levels[0].cells[i] = c;
+        let w = self.base.level.w;
+        let area = Area::point(i % w, i / w);
+        self.dirty.get_or_insert(area).include(area);
+    }
+
+    // Recook only the touched rectangle at each terrain resolution.
+    pub fn flush(&mut self) -> Option<Area> {
+        let changed = self.dirty.take()?;
+        let w = self.base.level.w;
+        let area = Area {
+            x0: changed.x0.saturating_sub(4),
+            y0: changed.y0.saturating_sub(4),
+            x1: (changed.x1 + 4).min(w),
+            y1: (changed.y1 + 4).min(self.base.level.h),
+        };
+        for y in area.y0..area.y1 {
+            for (&idx, &edit) in self.edits.range(y * w + area.x0..y * w + area.x1) {
+                let (px, py) = ((idx % w) as i32, y as i32);
+                let level = &self.levels[0];
+                let base = self.base.level.cells[idx];
+                let grain = (crate::building::noise(px, py) % 7) as f32 - 3.;
+                let rgb = if edit.lake {
+                    let mut shallow = 0.;
+                    for dist in [1, 2, 4] {
+                        if [
+                            (dist, 0),
+                            (-dist, 0),
+                            (0, dist),
+                            (0, -dist),
+                            (dist, dist),
+                            (-dist, -dist),
+                        ]
+                        .into_iter()
+                        .any(|(a, b)| {
+                            let c = level.get(px + a, py + b);
+                            c.land() && !c.lake
+                        }) {
+                            shallow = 1. / (dist as f32).sqrt();
+                            break;
+                        }
+                    }
+                    [
+                        40. + shallow * 32. + grain,
+                        111. + shallow * 49. + grain,
+                        137. + shallow * 29. + grain,
+                    ]
+                } else {
+                    let h = |x, y| level.get(x, y).height as f32;
+                    let dx = (h(px + 1, py) - h(px - 1, py)) * 0.28;
+                    let dy = (h(px, py + 1) - h(px, py - 1)) * 0.28;
+                    let light = (0.81
+                        + (0.38 * dx + 0.52 * dy + 0.25) / (1. + dx * dx + dy * dy).sqrt())
+                    .clamp(0.52, 1.30);
+                    let rock = (0.10
+                        + (edit.height as f32 - base.height as f32).max(0.) / 45.
+                        + (dx.abs() + dy.abs()) * 0.08)
+                        .clamp(0., 0.95);
+                    let snow = ((edit.height as f32 - 55.) / 28.).clamp(0., 1.);
+                    std::array::from_fn(|i| {
+                        let stone =
+                            [156., 141., 116.][i] * (1. - snow) + [232., 236., 230.][i] * snow;
+                        ((1. - rock) * base.rgb[i] as f32 + rock * stone) * light + grain
+                    })
+                };
+                self.levels[0].cells[idx].rgb = rgb.map(|v| v as u8);
+            }
+        }
+        let mut box_ = area;
+        for n in 1..self.levels.len() {
+            box_ = box_.parent();
+            let (lower, upper) = self.levels.split_at_mut(n);
+            let src = &lower[n - 1];
+            let dst = &mut upper[0];
+            for y in box_.y0..box_.y1 {
+                for x in box_.x0..box_.x1 {
+                    dst.cells[y * dst.w + x] = src.reduce(x, y);
+                }
+            }
+        }
+        Some(area)
+    }
+
+    pub fn dab(
+        &mut self,
+        stroke: &mut Stroke,
+        center: [f32; 2],
+        radius: f32,
+        mountain: bool,
+        strength: u8,
+    ) {
+        let [cx, cy] = center;
+        let level = &self.base.level;
+        let (w, h) = (level.w, level.h);
+        if !mountain && stroke.lake_level.is_none() {
+            let c = self.cell(cx.floor() as i32, cy.floor() as i32);
+            if c.land() {
+                stroke.lake_level = Some(if c.lake {
+                    c.height
+                } else {
+                    c.height.saturating_sub(2).max(1)
+                });
+            }
+        }
+        for y in
+            ((cy - radius).floor() as i32).max(0)..=((cy + radius).floor() as i32).min(h as i32 - 1)
+        {
+            for x in ((cx - radius).floor() as i32).max(0)
+                ..=((cx + radius).floor() as i32).min(w as i32 - 1)
+            {
+                let d =
+                    ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt() / radius;
+                let i = y as usize * w + x as usize;
+                let base = self.base.level.cells[i];
+                if d > 1. || !base.land() {
+                    continue;
+                }
+                if !mountain
+                    && self
+                        .villages
+                        .iter()
+                        .any(|v| v.x == x as u32 && v.y == y as u32)
+                {
+                    continue;
+                }
+                let current = self.edits.get(&i).copied();
+                let initial = stroke.original.get(&i).copied().unwrap_or(current);
+                let bottom = initial.map_or(base.height, |e| e.height);
+                let edit = if mountain {
+                    let amount = (strength as f32 * (1. - d * d)).round() as u8;
+                    let height = bottom.saturating_add(amount).min(MAX_HEIGHT);
+                    if height <= self.levels[0].cells[i].height {
+                        continue;
+                    }
+                    Edit {
+                        height,
+                        lake: false,
+                    }
+                } else {
+                    Edit {
+                        height: *stroke
+                            .lake_level
+                            .get_or_insert(bottom.saturating_sub(2).max(1)),
+                        lake: true,
+                    }
+                };
+                if current == Some(edit)
+                    || (current.is_none() && edit.height == base.height && edit.lake == base.lake)
+                {
+                    continue;
+                }
+                stroke.original.entry(i).or_insert(current);
+                self.set(i, Some(edit));
+            }
+        }
+    }
+    pub fn finish(&self, stroke: Stroke) -> Option<Command> {
+        if stroke.original.is_empty() {
+            return None;
+        }
+        Some(Command::Paint(
+            stroke
+                .original
+                .into_iter()
+                .map(|(i, before)| (i, before, self.edits.get(&i).copied()))
+                .collect(),
+        ))
+    }
+    pub fn add_village(&mut self, v: Village) -> Result<Command, &'static str> {
+        let c = self.cell(v.x as i32, v.y as i32);
+        if !c.land() || c.lake {
+            return Err("Placera byn på torr mark.");
+        }
+        if self.villages.iter().any(|p| (p.x, p.y) == (v.x, v.y)) {
+            return Err("Här finns redan en by.");
+        }
+        self.villages.push(v.clone());
+        Ok(Command::Village(v))
+    }
+    pub fn replay(&mut self, cmd: &Command, forward: bool) {
+        match cmd {
+            Command::Build(changes, marker) => {
+                self.build.replay(changes, forward);
+                if let Some(v) = marker {
+                    if forward {
+                        self.villages.push(v.clone());
+                    } else {
+                        self.villages.pop();
+                    }
+                }
+            }
+            Command::Paint(changes) => {
+                for &(i, old, new) in changes {
+                    self.set(i, if forward { new } else { old });
+                }
+            }
+            Command::Village(v) => {
+                if forward {
+                    self.villages.push(v.clone());
+                } else {
+                    self.villages.pop();
+                }
+            }
+        }
+    }
+}
