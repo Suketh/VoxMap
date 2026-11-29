@@ -60,6 +60,14 @@ struct Motion {
     blend: (f32, f32),
 }
 const MOTION_SECONDS: f64 = 0.45;
+const ZOOM_TILT_START: f32 = 6.0;
+const ZOOM_TILT_END: f32 = 16.0;
+
+fn zoom_blend(scale: f32) -> f32 {
+    let t = ((scale.ln() - ZOOM_TILT_START.ln()) / (ZOOM_TILT_END.ln() - ZOOM_TILT_START.ln()))
+        .clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 struct Entry {
     before: u64,
     after: u64,
@@ -85,7 +93,7 @@ pub struct Editor {
     detail: crate::detail::Detail,
     world: World,
     atlas: Atlas,
-    drape: crate::drape::Drape,
+    material_atlas: egui::TextureHandle,
     camera: Camera,
     fit: bool,
     canvas: Rect,
@@ -103,7 +111,7 @@ pub struct Editor {
     status: String,
     hovered: Option<Pos2>,
     close_ok: bool,
-    mesh: Option<(Rect, Camera, u64, u64, Arc<egui::Mesh>)>,
+    mesh: Option<(Rect, Camera, u64, Arc<egui::Mesh>)>,
     walker: Option<Walker>,
     first_person: bool,
     view_image: Option<(Walker, [usize; 2], u64, egui::TextureHandle)>,
@@ -161,8 +169,12 @@ impl Editor {
         let (world, camera) =
             loaded.unwrap_or_else(|| (World::new(base.unwrap()), Camera::default()));
         let atlas = Atlas::new(ctx, &world);
+        let material_atlas = ctx.load_texture(
+            "Voxelatlas",
+            crate::materials::image(),
+            crate::materials::options(),
+        );
         Self {
-            drape: crate::drape::Drape::new(ctx),
             import_dialog,
             show_original: false,
             house_preview: None,
@@ -185,6 +197,7 @@ impl Editor {
             detail: Default::default(),
             world,
             atlas,
+            material_atlas,
             camera,
             fit,
             canvas: Rect::NOTHING,
@@ -517,7 +530,20 @@ impl Editor {
     }
     fn zoom(&mut self, r: Rect, screen: Pos2, scale: f32) {
         let (point, _) = self.camera.pick(r, screen, &self.world);
+        self.motion = None;
+        let old_scale = self.camera.scale;
         self.camera.scale = scale.clamp(0.06, building::MAX_ZOOM);
+        if !self.camera.voxel && self.camera.scale > ZOOM_TILT_START {
+            self.camera.voxel = true;
+            self.camera.blend = zoom_blend(self.camera.scale);
+        } else if self.camera.voxel && (self.camera.blend < 1. || old_scale >= ZOOM_TILT_START) {
+            if self.camera.scale <= ZOOM_TILT_START {
+                self.camera.voxel = false;
+                self.camera.blend = 1.;
+            } else {
+                self.camera.blend = zoom_blend(self.camera.scale);
+            }
+        }
         let z = self.camera.display_height(point, &self.world);
         self.camera.pin(r, screen, point, z);
         self.camera.clamp(&self.world);
@@ -977,7 +1003,7 @@ impl Editor {
         let point = ctx
             .input(|i| i.pointer.hover_pos())
             .filter(|p| r.contains(*p) && self.new_seed.is_none() && self.import_dialog.is_none());
-        let (primary, right, middle, delta, origin, scroll, space) = ctx.input(|i| {
+        let (primary, right, middle, delta, origin, scroll, pinch, space) = ctx.input(|i| {
             (
                 i.pointer.primary_down(),
                 i.pointer.secondary_down(),
@@ -985,28 +1011,37 @@ impl Editor {
                 i.pointer.delta(),
                 i.pointer.press_origin(),
                 i.raw_scroll_delta.y,
+                i.zoom_delta(),
                 i.key_down(egui::Key::Space),
             )
         });
         let began_here = self.import_dialog.is_none() && origin.is_some_and(|p| r.contains(p));
         let translating = right || middle || (primary && (space || self.tool == Tool::Pan));
         if translating && began_here {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             self.finish();
             self.camera.pan(r, delta);
             self.camera.clamp(&self.world);
+        } else if point.is_some() && self.tool == Tool::Pan {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
         }
         if let Some(screen) = point {
-            if scroll != 0. {
+            if scroll != 0. || (pinch - 1.).abs() > 1e-4 {
                 self.finish();
-                self.zoom(r, screen, self.camera.scale * (scroll * 0.0024).exp());
+                self.zoom(
+                    r,
+                    screen,
+                    self.camera.scale * (scroll * 0.0045).exp() * pinch,
+                );
             }
             let (hit, _) = self.camera.pick(r, screen, &self.world);
             self.hovered = Some(hit);
             if self.tool == Tool::Pan && response.double_clicked() {
-                self.camera.scale = (self.camera.scale * 3.).clamp(6., building::MAX_ZOOM);
-                let h = self.camera.display_height(hit, &self.world);
-                self.camera.pin(r, r.center(), hit, h);
-                self.camera.clamp(&self.world);
+                self.zoom(
+                    r,
+                    screen,
+                    (self.camera.scale * 3.).clamp(ZOOM_TILT_END, building::MAX_ZOOM),
+                );
             } else if !translating && self.tool == Tool::Figure && response.clicked() {
                 let (w, h) = (
                     self.world.base.level.w as f32,
@@ -1088,11 +1123,6 @@ impl Editor {
         if self.camera.voxel || self.show_grid {
             view::grid(&p, r, self.camera);
         }
-        if self.camera.voxel {
-            let edits = self.revision ^ (self.world.edits.len() as u64).rotate_left(40);
-            self.drape
-                .ensure(ui.ctx(), &self.world, self.camera, r, edits);
-        }
         if !self.camera.voxel {
             view::map(&p, r, self.camera, &self.world, &self.atlas);
             if self.show_original {
@@ -1137,7 +1167,7 @@ impl Editor {
         let fresh = self
             .mesh
             .as_ref()
-            .is_some_and(|(rect, c, generation, drape, _)| {
+            .is_some_and(|(rect, c, generation, _)| {
                 *rect == r
                     && c.voxel == self.camera.voxel
                     && c.center == self.camera.center
@@ -1145,28 +1175,24 @@ impl Editor {
                     && c.turn == self.camera.turn
                     && c.blend == self.camera.blend
                     && *generation == self.world.build.generation
-                    && *drape == self.drape.version
             });
         if !fresh {
-            let mapping = self.drape.mapping();
+            let mapping = crate::drape::Mapping::plain();
             let mut geometry = if self.camera.voxel {
                 view::voxel_mesh(r, self.camera, &self.world, &mapping)
             } else {
-                let mut flat = crate::terrain::map_mesh(r, self.camera, &self.world);
-                mapping.rescale(&mut flat);
-                flat
+                crate::terrain::map_mesh(r, self.camera, &self.world)
             };
-            geometry.texture_id = self.drape.id();
+            geometry.texture_id = self.material_atlas.id();
             self.mesh = Some((
                 r,
                 self.camera,
                 self.world.build.generation,
-                self.drape.version,
                 Arc::new(geometry),
             ));
         }
         if self.camera.voxel || !self.show_original {
-            p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().4.clone()));
+            p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
         }
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
@@ -2009,5 +2035,35 @@ mod tests {
         assert!(editor.world.edits.is_empty());
         editor.history(true);
         assert!(editor.world.edits.len() > 50);
+    }
+
+    #[test]
+    fn zooming_into_map_tilts_smoothly_into_voxel_view_and_back() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, None);
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(960., 720.));
+        ed.camera = Camera {
+            voxel: false,
+            center: [700., 630.],
+            scale: 1.5,
+            ..Camera::default()
+        };
+        let cursor = pos2(480., 360.);
+        ed.zoom(r, cursor, 4.0);
+        assert!(!ed.camera.voxel);
+
+        ed.zoom(r, cursor, 10.0);
+        assert!(ed.camera.voxel);
+        assert!(ed.camera.blend > 0. && ed.camera.blend < 1.);
+
+        ed.zoom(r, cursor, 18.0);
+        assert!(ed.camera.voxel && ed.camera.blend == 1.);
+
+        ed.zoom(r, cursor, 10.0);
+        assert!(ed.camera.voxel);
+        assert!(ed.camera.blend > 0. && ed.camera.blend < 1.);
+
+        ed.zoom(r, cursor, 4.0);
+        assert!(!ed.camera.voxel && ed.camera.blend == 1.);
     }
 }

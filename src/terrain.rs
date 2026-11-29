@@ -129,37 +129,43 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     } else {
         w.levels[(level - 4).min(w.levels.len() - 1)].get(x, y)
     };
-    let (z, rgb) = if level < 4 && c.land() {
-        let (e, rgb) = w.surface(px, py);
-        let grain = (building::noise(x, y) % 5) as i16 - 2;
-        (
-            (e * 64.).round() / 64.,
-            rgb.map(|v| (v as i16 + grain).clamp(0, 255) as u8),
-        )
+    let (is_land, is_lake, z, rgb) = if level < 4 {
+        let (land, lake, e, rgb) = w.surface_sample(px, py);
+        if land && !lake {
+            let grain = (building::noise(x, y) % 5) as i16 - 2;
+            (
+                true,
+                false,
+                (e * 64.).round() / 64.,
+                rgb.map(|v| (v as i16 + grain).clamp(0, 255) as u8),
+            )
+        } else {
+            (land, lake, e, rgb)
+        }
     } else {
-        (if c.land() { c.height as f32 } else { 0. }, c.rgb)
+        (c.land(), c.lake, if c.land() { c.height as f32 } else { 0. }, c.rgb)
     };
     let kind = w
         .base
         .imported
         .as_ref()
         .and_then(|m| m.at(px.floor() as i32, py.floor() as i32));
-    let sea = !c.land()
+    let sea = !is_land
         && kind == Some(crate::import::Terrain::Sea)
         && w.base
             .imported
             .as_ref()
             .is_some_and(|m| m.source.image.get_pixel(px as u32, py as u32).0[3] >= 80);
     let object = w.build.get(level, (x, y)).or_else(|| {
-        if !c.land() || c.lake {
+        if !is_land || is_lake {
             return None;
         }
         crate::import::vegetation(kind?, px, py, step)
     });
     Sample {
         kind,
-        land: c.land() || sea,
-        lake: c.lake || sea,
+        land: is_land || sea,
+        lake: is_lake || sea,
         z,
         rgb: if sea {
             crate::import::Terrain::Sea.color()
@@ -891,16 +897,18 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World, paint: &crate::drape::Mapping) -
             for x in (b.left().floor() as i32 - 1).max(0)..(b.right().ceil() as i32 + 1).min(width)
             {
                 let c = w.cell(x, y);
-                if !c.land() && w.base.imported.is_none() {
-                    continue;
-                }
                 let (mut lo, mut hi) = (c.height, c.height);
+                let mut any_land = c.land();
                 for dy in -1..=1 {
                     for dx in -1..=1 {
-                        let z = w.cell(x + dx, y + dy).height;
-                        lo = lo.min(z);
-                        hi = hi.max(z);
+                        let n = w.cell(x + dx, y + dy);
+                        any_land |= n.land();
+                        lo = lo.min(n.height);
+                        hi = hi.max(n.height);
                     }
+                }
+                if !any_land && w.base.imported.is_none() {
+                    continue;
                 }
                 let built = have_build && w.build.get(4, (x, y)).is_some();
                 let corners = [(0, 0), (1, 0), (0, 1), (1, 1)];

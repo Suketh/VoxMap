@@ -35,7 +35,6 @@ pub struct Mapping {
 }
 impl Mapping {
     /// Material atlas only, as a texture of its own.
-    #[cfg(test)]
     pub fn plain() -> Self {
         Self {
             material: vec2(1., 1.),
@@ -45,6 +44,7 @@ impl Mapping {
         }
     }
     /// Moves material-atlas coordinates of a mesh built for the material atlas alone.
+    #[allow(dead_code)]
     pub fn rescale(&self, mesh: &mut egui::Mesh) {
         for v in &mut mesh.vertices {
             v.uv = pos2(v.uv.x * self.material.x, v.uv.y * self.material.y);
@@ -73,6 +73,8 @@ impl Mapping {
     }
 }
 
+/// Shared texture for the voxel view.
+#[allow(dead_code)]
 pub struct Drape {
     texture: TextureHandle,
     material: [usize; 2],
@@ -109,6 +111,7 @@ impl Drape {
     pub fn size(&self) -> [usize; 2] {
         self.size
     }
+    #[allow(dead_code)]
     pub fn id(&self) -> egui::TextureId {
         self.texture.id()
     }

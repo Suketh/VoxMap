@@ -76,15 +76,13 @@ impl Editor {
                 ..Camera::default()
             };
             camera.pin(rect, rect.center(), pos2(x, y), h.floor as f32 / 16. + 2.2);
-            let mapping = self.drape.mapping();
+            let mapping = crate::drape::Mapping::plain();
             let mut mesh = if voxel {
                 crate::terrain::mesh(rect, camera, &self.world, &mapping)
             } else {
-                let mut flat = crate::terrain::map_mesh(rect, camera, &self.world);
-                mapping.rescale(&mut flat);
-                flat
+                crate::terrain::map_mesh(rect, camera, &self.world)
             };
-            mesh.texture_id = self.drape.id();
+            mesh.texture_id = self.material_atlas.id();
             self.house_preview = Some(Preview {
                 id: h.id,
                 rect,

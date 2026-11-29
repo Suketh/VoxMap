@@ -843,3 +843,37 @@ fn drape_preview() {
         }
     }
 }
+
+#[test]
+fn micro_coastline_rounds_hard_convex_and_concave_corners() {
+    let w = World::new(island());
+    // `island()` has land on 1..35 x 1..29: (1, 1) is a convex 90-degree corner.
+    let (tip_land, _, _, _) = w.surface_sample(1.05, 1.05);
+    assert!(!tip_land, "outer 90-degree tip should be rounded off");
+    let (center_land, _, _, _) = w.surface_sample(1.5, 1.5);
+    assert!(center_land, "cell center should remain land");
+
+    // Create a 1-cell water notch at (10, 1) -> concave 90-degree inner corners at (10, 1).
+    let mut bay = World::new(island());
+    bay.set(
+        bay.base.level.w as usize + 10,
+        Some(crate::world::Edit {
+            height: 0,
+            lake: true,
+        }),
+    );
+    bay.flush();
+    // Water cell (10, 1) has land on West (9, 1), East (11, 1), and South (10, 2):
+    // its SW and SE corners should be rounded in as dry land.
+    let (inner_fillet, inner_lake, z, _) = bay.surface_sample(10.05, 1.95);
+    assert!(
+        inner_fillet && !inner_lake && z > 0.,
+        "inner 90-degree corner should round smoothly"
+    );
+    let (_, bay_lake, _, _) = bay.surface_sample(10.5, 1.5);
+    assert!(bay_lake, "bay center should stay water");
+
+    // 95% of coastline cells slope smoothly toward 0 instead of dropping as a vertical cliff.
+    let (shore_land, _, shore_z, _) = w.surface_sample(1.5, 1.01);
+    assert!(shore_land && shore_z < 7., "shoreline should slope down smoothly");
+}

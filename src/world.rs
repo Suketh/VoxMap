@@ -147,8 +147,16 @@ impl Base {
                     Cell::default()
                 } else {
                     let ridge = (1. - (noise(px, py, 169., 0x1234) * 2. - 1.).abs()).powi(4);
-                    let elev =
-                        (3. + coast.min(0.75) * 8. + ridge * n * 51. + fine * 3.).round() as u8;
+                    let cliff = ((noise(px, py, 140., 0x9e37) - 0.72) / 0.08).clamp(0., 1.);
+                    let shore = (coast / 0.22).clamp(0., 1.);
+                    let shore_ease = shore * shore * (3. - 2. * shore);
+                    let gentle = shore_ease + (1. - shore_ease) * cliff;
+                    let elev = (1.
+                        + (2. * gentle)
+                        + coast.min(0.75) * 8.
+                        + ridge * n * 51. * gentle
+                        + fine * 3. * gentle)
+                        .round() as u8;
                     let lush = noise(px, py, 65., 0x7531);
                     let meadow = [
                         135. - lush * 42. + fine * 12.,
@@ -268,6 +276,22 @@ pub enum Command {
     Paint(Vec<(usize, Option<Edit>, Option<Edit>)>),
     Village(Village),
 }
+/// Deterministic smooth mask in `0..=1`: ~95% of coastline is `0` (gentle slope), ~5% is `1` (cliff).
+fn smooth_cliff_mask(x: f32, y: f32) -> f32 {
+    let a = x / 16.;
+    let b = y / 16.;
+    let smooth = |t: f32| t * t * (3. - 2. * t);
+    let u = smooth(a.fract());
+    let v = smooth(b.fract());
+    let sample = |i: i32, j: i32| {
+        crate::building::noise(i.wrapping_add(0x51f3), j) as f32 / u32::MAX as f32
+    };
+    let (i, j) = (a.floor() as i32, b.floor() as i32);
+    let n = (sample(i, j) * (1. - u) + sample(i + 1, j) * u) * (1. - v)
+        + (sample(i, j + 1) * (1. - u) + sample(i + 1, j + 1) * u) * v;
+    ((n - 0.72) / 0.08).clamp(0., 1.)
+}
+
 pub struct World {
     pub houses: BTreeMap<u32, crate::houses::House>,
     pub build: crate::building::Construction,
@@ -300,34 +324,78 @@ impl World {
         self.levels[0].get(x, y)
     }
     // Interpolate within a material region. Coasts and flat lake beds keep their edges.
-    pub fn surface(&self, x: f32, y: f32) -> (f32, [u8; 3]) {
+    /// Bilinear land/lake weights and interpolated surface height/color at `(x, y)`.
+    pub fn surface_sample(&self, x: f32, y: f32) -> (bool, bool, f32, [u8; 3]) {
         let c = self.cell(x.floor() as i32, y.floor() as i32);
-        if !c.land() || c.lake {
-            return (c.height as f32, c.rgb);
-        }
         let (u, v) = (x - 0.5, y - 0.5);
         let (ix, iy) = (u.floor() as i32, v.floor() as i32);
         let (fx, fy) = (u - u.floor(), v - v.floor());
+        let mut dry_w = 0.;
+        let mut land_w = 0.;
+        let mut lake_w = 0.;
         let mut height = 0.;
         let mut rgb = [0.; 3];
+        let mut lake_height = 0.;
+        let mut lake_rgb = [0.; 3];
         for (dx, dy, weight) in [
             (0, 0, (1. - fx) * (1. - fy)),
             (1, 0, fx * (1. - fy)),
             (0, 1, (1. - fx) * fy),
             (1, 1, fx * fy),
         ] {
-            let neighbor = self.cell(ix + dx, iy + dy);
-            let n = if neighbor.land() && !neighbor.lake {
-                neighbor
-            } else {
-                c
-            };
-            height += n.height as f32 * weight;
-            for (out, ch) in rgb.iter_mut().zip(n.rgb) {
-                *out += ch as f32 * weight;
+            let n = self.cell(ix + dx, iy + dy);
+            if n.land() {
+                land_w += weight;
+                if n.lake {
+                    lake_w += weight;
+                    lake_height += n.height as f32 * weight;
+                    for (out, ch) in lake_rgb.iter_mut().zip(n.rgb) {
+                        *out += ch as f32 * weight;
+                    }
+                } else {
+                    dry_w += weight;
+                    height += n.height as f32 * weight;
+                    for (out, ch) in rgb.iter_mut().zip(n.rgb) {
+                        *out += ch as f32 * weight;
+                    }
+                }
             }
         }
-        (height, rgb.map(|v| v as u8))
+        if dry_w >= 0.5 {
+            let mut z = height / dry_w;
+            if dry_w < 1. {
+                let cliff = smooth_cliff_mask(x, y);
+                let t = ((dry_w - 0.5) / 0.5).clamp(0., 1.);
+                let s = t * t * (3. - 2. * t);
+                let factor = s + (1. - s) * cliff;
+                z *= factor;
+            }
+            (
+                true,
+                false,
+                z,
+                rgb.map(|v| (v / dry_w) as u8),
+            )
+        } else if land_w >= 0.5 && lake_w > 0. {
+            (
+                true,
+                true,
+                lake_height / lake_w,
+                lake_rgb.map(|v| (v / lake_w) as u8),
+            )
+        } else {
+            (false, c.lake, 0., c.rgb)
+        }
+    }
+
+    pub fn surface(&self, x: f32, y: f32) -> (f32, [u8; 3]) {
+        let (_, lake, z, rgb) = self.surface_sample(x, y);
+        if lake {
+            let c = self.cell(x.floor() as i32, y.floor() as i32);
+            (c.height as f32, c.rgb)
+        } else {
+            (z, rgb)
+        }
     }
 
     pub fn set(&mut self, i: usize, change: Option<Edit>) {
