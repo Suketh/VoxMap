@@ -20,6 +20,8 @@ mod project;
 mod roads;
 mod sculpt;
 mod settlement;
+mod style;
+mod village;
 mod sunlight;
 mod surroundings;
 mod terrain;

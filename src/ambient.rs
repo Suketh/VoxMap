@@ -16,6 +16,15 @@ enum Effect {
     PolarBear,
     Deer(bool),
     Bird(bool),
+    /// Wood smoke rising from a chimney, in the style's colour.
+    Smoke([u8; 3]),
+    /// Warm light around a lantern or forge.
+    Glow([u8; 3]),
+    /// A villager walking to `at + to` and back, in clothes of this colour.
+    Walker {
+        to: Vec2,
+        clothes: [u8; 3],
+    },
 }
 pub struct Emitter {
     at: Pos2,
@@ -57,6 +66,7 @@ pub fn visible_with_wildlife(r: Rect, cam: Camera, w: &World, wildlife: bool) ->
             bounds.extend_with(cam.plane(r, corner, z));
         }
     }
+    village_life(r, cam, w, bounds, &mut out);
     let stride = (40. / cam.scale).ceil().max(1.) as i32;
     let first = |v: f32| (v.max(0.) as i32 / stride) * stride;
     for y in (first(bounds.top())..(bounds.bottom().ceil() as i32).min(w.base.level.h as i32))
@@ -140,8 +150,7 @@ pub fn visible_with_wildlife(r: Rect, cam: Camera, w: &World, wildlife: bool) ->
                     Effect::PolarBear
                 } else if cam.scale >= 16. && meadow && seed.is_multiple_of(53) {
                     Effect::Deer(seed.is_multiple_of(2))
-                } else if (matches!(tile, Some(Terrain::Forest | Terrain::Beach))
-                    || open_sea)
+                } else if (matches!(tile, Some(Terrain::Forest | Terrain::Beach)) || open_sea)
                     && seed.is_multiple_of(79)
                 {
                     Effect::Bird(open_sea || tile == Some(Terrain::Beach))
@@ -172,6 +181,173 @@ pub fn visible_with_wildlife(r: Rect, cam: Camera, w: &World, wildlife: bool) ->
         }
     }
     out
+}
+
+/// What makes a village feel lived in, as its style package describes it:
+/// smoke from chimneys, light from lanterns and forges, people on the streets.
+fn village_life(r: Rect, cam: Camera, w: &World, bounds: Rect, out: &mut Vec<Emitter>) {
+    use crate::style::BiomeStyle;
+    if cam.scale < 14. || w.build.cells().is_empty() {
+        return;
+    }
+    let sub = building::SUB as f32;
+    let seen = |xy: Pos2, z: f32| {
+        let at = cam.project(r, xy.x, xy.y, z);
+        r.contains(at) && cam.pick(r, at, w).1 <= z + 0.65
+    };
+    let push = |out: &mut Vec<Emitter>, xy: Pos2, z: f32, seed: u32, kind: Effect| {
+        let at = cam.project(r, xy.x, xy.y, z);
+        if !r.contains(at) {
+            return;
+        }
+        let (_, front) = cam.pick(r, at, w);
+        if front > z + 0.65 {
+            return;
+        }
+        out.push(Emitter {
+            at,
+            scale: cam.scale,
+            phase: (seed % 991) as f32 / 991.,
+            kind,
+        });
+    };
+    let masonry = |m: Material| {
+        matches!(
+            m,
+            Material::Stone
+                | Material::Mortar
+                | Material::Sandstone
+                | Material::Limestone
+                | Material::Granite
+        )
+    };
+    let mut homes = Vec::new();
+    for h in w.houses.values() {
+        let c = h.center();
+        let at = pos2(c.0 as f32 / sub, c.1 as f32 / sub);
+        homes.push((at, h.style));
+        if !bounds.contains(at) || h.canopy.is_some() {
+            continue;
+        }
+        let warmth = BiomeStyle::of(h.style).warmth;
+        let seed = building::noise(h.id as i32, 7177);
+        if (seed % 1000) as f32 / 1000. >= warmth.smoke {
+            continue;
+        }
+        // The chimney is the tallest masonry column, standing clear of the roof.
+        let mut roof = 0u8;
+        let mut chimney: Option<(building::Spot, building::Column)> = None;
+        for q in h.cells() {
+            let Some(col) = w.build.get(0, q) else {
+                continue;
+            };
+            if masonry(col.cap) {
+                if chimney.is_none_or(|(_, best)| col.top > best.top) {
+                    chimney = Some((q, col));
+                }
+            } else {
+                roof = roof.max(col.top);
+            }
+        }
+        if let Some((q, col)) = chimney.filter(|(_, c)| c.top >= roof.saturating_add(3)) {
+            let (x, y) = building::center(q);
+            let top = col.heights(w.surface(x, y).0)[2];
+            push(out, pos2(x, y), top, seed, Effect::Smoke(warmth.smoke_rgb));
+        }
+    }
+    let style_near = |at: Pos2| {
+        homes
+            .iter()
+            .filter(|(h, _)| h.distance(at) < 8.)
+            .min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)))
+            .map(|h| h.1)
+    };
+    // Lanterns and forges: single flame columns, too small for the merged levels.
+    let mut lights = 0;
+    for (&q, col) in w.build.cells() {
+        if col.cap != Material::Flame || lights >= 96 {
+            continue;
+        }
+        let (x, y) = building::center(q);
+        if !bounds.contains(pos2(x, y)) {
+            continue;
+        }
+        let glow = BiomeStyle::of(style_near(pos2(x, y)).unwrap_or_default())
+            .warmth
+            .glow_rgb;
+        let top = col.heights(w.surface(x, y).0)[2];
+        push(
+            out,
+            pos2(x, y),
+            top,
+            building::noise(q.0, q.1),
+            Effect::Glow(glow),
+        );
+        lights += 1;
+    }
+    if cam.scale < 24. {
+        return;
+    }
+    // Villagers stroll short stretches of street, where the gravel is still there.
+    let gravel = |q: [f32; 2]| {
+        w.build
+            .get(0, (q[0].round() as i32, q[1].round() as i32))
+            .is_some_and(|c| c.is_path())
+    };
+    let mut walkers = 0;
+    for (k, road) in w.roads.iter().enumerate() {
+        let line = road.line();
+        let tile = |q: [f32; 2]| pos2((q[0] + 0.5) / sub, (q[1] + 0.5) / sub);
+        if !line.iter().any(|&q| bounds.contains(tile(q))) {
+            continue;
+        }
+        let Some(style) =
+            style_near(tile(line[0])).or_else(|| style_near(tile(line[line.len() - 1])))
+        else {
+            continue;
+        };
+        let warmth = BiomeStyle::of(style).warmth;
+        let spacing = 100. / warmth.walkers;
+        let stroll = 10.;
+        // Walk the line, dropping a villager every `spacing` cells.
+        let mut travelled = 0.;
+        let mut next = spacing * 0.5;
+        for (i, seg) in line.windows(2).enumerate() {
+            let (a, b) = (seg[0], seg[1]);
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            while next < travelled + len {
+                let t = (next - travelled) / len;
+                let seed = building::noise(k as i32 * 131 + i as i32, next as i32);
+                let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+                let side = ((seed >> 4) % 3) as f32 - 1.;
+                let off = [
+                    -dir[1] * side * road.width * 0.25,
+                    dir[0] * side * road.width * 0.25,
+                ];
+                let from = [
+                    a[0] + (b[0] - a[0]) * t + off[0],
+                    a[1] + (b[1] - a[1]) * t + off[1],
+                ];
+                let to = [from[0] + dir[0] * stroll, from[1] + dir[1] * stroll];
+                next += spacing * (0.7 + (seed % 60) as f32 / 100.);
+                if !gravel(from) || !gravel(to) || walkers >= 160 {
+                    continue;
+                }
+                let (pa, pb) = (tile(from), tile(to));
+                let (za, zb) = (w.surface(pa.x, pa.y).0, w.surface(pb.x, pb.y).0);
+                // The whole stroll must stay in view, not just where it starts.
+                let mid = pa.lerp(pb, 0.5);
+                if !seen(pb, zb) || !seen(mid, w.surface(mid.x, mid.y).0) {
+                    continue;
+                }
+                let delta = cam.project(r, pb.x, pb.y, zb) - cam.project(r, pa.x, pa.y, za);
+                let clothes = warmth.clothes[(seed >> 9) as usize % warmth.clothes.len()];
+                push(out, pa, za, seed, Effect::Walker { to: delta, clothes });
+                walkers += 1;
+            }
+            travelled += len;
+        }
+    }
 }
 
 pub fn paint(p: &Painter, emitters: &[Emitter], time: f64) {
@@ -314,6 +490,77 @@ pub fn paint(p: &Painter, emitters: &[Emitter], time: f64) {
                 p.circle_filled(pos, s, color);
                 p.circle_filled(pos + vec2(s * 0.7, -s * 0.4), s * 0.5, color);
             }
+            Effect::Smoke(rgb) => {
+                // Puffs that rise, swell, drift with the wind and thin out.
+                for i in 0..6 {
+                    let c = (time * 0.16 + e.phase + i as f32 / 6.).fract();
+                    let rise = c * size * 0.5;
+                    let drift = c * c * size * 0.2 + (time * 0.7 + i as f32).sin() * size * 0.008;
+                    let radius = (size * (0.016 + 0.05 * c)).max(1.5);
+                    let alpha = 175. * (1. - c).powf(1.4) * (c * 8.).min(1.);
+                    p.circle_filled(
+                        e.at + vec2(drift, -rise - size * 0.01),
+                        radius,
+                        Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], alpha as u8),
+                    );
+                }
+            }
+            Effect::Glow(rgb) => {
+                let flicker = 1. + 0.08 * (time * 6.3 + e.phase * 40.).sin();
+                let radius = (size * 0.05).clamp(2.5, 16.) * flicker;
+                // Soft in daylight: a warm halo, not a lamp in the face.
+                for (grow, alpha) in [(2.0, 9.), (1.3, 20.), (0.75, 48.)] {
+                    p.circle_filled(
+                        e.at,
+                        radius * grow,
+                        Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], alpha as u8),
+                    );
+                }
+                p.circle_filled(e.at, radius * 0.25, Color32::from_rgb(255, 232, 176));
+            }
+            Effect::Walker { to, clothes } => {
+                // Ease along the stretch and back, pausing at each end.
+                let u = (time * 0.07 + e.phase).fract() * 2.;
+                let along = if u < 1. { u } else { 2. - u };
+                let along = (along * 1.25 - 0.125).clamp(0., 1.);
+                let along = along * along * (3. - 2. * along);
+                // About as tall as a door: 3.6 build cells.
+                let h = (size * 0.27).clamp(3., 52.);
+                let step = (time * 5. + e.phase * 30.).sin();
+                let foot = e.at + to * along;
+                let skin = Color32::from_rgb(224, 186, 150);
+                let cloth = Color32::from_rgb(clothes[0], clothes[1], clothes[2]);
+                let dark = Color32::from_rgb(clothes[0] / 2, clothes[1] / 2, clothes[2] / 2);
+                p.circle_filled(
+                    foot + vec2(0., h * 0.04),
+                    h * 0.22,
+                    Color32::from_black_alpha(50),
+                );
+                let leg = Stroke::new((h * 0.09).max(1.), dark);
+                p.line_segment(
+                    [
+                        foot + vec2(-h * 0.06 + step * h * 0.05, 0.),
+                        foot - vec2(0., h * 0.38),
+                    ],
+                    leg,
+                );
+                p.line_segment(
+                    [
+                        foot + vec2(h * 0.06 - step * h * 0.05, 0.),
+                        foot - vec2(0., h * 0.38),
+                    ],
+                    leg,
+                );
+                p.rect_filled(
+                    Rect::from_min_max(
+                        foot + vec2(-h * 0.15, -h * 0.78),
+                        foot + vec2(h * 0.15, -h * 0.34),
+                    ),
+                    h * 0.06,
+                    cloth,
+                );
+                p.circle_filled(foot - vec2(0., h * 0.88), h * 0.12, skin);
+            }
             Effect::Bird(gull) => {
                 // Circling bird / seagull with flapping wings and ground shadow.
                 let angle = time * 0.85 + e.phase * 6.28;
@@ -322,7 +569,11 @@ pub fn paint(p: &Painter, emitters: &[Emitter], time: f64) {
                 let ground = e.at + orbit;
                 let sky = ground - vec2(0., size * 0.65);
                 let w = (size * 0.09).clamp(2.5, 9.0);
-                p.circle_filled(ground, (w * 0.35).clamp(1.2, 3.5), Color32::from_black_alpha(45));
+                p.circle_filled(
+                    ground,
+                    (w * 0.35).clamp(1.2, 3.5),
+                    Color32::from_black_alpha(45),
+                );
                 let wing_color = if gull {
                     Color32::from_rgb(242, 246, 248)
                 } else {
@@ -341,4 +592,46 @@ pub fn paint(p: &Painter, emitters: &[Emitter], time: f64) {
     }
     p.ctx()
         .request_repaint_after(std::time::Duration::from_millis(65));
+}
+
+#[cfg(test)]
+mod village_life_tests {
+    use super::*;
+
+    #[test]
+    fn borgfors_street_has_chimney_smoke_and_villagers_on_the_gravel() {
+        let (w, _) = crate::example::Scene::Borgfors.build();
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
+        let point = pos2(509.7, 388.35);
+        let mut cam = Camera {
+            center: [point.x, point.y],
+            scale: 165.,
+            voxel: true,
+            turn: crate::view::SKEW,
+            blend: 1.,
+        };
+        let z = w.surface(point.x, point.y).0 + 0.6;
+        cam.pin(
+            Rect::from_min_max(Pos2::ZERO, Pos2::ZERO),
+            Pos2::ZERO,
+            point,
+            z,
+        );
+        let e = visible(r, cam, &w);
+        let smoke = e
+            .iter()
+            .filter(|e| matches!(e.kind, Effect::Smoke(_)))
+            .count();
+        let walkers = e
+            .iter()
+            .filter(|e| matches!(e.kind, Effect::Walker { .. }))
+            .count();
+        assert!(smoke >= 2, "chimneys smoke ({smoke})");
+        assert!(walkers >= 2, "people on the streets ({walkers})");
+        // Far out the village is quiet: no people drawn as specks.
+        cam.scale = 12.;
+        assert!(visible(r, cam, &w)
+            .iter()
+            .all(|e| !matches!(e.kind, Effect::Walker { .. } | Effect::Smoke(_))));
+    }
 }

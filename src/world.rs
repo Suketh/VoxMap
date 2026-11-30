@@ -353,6 +353,8 @@ pub enum Command {
     /// Gravel squares and the road lines they were drawn from. Each road edit
     /// replaces the road at an index: `None` before inserts, `None` after removes.
     Roads(crate::building::Changes, Vec<RoadEdit>),
+    /// Several commands undone and redone as one step.
+    Batch(Vec<Command>),
 }
 pub type RoadEdit = (
     usize,
@@ -366,9 +368,8 @@ fn smooth_cliff_mask(x: f32, y: f32) -> f32 {
     let smooth = |t: f32| t * t * (3. - 2. * t);
     let u = smooth(a.fract());
     let v = smooth(b.fract());
-    let sample = |i: i32, j: i32| {
-        crate::building::noise(i.wrapping_add(0x51f3), j) as f32 / u32::MAX as f32
-    };
+    let sample =
+        |i: i32, j: i32| crate::building::noise(i.wrapping_add(0x51f3), j) as f32 / u32::MAX as f32;
     let (i, j) = (a.floor() as i32, b.floor() as i32);
     let n = (sample(i, j) * (1. - u) + sample(i + 1, j) * u) * (1. - v)
         + (sample(i, j + 1) * (1. - u) + sample(i + 1, j + 1) * u) * v;
@@ -507,12 +508,7 @@ impl World {
                 let factor = s + (1. - s) * cliff;
                 z *= factor;
             }
-            (
-                true,
-                false,
-                z,
-                rgb.map(|v| (v / dry_w) as u8),
-            )
+            (true, false, z, rgb.map(|v| (v / dry_w) as u8))
         } else if land_w >= 0.5 && lake_w > 0. {
             (
                 true,
@@ -771,6 +767,13 @@ impl World {
                     self.villages.pop();
                 }
             }
+            Command::Batch(cmds) => {
+                if forward {
+                    cmds.iter().for_each(|c| self.replay(c, true));
+                } else {
+                    cmds.iter().rev().for_each(|c| self.replay(c, false));
+                }
+            }
             Command::Roads(changes, edits) => {
                 self.build.replay(changes, forward);
                 let mut step = |(i, before, after): &RoadEdit| {
@@ -807,9 +810,11 @@ impl World {
     ) -> Command {
         use crate::roads::{Road, RoadClass};
         let (pa, pb) = ([a.0 as f32, a.1 as f32], [b.0 as f32, b.1 as f32]);
-        let edit = match self.roads.iter().rposition(|r| {
-            !r.smooth && r.width == width as f32 && r.points.last() == Some(&pa)
-        }) {
+        let edit = match self
+            .roads
+            .iter()
+            .rposition(|r| !r.smooth && r.width == width as f32 && r.points.last() == Some(&pa))
+        {
             Some(i) if self.roads[i].points.len() < Road::MAX_POINTS => {
                 let before = self.roads[i].clone();
                 let mut after = before.clone();

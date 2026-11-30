@@ -2,6 +2,33 @@
 
 Alla ändringar i denna fork (`bjornkindstrom/VoxMap`) utöver uppströms `Suketh/VoxMap`.
 
+## [Unreleased]
+
+### Tillagt
+- **Byarnas gator som väglinjer**: när en by placeras blir huvudgatan, tvärgatorna och stigarna till husen väglinjer (`building::village_streets`). Byarna syns därför som rena gatunät på kartan, precis som landsvägarna. Ett ångrasteg tar bort både hus och gator (`Command::Batch`).
+
+- **Stilpaket per biom (`style.rs`, `BiomeStyle`)**: husens palett, byns träd och "värmen" samlas i ett paket per bystil. Den tempererade stilen är den först utformade och fungerar som mall för de andra. `house_with_kind` och byarnas grönska läser nu sina material ur paketet.
+- **Liv i byarna (`ambient::village_life`)**, styrt av stilpaketet och synligt i byzoom:
+  - Rök ur skorstenarna. Skorstenen hittas som den högsta murade pelaren som sticker upp över taket, och den fungerar både för forkens hus och för upstreams förlagor.
+  - Varmt sken kring lyktor och ässjor. Enskilda lågor syntes tidigare inte alls, eftersom de försvann i den sammanslagna detaljnivån.
+  - Bybor som promenerar på gatorna, med klädfärger efter byns stil. De går bara där det ligger grus och bara där hela promenaden syns, så de hamnar aldrig på tak eller bakom hus.
+
+- **Fasader finare än byggcellen (`Prism::face_part`)**: husväggar kan nu delas upp i sidled och inte bara i höjdled. Fönster får karm där de slutar, mittspröjs och ljust fönsterbleck. Dörrar får plankfogar och karm. Putsväggar intill ett fönster får målade fönsterluckor i en kulör per hus. Takutsprång räknas inte som något som skymmer, så detaljerna syns även under upstreams halmtak. Syns tydligast från gatuzoom upp till maxzoom (lekplatsbild `4b-gata-max.png`).
+
+- **Byar efter recept: ingen by är den andra lik (`village.rs`)**. Små, mellanstora och stora byar byggs av ett recept som ett frö från byns läge styr. Att vrida verktyget ger en ny variant på samma plats, och statusraden visar vad som byggdes, till exempel "Korsby med kyrka · 212°".
+  - Form: gatby längs en lätt böjd huvudgata, korsby, ängby runt en grön plan, eller en oregelbunden klunga.
+  - Fri vinkel: gatorna är väglinjer i godtycklig riktning, och husen vänds mot sin gata i närmaste kvartsvarv.
+  - Landmärke efter stilpaketet: kyrka med torn och kyrkogård, kapell med klockgavel, brunn, fontän, torg med stånd, majstång, staty, damm med vass, stor ek med bänkar, härd, runsten, fyrbåk eller helgedom.
+  - Hus: forkens hustyper blandas med upstreams korsvirkeshall och smedja, med varierande avstånd och tak.
+  - Gårdar: kålgård med flätat staket, vedtrave, höstack, kärra, tunnor, bänk, lykta och blomrabatt.
+  - Stigar från varje dörr till närmaste gata, och broar med räcken där en gata korsar vatten.
+  - Inhägnaden följer byns faktiska form, med grindar där gatorna går ut: stenmur, palissad, sandstensmur, bamburör eller flätat staket efter stil. Utkantsträden står utanför.
+  - Hus och gårdar hamnar bara på torr mark som inte redan är bebyggd. Borgarna och de enkla byarna behåller sina mallar.
+- Lekplatsen har nya scener: `byar` (sex byar sida vid sida) och `forlagor` (alla landmärken och all gårdsrekvisita).
+
+### Ändrat
+- **Inget hack vid panorering**: det fina kartlagret och den draperade voxelmarken byggs om i bakgrunden (`fine::Builder`). Gränssnittstråden läser bara världen, parallellt, på 0,4–3 ms i vanlig mellanzoom och högst ~22 ms långt ut. Tidigare tog det 35–120 ms. Städning och texlar görs i en egen tråd medan det förra fönstret visas. Det första fönstret och PNG-exporter byggs direkt, så att bilderna blir deterministiska.
+
 ## [0.3.6-fork] - 2026-11-30
 
 Första steget i forkens egen väg: valfri 2D-karta ska bli en levande 3D-värld, med rena vägar som på en vägkarta utzoomat och mer detalj ju närmare man kommer. Forken följer inte längre uppströms automatiskt, och ändringar därifrån plockas in selektivt.

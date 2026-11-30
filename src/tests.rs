@@ -1612,7 +1612,9 @@ fn tipped_ground_wears_the_fine_map_window() {
         ..Default::default()
     };
     let mut ok = false;
-    let _ = ctx.run(input, |ctx| ok = drape.ensure_fine(ctx, &w, cam, r, 7));
+    let _ = ctx.run(input, |ctx| {
+        ok = drape.ensure_fine(ctx, &w, cam, r, 7, true)
+    });
     assert!(ok, "a wide texture holds the window");
     let window = drape.region().expect("fine map window");
     assert!(window.k >= 2 && window.w * window.k == 2048);
@@ -1696,17 +1698,23 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
     let gable_post = w.build.get(0, (center.0 + 8, center.1)).unwrap();
     assert_eq!(gable_post.top, 90);
 
-    // Placing a full Medieval village creates a stone well with water at its plaza center.
+    // A full Medieval village is built to a recipe with a landmark from its style.
     let vspot = (340, 240);
     let vs = Settings {
         brush: Brush::Village,
         style: VillageStyle::Medieval,
         ..Settings::default()
     };
+    let recipe = crate::village::plan(&w, &vs, vspot);
+    assert!(crate::village::assets::Landmark::choices(
+        VillageStyle::Medieval,
+        vs.village_size != crate::building::VillageSize::Small,
+    )
+    .iter()
+    .any(|&(l, _)| l == recipe.landmark));
     let vplan = crate::building::design(&w, &vs, vspot, None).unwrap();
     w.place_stamp(&vs, vspot, vplan, None);
-    let well_center = w.build.get(0, (vspot.0, vspot.1 + 10)).unwrap();
-    assert_eq!(well_center.cap, Material::Glass);
+    assert!(w.houses.values().any(|h| h.style == VillageStyle::Medieval));
 
     // Individual round huts and tall towers are distinct, and Large villages place 18 buildings.
     let hut_s = Settings {
@@ -1731,7 +1739,12 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         style: VillageStyle::Nordic,
         ..Settings::default()
     };
-    assert_eq!(crate::houses::layout(&large_s, (200, 200)).len(), 18);
+    // A large village is built to a recipe: 15–20 houses where the ground allows.
+    let large = crate::houses::layout(&large_s, (200, 200), &World::new(island())).len();
+    assert!(
+        (12..=20).contains(&large),
+        "a large village has {large} houses"
+    );
 
     // Ringborg (Fortress) places 14 buildings with circular walls, water moat, and drawbridges.
     let w_fort = World::new(island());
@@ -1741,7 +1754,10 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         style: VillageStyle::Medieval,
         ..Settings::default()
     };
-    assert_eq!(crate::houses::layout(&fort_s, (250, 250)).len(), 14);
+    assert_eq!(
+        crate::houses::layout(&fort_s, (250, 250), &World::new(island())).len(),
+        14
+    );
     let fort_plan = crate::building::design(&w_fort, &fort_s, (250, 250), None).unwrap();
     let gate_arch = fort_plan.get(&(250 + 58, 250)).unwrap().unwrap();
     assert_eq!(gate_arch.bottom, 36);
@@ -1758,7 +1774,10 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         style: VillageStyle::Medieval,
         ..Settings::default()
     };
-    assert_eq!(crate::houses::layout(&cit_s, (250, 250)).len(), 12);
+    assert_eq!(
+        crate::houses::layout(&cit_s, (250, 250), &World::new(island())).len(),
+        12
+    );
     let cit_plan = crate::building::design(&w_fort, &cit_s, (250, 250), None).unwrap();
     let cit_bridge = cit_plan.get(&(250 + 57, 250)).unwrap().unwrap();
     assert_eq!(cit_bridge.side, Material::Timber);
@@ -1771,8 +1790,13 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         ..Settings::default()
     };
     let nordic_plan = crate::building::design(&w_fort, &nordic_v, (350, 350), None).unwrap();
-    let stake = nordic_plan.get(&(350 + 42, 350 + 4)).unwrap().unwrap();
-    assert_eq!(stake.side, Material::Timber);
+    assert!(
+        nordic_plan
+            .values()
+            .flatten()
+            .any(|c| c.side == Material::Timber && c.cap == Material::Timber && c.top >= 26),
+        "a wooden palisade around the village"
+    );
 
     // Coastal villages near water extend a wooden harbor pier out over the water.
     let coastal_v = Settings {
@@ -2047,4 +2071,28 @@ fn road_network_joins_existing_roads_instead_of_running_beside_them() {
         "only the branch is new ({added} cells)"
     );
     assert_eq!(w.roads.len(), 2);
+}
+
+#[test]
+fn a_placed_village_draws_its_streets_as_road_lines_and_undoes_as_one_step() {
+    use crate::building::{Brush, Settings, VillageSize};
+    let mut w = World::new(island());
+    let s = Settings {
+        brush: Brush::Village,
+        village_size: VillageSize::Medium,
+        ..Settings::default()
+    };
+    let spot = (240, 240);
+    let streets = crate::village::plan(&w, &s, spot).streets;
+    let plan = crate::building::design(&w, &s, spot, None).unwrap();
+    let cmd = w.place_stamp(&s, spot, plan, None);
+    assert_eq!(w.roads.len(), streets.len());
+    assert!(w.roads.iter().any(|r| r.width >= 5.), "a village street");
+    assert!(!w.houses.is_empty());
+    w.replay(&cmd, false);
+    assert!(w.roads.is_empty() && w.houses.is_empty());
+    assert!(w.build.cells().is_empty());
+    w.replay(&cmd, true);
+    assert_eq!(w.roads.len(), streets.len());
+    assert!(!w.houses.is_empty());
 }

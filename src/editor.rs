@@ -1639,7 +1639,8 @@ impl Editor {
             } else {
                 view::map(p, r, self.camera, &self.world, &self.atlas);
                 let key = self.map_key();
-                self.fine.paint(ctx, p, r, self.camera, &self.world, key);
+                self.fine
+                    .paint(p, r, self.camera, &self.world, key, exporting);
             }
             if self.world.base.is_bellaria() {
                 self.detail.paint(
@@ -1693,7 +1694,7 @@ impl Editor {
             let d = self
                 .drape
                 .get_or_insert_with(|| crate::drape::Drape::new(ctx));
-            d.ensure_fine(ctx, &self.world, self.camera, r, key)
+            d.ensure_fine(ctx, &self.world, self.camera, r, key, exporting)
                 .then(|| (d.mapping(), alpha, d.version))
         });
         let drape_version = drape.map(|d| d.2);

@@ -66,6 +66,7 @@ pub struct Drape {
     stamp: u64,
     /// Bumps whenever texture coordinates change, so cached meshes can be rebuilt.
     pub version: u64,
+    builder: crate::cartography::fine::Builder,
 }
 
 impl Drape {
@@ -80,6 +81,7 @@ impl Drape {
             region: None,
             stamp: u64::MAX,
             version: 0,
+            builder: Default::default(),
         }
     }
     #[cfg(test)]
@@ -102,7 +104,9 @@ impl Drape {
     }
     /// Fills the map window with the fine map (`cartography::fine`) around what
     /// the tipped camera shows, so voxel ground can take its smooth boundaries.
-    /// Returns false when the texture cannot hold a window on this GPU.
+    /// Later windows are built in the background while the current one stays
+    /// in use; the first one, and any while `sync` (picture export), at once.
+    /// Returns whether there is a window to drape with.
     pub fn ensure_fine(
         &mut self,
         ctx: &egui::Context,
@@ -110,10 +114,14 @@ impl Drape {
         cam: Camera,
         r: Rect,
         stamp: u64,
+        sync: bool,
     ) -> bool {
         use crate::cartography::fine::{render, Window};
         if !self.widen(ctx) {
             return false;
+        }
+        if let Some((win, key, image)) = self.builder.poll() {
+            self.install(win, key, image);
         }
         let mut seen = Rect::NOTHING;
         for z in [0., MAX_HEIGHT as f32 * 0.25] {
@@ -128,6 +136,11 @@ impl Drape {
         }
         let (lo, hi) = (seen.min, seen.max);
         let wanted = Window::choose(lo, hi, cam.scale);
+        let wanted = Window {
+            x0: wanted.x0.max(0),
+            y0: wanted.y0.max(0),
+            ..wanted
+        };
         let covers = self.region.is_some_and(|have| {
             have.k == wanted.k as usize
                 && Window {
@@ -138,15 +151,20 @@ impl Drape {
                 }
                 .covers(lo.max(Pos2::ZERO), hi)
         });
-        if covers && self.stamp == stamp {
-            return true;
+        if !(covers && self.stamp == stamp) {
+            if sync || self.region.is_none() {
+                let image = render(world, wanted);
+                self.install(wanted, stamp, image);
+            } else {
+                self.builder.request(world, wanted, stamp);
+            }
         }
-        let win = Window {
-            x0: wanted.x0.max(0),
-            y0: wanted.y0.max(0),
-            ..wanted
-        };
-        let image = render(world, win);
+        if self.builder.busy() {
+            ctx.request_repaint();
+        }
+        self.region.is_some()
+    }
+    fn install(&mut self, win: crate::cartography::fine::Window, stamp: u64, image: ColorImage) {
         self.texture
             .set_partial([self.material[0], 0], image, crate::materials::options());
         self.region = Some(Region {
@@ -158,7 +176,6 @@ impl Drape {
         });
         self.stamp = stamp;
         self.version += 1;
-        true
     }
     /// Grows the texture to hold the map window. The GPU's limit is only known once the
     /// first frame has run, so this happens on first use.

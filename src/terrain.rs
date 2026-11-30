@@ -1056,6 +1056,41 @@ impl Prism<'_> {
             z = next;
         }
     }
+    /// Part of a wall face: from `t0` to `t1` across its width (0 at the
+    /// face's first corner) and from `low` to `high`. Facade details at a finer
+    /// grain than the build cell are laid over the full-width bands with this.
+    fn face_part(&mut self, edge: usize, low: f32, high: f32, t: [f32; 2], finish: Finish) {
+        if high <= low + 0.001 || t[1] <= t[0] {
+            return;
+        }
+        let skin = finish.skin;
+        let (a, b, u, v) = if edge == 0 {
+            (
+                self.base[1],
+                self.base[2],
+                self.world.y,
+                self.world.y + self.step,
+            )
+        } else {
+            (
+                self.base[2],
+                self.base[3],
+                self.world.x + self.step,
+                self.world.x,
+            )
+        };
+        let (pa, pb) = (a.lerp(b, t[0]), a.lerp(b, t[1]));
+        let span = |t: f32| (u + (v - u) * t) / skin.period();
+        let period = skin.period() * 4.;
+        let uv = skin.quad_uv([span(t[0]), span(t[1])], [-high / period, -low / period]);
+        let (hi, lo) = (vec2(0., high * self.rise), vec2(0., low * self.rise));
+        textured(
+            self.mesh,
+            [pa - hi, pb - hi, pb - lo, pa - lo],
+            uv,
+            finish.ink,
+        );
+    }
     fn exposed(&mut self, edge: usize, n: Sample, lo: f32, hi: f32, finish: Finish) {
         let lo = lo.max(n.z);
         // Keep the small steps within a leafy crown or a row of crops from outlining
@@ -1134,6 +1169,7 @@ impl Prism<'_> {
         };
         for (edge, n) in near[..2].iter().copied().enumerate() {
             let gain = if edge == 0 { 0.74 } else { 1.04 } * grain * shadow;
+            let mut details: Vec<(f32, f32, [f32; 2], Finish)> = Vec::new();
             let mut band = |a, b, mat: Material, exposure: f32| {
                 self.exposed(
                     edge,
@@ -1208,6 +1244,73 @@ impl Prism<'_> {
                     _ => band(at_h(0.2), at_h(0.93), c.side, 1.),
                 }
                 band(at_h(0.93), eave, Material::Timber, 0.7);
+                // Finer than a build cell: frames, glazing bars, sills, shutters
+                // and door planks, laid over the bands across the face's width.
+                // Skip faces where something solid stands in front of the
+                // openings; an eave overhanging above them does not count.
+                if n.solid()
+                    .is_none_or(|(start, end)| start >= at_h(0.83) || end <= at_h(0.2))
+                {
+                    // Neighbours along this wall, at the face's first and last corner.
+                    let (first, last) = if edge == 0 {
+                        (near[3], near[1])
+                    } else {
+                        (near[0], near[2])
+                    };
+                    let side_of =
+                        |s: Sample| s.object.filter(|o| o.owner == c.owner).map(|o| o.side);
+                    let (before, after) = (side_of(first), side_of(last));
+                    let wood = |rgb: [u8; 3], light: f32| {
+                        Finish::new(skin(Material::Timber), rgb, gain * light)
+                    };
+                    let frame = Material::Timber.rgb();
+                    match c.side {
+                        Material::Glass => {
+                            let (lo, hi) = (at_h(0.36), at_h(0.83));
+                            for (open, t) in [(before, [0., 0.18]), (after, [0.82, 1.])] {
+                                if open != Some(Material::Glass) {
+                                    details.push((lo, hi, t, wood(frame, 1.02)));
+                                }
+                            }
+                            // A glazing bar down the middle of each pane.
+                            details.push((at_h(0.40), at_h(0.79), [0.44, 0.56], wood(frame, 1.08)));
+                            // A pale sill that catches the light.
+                            details.push((
+                                at_h(0.33),
+                                at_h(0.37),
+                                [0., 1.],
+                                wood([196, 178, 150], 1.12),
+                            ));
+                        }
+                        Material::Door => {
+                            let (lo, hi) = (at_h(0.2), at_h(0.74));
+                            for t in [0.31, 0.64] {
+                                details.push((lo, hi, [t, t + 0.06], wood(frame, 0.62)));
+                            }
+                            for (open, t) in [(before, [0., 0.15]), (after, [0.85, 1.])] {
+                                if open != Some(Material::Door) {
+                                    details.push((lo, hi + 0.02, t, wood(frame, 0.95)));
+                                }
+                            }
+                        }
+                        Material::Plaster => {
+                            // A painted shutter beside a window, folded back against the wall.
+                            let palette: [[u8; 3]; 4] =
+                                [[66, 96, 66], [122, 50, 42], [58, 84, 118], [104, 84, 52]];
+                            let paint = palette[(building::noise(c.owner as i32, 31) % 4) as usize];
+                            let (lo, hi) = (at_h(0.38), at_h(0.81));
+                            if before == Some(Material::Glass) {
+                                details.push((lo, hi, [0., 0.42], wood(paint, 1.0)));
+                                details.push((lo, hi, [0.19, 0.23], wood(paint, 0.8)));
+                            }
+                            if after == Some(Material::Glass) {
+                                details.push((lo, hi, [0.58, 1.], wood(paint, 1.0)));
+                                details.push((lo, hi, [0.77, 0.81], wood(paint, 0.8)));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             } else {
                 band(foot, eave, c.side, if leafy { 0.80 } else { 0.98 });
             }
@@ -1288,6 +1391,9 @@ impl Prism<'_> {
                 }
             } else {
                 band(eave.max(base), top, c.cap, if roof { 0.90 } else { 1. });
+            }
+            for (lo, hi, t, finish) in details {
+                self.face_part(edge, lo, hi, t, finish);
             }
         }
         let swap = roof

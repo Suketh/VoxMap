@@ -21,6 +21,8 @@ enum Scene {
     Borgfors,
     Network,
     Kingdom,
+    Villages,
+    Catalog,
 }
 impl Scene {
     fn name(self) -> &'static str {
@@ -28,6 +30,8 @@ impl Scene {
             Self::Borgfors => "borgfors",
             Self::Network => "vagnat",
             Self::Kingdom => "kungarike",
+            Self::Villages => "byar",
+            Self::Catalog => "forlagor",
         }
     }
 }
@@ -38,6 +42,8 @@ enum Place {
     Centre,
     /// En bit ut längs den första vägen, eller ett skogsbryn på kartan.
     Detail,
+    /// En av byarna i byscenen.
+    Town(usize),
 }
 
 struct Shot {
@@ -63,6 +69,7 @@ const SHOTS: &[Shot] = &[
     shot("2-region.png", Borgfors, Centre, 5.2, false),
     shot("3-by.png", Borgfors, Centre, 20., true),
     shot("4-gata.png", Borgfors, Centre, 165., true),
+    shot("4b-gata-max.png", Borgfors, Centre, 320., true),
     shot("5-vagnat-karta.png", Network, Centre, 1.6, false),
     shot("6-vagnat-region.png", Network, Centre, 5., false),
     shot("7-vagnat-voxel.png", Network, Centre, 12., true),
@@ -74,6 +81,18 @@ const SHOTS: &[Shot] = &[
     shot("13-kungarike-nara.png", Kingdom, Detail, 9., false),
     shot("14-kungarike-voxel.png", Kingdom, Detail, 14., true),
     shot("15-kungarike-by.png", Kingdom, Detail, 28., true),
+    shot("16-byar-karta.png", Villages, Centre, 3.2, false),
+    shot("17-byar-region.png", Villages, Centre, 7., false),
+    shot("18-by-1.png", Villages, Town(0), 30., true),
+    shot("19-by-2.png", Villages, Town(1), 30., true),
+    shot("20-by-3.png", Villages, Town(2), 30., true),
+    shot("21-by-4.png", Villages, Town(3), 30., true),
+    shot("22-by-gata.png", Villages, Town(4), 90., true),
+    shot("23-forlagor-1.png", Catalog, Town(0), 75., true),
+    shot("24-forlagor-2.png", Catalog, Town(1), 75., true),
+    shot("25-forlagor-3.png", Catalog, Town(2), 75., true),
+    shot("26-forlagor-4.png", Catalog, Town(3), 75., true),
+    shot("27-gardar.png", Catalog, Town(4), 110., true),
 ];
 const BORGFORS: Pos2 = pos2(509.7, 388.35);
 
@@ -101,7 +120,7 @@ fn network() -> (World, Pos2, Pos2) {
         .villages
         .iter()
         .min_by(|a, b| {
-            let d = |v: &Village| (v.x as f32 - mx).hypot(v.y as f32 - my);
+            let d = |v: &crate::world::Village| (v.x as f32 - mx).hypot(v.y as f32 - my);
             d(a).total_cmp(&d(b))
         })
         .unwrap();
@@ -132,6 +151,132 @@ fn kingdom() -> (World, Pos2, Pos2) {
     (world, centre, edge)
 }
 
+/// Sex byar av olika storlek på torr mark i ett genererat landskap, byggda
+/// som verktyget bygger dem. Ger världen, mitten och byarnas lägen.
+fn villages() -> (World, Pos2, Vec<Pos2>) {
+    use crate::building::{Brush, Settings, VillageSize, SUB};
+    let mut world = World::new(Base::generated(84219));
+    let (w, h) = (world.base.level.w as i32, world.base.level.h as i32);
+    let dry = |world: &World, x: i32, y: i32| {
+        (-7..=7).all(|d: i32| {
+            let (a, b) = (world.cell(x + d, y), world.cell(x, y + d));
+            a.land() && !a.lake && b.land() && !b.lake
+        })
+    };
+    let sizes = [VillageSize::Medium, VillageSize::Small, VillageSize::Large];
+    let mut at = Vec::new();
+    for y in (h / 3..h * 2 / 3).step_by(19) {
+        for x in (40..w - 40).step_by(17) {
+            if at.len() >= 6 || !dry(&world, x, y) {
+                continue;
+            }
+            if at
+                .iter()
+                .any(|p: &Pos2| p.distance(pos2(x as f32, y as f32)) < 16.)
+            {
+                continue;
+            }
+            let near = at
+                .first()
+                .is_none_or(|p: &Pos2| p.distance(pos2(x as f32, y as f32)) < 60.);
+            if !near {
+                continue;
+            }
+            let s = Settings {
+                brush: Brush::Village,
+                village_size: sizes[at.len() % 3],
+                turn: at.len() as i32,
+                ..Settings::default()
+            };
+            let spot = (x * SUB + 8, y * SUB + 8);
+            if let Ok(plan) = crate::building::design(&world, &s, spot, None) {
+                let v = crate::building::village_name(&world, spot, "");
+                if world.add_village(v.clone()).is_ok() {
+                    world.place_stamp(&s, spot, plan, Some(v));
+                    at.push(pos2(x as f32 + 0.5, y as f32 + 0.5));
+                }
+            }
+        }
+    }
+    world.flush();
+    let n = at.len().max(1) as f32;
+    let centre = at.iter().fold(Pos2::ZERO, |c, p| c + p.to_vec2() / n);
+    (world, centre, at)
+}
+
+/// Alla landmärken och all gårdsrekvisita i rader på slät mark, för att
+/// granska förlagorna en och en. Ger världen och en punkt per bild.
+fn catalog() -> (World, Pos2, Vec<Pos2>) {
+    use crate::building::{Plan, VillageStyle, SUB};
+    use crate::village::assets::{self, Landmark, Site, Yard};
+    let mut world = World::new(Base::generated(84219));
+    let (w, h) = (world.base.level.w as i32, world.base.level.h as i32);
+    // A flat dry stretch near the middle.
+    let origin = (h / 3..h * 2 / 3)
+        .flat_map(|y| (w / 4..w * 3 / 4).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            (0..14).all(|dx| {
+                (0..6).all(|dy| {
+                    let c = world.cell(x + dx, y + dy);
+                    c.land() && !c.lake && c.height == world.cell(x, y).height
+                })
+            })
+        })
+        .unwrap_or((w / 2, h / 2));
+    use Landmark::*;
+    let all = [
+        Church, Chapel, Well, Fountain, Market, Maypole, Statue, Pond, Oak, Hearth, Runestone,
+        Beacon, Shrine,
+    ];
+    let mut rng = crate::village::Rng::new(7);
+    let mut plan = Plan::new();
+    let at = |i: i32, row: i32| (origin.0 * SUB + 24 + i * 40, origin.1 * SUB + 24 + row * 44);
+    for (i, &kind) in all.iter().enumerate() {
+        let (i, row) = (i as i32 % 4, i as i32 / 4);
+        assets::landmark(
+            &mut Site {
+                plan: &mut plan,
+                at: at(i, row),
+                turn: 0,
+                style: VillageStyle::Medieval,
+            },
+            kind,
+            &mut rng,
+        );
+    }
+    for (i, &kind) in Yard::ALL.iter().enumerate() {
+        let spot = (
+            origin.0 * SUB + 24 + i as i32 * 16,
+            origin.1 * SUB + 24 + 4 * 44,
+        );
+        assets::yard(
+            &mut Site {
+                plan: &mut plan,
+                at: spot,
+                turn: 0,
+                style: VillageStyle::Medieval,
+            },
+            kind,
+            &mut rng,
+        );
+    }
+    world.build.apply(plan);
+    let tile = |q: (i32, i32)| {
+        pos2(
+            (q.0 as f32 + 0.5) / SUB as f32,
+            (q.1 as f32 + 0.5) / SUB as f32,
+        )
+    };
+    let rows: Vec<Pos2> = (0..4)
+        .map(|row| tile((at(1, row).0 + 20, at(1, row).1)))
+        .chain([tile((
+            origin.0 * SUB + 24 + 56,
+            origin.1 * SUB + 24 + 4 * 44,
+        ))])
+        .collect();
+    (world, rows[0], rows)
+}
+
 fn camera(editor: &Editor, point: Pos2, scale: f32, voxel: bool) -> Camera {
     let mut camera = Camera {
         center: [point.x, point.y],
@@ -154,31 +299,50 @@ struct Playground {
     warmup: usize,
     started: Instant,
     /// Scenen som är laddad och dess två platser.
-    scene: Option<(Scene, Pos2, Pos2)>,
+    scene: Option<(Scene, Pos2, Pos2, Vec<Pos2>)>,
 }
 impl Playground {
     /// Siktar på nästa bild. Byter värld först om bilden hör till en annan
     /// scen; då får den nya världen landa några bildrutor innan exporten.
     fn aim(&mut self, ctx: &egui::Context) {
         let shot = self.shots[self.next];
-        if self.scene.is_none_or(|s| s.0 != shot.scene) {
-            let (world, centre, detail) = match shot.scene {
+        if self.scene.as_ref().is_none_or(|s| s.0 != shot.scene) {
+            let (world, centre, detail, spots) = match shot.scene {
                 Borgfors => (
                     crate::example::Scene::Borgfors.build().0,
                     BORGFORS,
                     BORGFORS,
+                    vec![],
                 ),
-                Network => network(),
-                Kingdom => kingdom(),
+                Network => {
+                    let (w, c, d) = network();
+                    (w, c, d, vec![])
+                }
+                Kingdom => {
+                    let (w, c, d) = kingdom();
+                    (w, c, d, vec![])
+                }
+                Villages => {
+                    let (w, c, v) = villages();
+                    (w, c, c, v)
+                }
+                Catalog => {
+                    let (w, c, v) = catalog();
+                    (w, c, c, v)
+                }
             };
             let camera = camera(&self.editor, centre, shot.scale, shot.voxel);
             self.editor.replace_world(ctx, world, camera, None);
-            self.scene = Some((shot.scene, centre, detail));
+            self.scene = Some((shot.scene, centre, detail, spots));
             self.warmup = 10;
             return;
         }
-        let (_, centre, detail) = self.scene.unwrap();
-        let point = if shot.spot == Centre { centre } else { detail };
+        let (_, centre, detail, spots) = self.scene.as_ref().unwrap();
+        let point = match shot.spot {
+            Centre => *centre,
+            Detail => *detail,
+            Town(i) => spots.get(i).copied().unwrap_or(*centre),
+        };
         self.editor.camera = camera(&self.editor, point, shot.scale, shot.voxel);
         self.editor.export_path = Some(self.dir.join(shot.file));
     }

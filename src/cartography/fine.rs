@@ -59,10 +59,55 @@ impl Window {
     }
 }
 
+/// Bygger fönster i bakgrunden. Världen läses i anropet (parallellt); städning
+/// och texlar görs i en egen tråd, medan det förra fönstret fortsätter visas.
+#[derive(Default)]
+pub(crate) struct Builder {
+    pending: Option<(Window, u64, std::sync::mpsc::Receiver<ColorImage>)>,
+}
+impl Builder {
+    /// Startar ett bygge om inte samma fönster redan är på gång.
+    pub fn request(&mut self, w: &World, win: Window, key: u64) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.0 == win && p.1 == key)
+        {
+            return;
+        }
+        let raw = raw_tiles(w, win);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(texels(raw, win));
+        });
+        self.pending = Some((win, key, rx));
+    }
+    /// Ett färdigt fönster, om bygget är klart.
+    pub fn poll(&mut self) -> Option<(Window, u64, ColorImage)> {
+        let (win, key, rx) = self.pending.as_ref()?;
+        match rx.try_recv() {
+            Ok(image) => {
+                let done = (*win, *key, image);
+                self.pending = None;
+                Some(done)
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.pending = None;
+                None
+            }
+        }
+    }
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
 #[derive(Default)]
 pub struct FineMap {
     texture: Option<TextureHandle>,
     window: Option<(Window, u64)>,
+    builder: Builder,
 }
 
 /// En ruta som det fina lagret ser den.
@@ -86,18 +131,19 @@ pub fn visibility(cam: Camera) -> f32 {
 }
 
 impl FineMap {
+    fn show(&mut self, ctx: &egui::Context, image: ColorImage) {
+        match &mut self.texture {
+            Some(t) => t.set(image, TextureOptions::LINEAR),
+            None => {
+                self.texture = Some(ctx.load_texture("Fin karta", image, TextureOptions::LINEAR))
+            }
+        }
+    }
     /// Ritar lagret ovanpå den regionala kartbilden. `key` ändras när världen
     /// har redigerats, så att fönstret byggs om.
-    pub fn paint(
-        &mut self,
-        ctx: &egui::Context,
-        p: &Painter,
-        r: Rect,
-        cam: Camera,
-        w: &World,
-        key: u64,
-    ) {
+    pub fn paint(&mut self, p: &Painter, r: Rect, cam: Camera, w: &World, key: u64, sync: bool) {
         let alpha = visibility(cam);
+        let ctx = p.ctx();
         if alpha <= 0.01 {
             return;
         }
@@ -106,24 +152,28 @@ impl FineMap {
             cam.plane(r, r.right_bottom(), 0.),
         );
         let wanted = Window::choose(lo, hi, cam.scale);
-        let current = self
-            .window
-            .filter(|(win, stamp)| *stamp == key && win.k == wanted.k && win.covers(lo, hi));
-        let win = match current {
-            Some((win, _)) => win,
-            None => {
-                let win = wanted;
-                let image = render(w, win);
-                match &mut self.texture {
-                    Some(t) => t.set(image, TextureOptions::LINEAR),
-                    None => {
-                        self.texture =
-                            Some(ctx.load_texture("Fin karta", image, TextureOptions::LINEAR))
-                    }
-                }
-                self.window = Some((win, key));
-                win
+        let fits =
+            |(win, stamp): &(Window, u64)| *stamp == key && win.k == wanted.k && win.covers(lo, hi);
+        if let Some((win, stamp, image)) = self.builder.poll() {
+            self.show(ctx, image);
+            self.window = Some((win, stamp));
+        }
+        if !self.window.as_ref().is_some_and(fits) {
+            // The first window, and exported pictures, are built at once; later
+            // ones in the background while the previous window stays up.
+            if sync || self.texture.is_none() {
+                let image = render(w, wanted);
+                self.show(ctx, image);
+                self.window = Some((wanted, key));
+            } else {
+                self.builder.request(w, wanted, key);
             }
+        }
+        if self.builder.busy() {
+            ctx.request_repaint();
+        }
+        let Some((win, _)) = self.window else {
+            return;
         };
         let Some(texture) = &self.texture else {
             return;
@@ -140,28 +190,52 @@ impl FineMap {
 }
 
 /// Rutorna i fönstret plus en ram, med brusrutor bortfiltrerade.
-fn tiles(w: &World, win: Window) -> (Vec<Tile>, i32) {
+/// Rutorna i fönstret plus en ram på två rutor, som världen visar dem. Det här
+/// är steget som läser världen; raderna delas på flera trådar.
+fn raw_tiles(w: &World, win: Window) -> Vec<Tile> {
     let side = win.n + 4;
     let (mw, mh) = (w.base.level.w as i32, w.base.level.h as i32);
     let level = &w.levels[0];
-    let mut raw = Vec::with_capacity((side * side) as usize);
-    for y in win.y0 - 2..win.y0 + win.n + 2 {
-        for x in win.x0 - 2..win.x0 + win.n + 2 {
-            let (cx, cy) = (x.clamp(0, mw - 1) as usize, y.clamp(0, mh - 1) as usize);
-            let c = level.cells[cy * level.w + cx];
-            let inside = x >= 0 && y >= 0 && x < mw && y < mh;
-            let color = if inside {
-                crate::cartography::map_texel(w, c, cx, cy)
-            } else {
-                Color32::TRANSPARENT
-            };
-            let kind = crate::cartography::texel_kind(w, c, cx, cy);
-            raw.push(Tile {
-                class: class_of(kind, c.land() && inside, c.lake),
-                rgba: color.to_array().map(f32::from),
+    let mut raw = vec![
+        Tile {
+            class: 0,
+            rgba: [0.; 4],
+        };
+        (side * side) as usize
+    ];
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(16);
+    let rows = (side as usize).div_ceil(threads);
+    std::thread::scope(|scope| {
+        for (band, chunk) in raw.chunks_mut(rows * side as usize).enumerate() {
+            scope.spawn(move || {
+                for (i, tile) in chunk.iter_mut().enumerate() {
+                    let x = win.x0 - 2 + (i % side as usize) as i32;
+                    let y = win.y0 - 2 + (band * rows + i / side as usize) as i32;
+                    let (cx, cy) = (x.clamp(0, mw - 1) as usize, y.clamp(0, mh - 1) as usize);
+                    let c = level.cells[cy * level.w + cx];
+                    let inside = x >= 0 && y >= 0 && x < mw && y < mh;
+                    let color = if inside {
+                        crate::cartography::map_texel(w, c, cx, cy)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let kind = crate::cartography::texel_kind(w, c, cx, cy);
+                    *tile = Tile {
+                        class: class_of(kind, c.land() && inside, c.lake),
+                        rgba: color.to_array().map(f32::from),
+                    };
+                }
             });
         }
-    }
+    });
+    raw
+}
+
+/// Städar rutorna (se modulens beskrivning) utan att läsa världen.
+fn tidy(raw: Vec<Tile>, win: Window) -> (Vec<Tile>, i32) {
+    let side = win.n + 4;
     // Brus i tolkningen: små sammanhängande fläckar tar den marktyp som
     // omger dem. Träd och skog får vara små (ett ensamt träd är avsiktligt),
     // öppen mark och vatten måste vara större för att räknas.
@@ -249,7 +323,12 @@ fn value_noise(x: f32, y: f32, seed: i32) -> f32 {
 }
 
 pub(crate) fn render(w: &World, win: Window) -> ColorImage {
-    let (tiles, side) = tiles(w, win);
+    texels(raw_tiles(w, win), win)
+}
+
+/// Allt efter att världen har lästs: städning och texlar. Körs i bakgrunden.
+fn texels(raw: Vec<Tile>, win: Window) -> ColorImage {
+    let (tiles, side) = tidy(raw, win);
     let k = win.k as usize;
     let size = win.n as usize * k;
     let mut pixels = vec![Color32::TRANSPARENT; size * size];
@@ -370,5 +449,31 @@ mod tests {
         // Strax vid gränsen: ingen grå mellanton, bara den mörkare konturen.
         let edge = shade(&tiles, side, 3.95, 4.);
         assert!(edge.r() > 150, "kanten tillhör en av ytorna ({})", edge.r());
+    }
+
+    #[test]
+    fn a_window_built_in_the_background_matches_one_built_at_once() {
+        let w = World::new(crate::world::Base::generated(4242));
+        let win = Window {
+            x0: 200,
+            y0: 150,
+            n: 256,
+            k: 8,
+        };
+        let at_once = render(&w, win);
+        let mut builder = Builder::default();
+        builder.request(&w, win, 1);
+        assert!(builder.busy());
+        let started = std::time::Instant::now();
+        let (done, key, image) = loop {
+            if let Some(result) = builder.poll() {
+                break result;
+            }
+            assert!(started.elapsed().as_secs() < 20, "the build finishes");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!((done, key), (win, 1));
+        assert!(!builder.busy());
+        assert_eq!(image.pixels, at_once.pixels);
     }
 }

@@ -305,7 +305,17 @@ impl Editor {
             if marker.is_some() {
                 self.village_name.clear();
             }
-            self.status = format!("{} · klar", s.brush.label());
+            self.status = if crate::village::applies(s) {
+                let v = crate::village::plan(&self.world, s, p);
+                format!(
+                    "{} med {} · {}°",
+                    v.form.label(),
+                    v.landmark.label(),
+                    v.angle.to_degrees().round() as i32
+                )
+            } else {
+                format!("{} · klar", s.brush.label())
+            };
             let cmd = match road_from {
                 Some(a) => self.world.place_road(s.width, a, p, plan),
                 None => self.world.place_stamp(s, p, plan, marker),
@@ -452,7 +462,7 @@ impl Editor {
             Ok(plan) => {
                 crate::terrain::ghost(p, r, self.camera, &self.world, &plan);
                 if matches!(self.build_settings.brush, Brush::House | Brush::MarketStall) {
-                    let h = crate::houses::layout(&self.build_settings, spot)
+                    let h = crate::houses::layout(&self.build_settings, spot, &self.world)
                         .pop()
                         .unwrap();
                     p.circle(

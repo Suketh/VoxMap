@@ -30,7 +30,7 @@ impl House {
     fn door_offset(turn: i32) -> Spot {
         [(1, 6), (-5, 1), (0, -5), (6, 0)][turn.rem_euclid(4) as usize]
     }
-    fn at(
+    pub(crate) fn at(
         center: Spot,
         turn: i32,
         slate: bool,
@@ -49,7 +49,7 @@ impl House {
             style,
         )
     }
-    fn with_kind(
+    pub(crate) fn with_kind(
         center: Spot,
         turn: i32,
         slate: bool,
@@ -205,7 +205,10 @@ impl House {
     }
 }
 
-pub fn layout(s: &Settings, p: Spot) -> Vec<House> {
+pub fn layout(s: &Settings, p: Spot, w: &World) -> Vec<House> {
+    if crate::village::applies(s) {
+        return crate::village::plan(w, s, p).houses;
+    }
     match s.brush {
         Brush::Library => vec![House {
             door: p,
@@ -279,16 +282,21 @@ impl World {
         mut plan: Plan,
         marker: Option<Village>,
     ) -> Command {
-        let mut houses = layout(s, p);
+        let mut houses = layout(s, p, self);
         if houses.is_empty() {
             return Command::Build(self.build.apply(plan), marker);
         }
-        let roads = if s.brush == Brush::Village {
+        let recipe = crate::village::applies(s).then(|| crate::village::plan(self, s, p));
+        let roads = if let Some(v) = &recipe {
+            v.street_cells.clone()
+        } else if s.brush == Brush::Village {
             building::village_roads_sized(p, s.turn, s.village_size)
         } else {
             Plan::new()
         };
-        let resolved_style = s.style.resolve(self, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
+        let resolved_style = s
+            .style
+            .resolve(self, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
         for h in &mut houses {
             h.id = self.house_id();
             h.style = resolved_style;
@@ -308,7 +316,37 @@ impl World {
             }
             self.houses.insert(h.id, h.clone());
         }
-        Command::Houses(self.build.apply(plan), vec![], houses, marker)
+        let placed = Command::Houses(self.build.apply(plan), vec![], houses, marker);
+        if s.brush != Brush::Village {
+            return placed;
+        }
+        // The street plan also becomes road lines, so the map draws the
+        // village's streets as clean bands like the roads between villages.
+        let size = if s.plain_village {
+            building::VillageSize::Small
+        } else {
+            s.village_size
+        };
+        let start = self.roads.len();
+        let lines: Vec<crate::roads::Road> = match recipe {
+            Some(v) => v.streets,
+            None => building::village_streets(p, s.turn, size)
+                .into_iter()
+                .map(|(a, b, width)| crate::roads::Road {
+                    class: crate::roads::RoadClass::for_width(width),
+                    width: width as f32,
+                    points: vec![[a.0 as f32, a.1 as f32], [b.0 as f32, b.1 as f32]],
+                    smooth: false,
+                })
+                .collect(),
+        };
+        let edits: Vec<crate::world::RoadEdit> = lines
+            .into_iter()
+            .enumerate()
+            .map(|(k, road)| (start + k, None, Some(road)))
+            .collect();
+        self.roads.extend(edits.iter().filter_map(|e| e.2.clone()));
+        Command::Batch(vec![placed, Command::Roads(Vec::new(), edits)])
     }
     /// Build both halves of the move before writing any columns, including overlapping moves.
     pub fn house_plan(
