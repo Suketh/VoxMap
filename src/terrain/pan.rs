@@ -21,6 +21,26 @@ impl PanCache {
         w: &World,
         paint: &crate::drape::Mapping,
     ) -> Mesh {
+        self.render(rect, cam, w, paint, None)
+    }
+    pub fn mesh_with_proposal(
+        &mut self,
+        rect: Rect,
+        cam: Camera,
+        w: &World,
+        plan: &crate::building::Plan,
+    ) -> Mesh {
+        let layer = super::proposal_preview::layer(rect, cam, w, plan, super::world_lod(cam, w));
+        self.render(rect, cam, w, &crate::drape::Mapping::plain(), Some(layer))
+    }
+    fn render(
+        &mut self,
+        rect: Rect,
+        cam: Camera,
+        w: &World,
+        paint: &crate::drape::Mapping,
+        proposal: Option<super::proposal_preview::Layer>,
+    ) -> Mesh {
         let projection = (cam.scale, cam.heading(), cam.blend);
         let columns = if paint.drapes() || paint.material != eframe::egui::vec2(1., 1.) {
             None
@@ -31,7 +51,7 @@ impl PanCache {
             self.columns = Columns::default();
             None
         };
-        super::render(rect, cam, w, paint, &mut self.samples, columns)
+        super::render(rect, cam, w, paint, &mut self.samples, columns, proposal)
     }
 }
 

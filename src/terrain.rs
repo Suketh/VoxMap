@@ -4,6 +4,8 @@ pub(crate) use alpine::map_rock;
 mod gable_tests;
 pub mod pan;
 pub mod preview;
+mod proposal_preview;
+pub use proposal_preview::proposal_mesh;
 
 use crate::{
     building::{self, Column, Material},
@@ -1326,8 +1328,23 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
         &crate::drape::Mapping::plain(),
         &mut pan::Samples::default(),
         None,
+        None,
     )
 }
+
+pub fn mesh_with_proposal(rect: Rect, cam: Camera, w: &World, plan: &building::Plan) -> Mesh {
+    let layer = proposal_preview::layer(rect, cam, w, plan, world_lod(cam, w));
+    render(
+        rect,
+        cam,
+        w,
+        &crate::drape::Mapping::plain(),
+        &mut pan::Samples::default(),
+        None,
+        Some(layer),
+    )
+}
+
 fn render(
     rect: Rect,
     cam: Camera,
@@ -1335,6 +1352,7 @@ fn render(
     paint: &crate::drape::Mapping,
     grid: &mut pan::Samples,
     mut columns: Option<&mut pan::Columns>,
+    mut proposal: Option<proposal_preview::Layer>,
 ) -> Mesh {
     let level = world_lod(cam, w);
     let step = pitch(level);
@@ -1400,7 +1418,7 @@ fn render(
         b
     };
     if !b.is_positive() {
-        return Mesh::default();
+        return proposal.map_or_else(Mesh::default, |layer| layer.mesh);
     }
     let world = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
     let detailed = level <= 3;
@@ -1426,14 +1444,14 @@ fn render(
     // From here on everything is in the turned frame (see `Frame`).
     let b = frame.rect(b).intersect(frame.rect(world));
     if !b.is_positive() {
-        return Mesh::default();
+        return proposal.map_or_else(Mesh::default, |layer| layer.mesh);
     }
     let x0 = (b.left() / step).floor() as i32;
     let y0 = (b.top() / step).floor() as i32;
     let x1 = (b.right() / step).ceil() as i32;
     let y1 = (b.bottom() / step).ceil() as i32;
     if x0 >= x1 || y0 >= y1 {
-        return Mesh::default();
+        return proposal.map_or_else(Mesh::default, |layer| layer.mesh);
     }
     let canopy = painted_canopy
         || detailed
@@ -1534,6 +1552,9 @@ fn render(
             });
             if o.y - ceiling * rise > rect.bottom() {
                 continue;
+            }
+            if let Some(layer) = &mut proposal {
+                layer.append_before((y, x), &mut mesh);
             }
             let cached = columns.as_deref_mut().map(|c| c.block(x, y));
             if cached.as_ref().is_some_and(|b| b.reuse(x, y, o, &mut mesh)) {
@@ -1749,6 +1770,9 @@ fn render(
                 vertex.pos += o.to_vec2();
             }
         }
+    }
+    if let Some(layer) = &mut proposal {
+        layer.append_before((i32::MAX, i32::MAX), &mut mesh);
     }
     if paint.material != vec2(1., 1.) {
         let mut next = draped.into_iter().peekable();

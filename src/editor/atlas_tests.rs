@@ -121,7 +121,118 @@ fn shoreline_request_through_the_editor_with_ollama() {
     create(&mut win, "Godkänn valda delar");
     assert!(win.labels.contains_key("Fiskeby") && win.labels.contains_key("Fiskarstuga med stig"));
     win.button("Avbryt");
+    win.type_below("Uppdrag", "Plantera ett strandbryn med vass, björk och en.");
+    create(&mut win, "Godkänn valda delar");
+    assert!(win.labels.contains_key("Silverbjörk") && win.labels.contains_key("Vindpinad en"));
+    win.button("Avbryt");
+    win.button("Markera på nytt");
+    win.select_area(shore_ui::harbor_demo_area(&win.editor.world));
+    win.type_below("Uppdrag", "Skapa ett fiskeläge med strandbryn.");
+    create(&mut win, "Godkänn valda delar");
+    assert!(
+        win.labels.contains_key("Arkitekten · hamnen")
+            && win.labels.contains_key("Naturvårdaren · strandbrynet")
+    );
+    win.button("Avbryt");
     assert_eq!(win.editor.world.build.cells(), &cells);
+}
+
+#[test]
+fn harbor_and_grove_can_be_reviewed_and_partly_approved_from_the_panel() {
+    let mut win = Window::shoreline();
+    let before = win.editor.world.build.cells().clone();
+    let houses = win.editor.world.houses.clone();
+    win.select_area(shore_ui::harbor_demo_area(&win.editor.world));
+    win.button("Fiskeläge med strandbryn");
+    let start = std::time::Instant::now();
+    while !win.labels.contains_key("Godkänn valda delar") {
+        assert!(win.labels.contains_key("Avbryt") && start.elapsed().as_secs() < 15);
+        win.frame(vec![]);
+    }
+    assert!(
+        win.labels.contains_key("Arkitekten · hamnen")
+            && win.labels.contains_key("Naturvårdaren · strandbrynet")
+    );
+    win.button("Silverbjörk");
+    assert!(win.labels.contains_key("5 av 6 delar valda"));
+    win.button("Godkänn valda delar");
+    let added: Vec<_> = win
+        .editor
+        .world
+        .houses
+        .iter()
+        .filter(|(id, _)| !houses.contains_key(id))
+        .filter_map(|(_, h)| h.preset)
+        .collect();
+    assert_eq!(added.len(), 5);
+    assert!(!added.contains(&crate::presets::Preset::SilverBirch));
+    assert_eq!(win.editor.undo.len(), 1);
+    win.editor.history(false);
+    assert_eq!(win.editor.world.houses, houses);
+    assert_eq!(win.editor.world.build.cells(), &before);
+}
+
+#[test]
+fn grove_can_be_compared_and_a_single_species_approved_from_the_panel() {
+    let mut win = Window::shoreline();
+    let before = win.editor.world.build.cells().clone();
+    let houses = win.editor.world.houses.clone();
+    win.select_bank(FishingRecipe::Landing);
+    let baseline = win.frame(vec![]);
+    let camera = win.editor.camera;
+    win.button("Planera strandbryn");
+    let start = std::time::Instant::now();
+    while !win.labels.contains_key("Godkänn valda delar") {
+        assert!(win.labels.contains_key("Avbryt") && start.elapsed().as_secs() < 15);
+        win.frame(vec![]);
+    }
+    let planned = win.frame(vec![]);
+    assert!(planned > baseline);
+    win.button("Före");
+    assert_eq!(win.frame(vec![]), baseline);
+    win.button("Med förslag");
+    assert_eq!(win.frame(vec![]), planned);
+    assert_eq!(win.editor.camera, camera);
+    assert_eq!(win.editor.world.build.cells(), &before);
+    win.button("1");
+    assert_ne!(win.editor.camera, camera);
+    assert!(win
+        .labels
+        .keys()
+        .any(|label| label.starts_with("Vassrugge · ") && label.contains("till närmaste vatten")));
+    assert!(win.editor.undo.is_empty());
+    win.button("Vindpinad en");
+    win.button("Vassrugge");
+    win.button("Godkänn valda delar");
+    assert_eq!(win.editor.undo.len(), 1);
+    assert_eq!(win.editor.world.houses.len(), houses.len() + 1);
+    let added = win.editor.world.houses.last_key_value().unwrap().1;
+    assert_eq!(added.preset, Some(crate::presets::Preset::SilverBirch));
+    win.editor.history(false);
+    assert_eq!(win.editor.world.build.cells(), &before);
+    assert_eq!(win.editor.world.houses, houses);
+}
+
+#[test]
+fn oversize_selection_keeps_the_first_corner_for_correction() {
+    let mut win = Window::shoreline();
+    win.editor.camera.scale = 7.;
+    win.editor.camera.center = [525., 384.];
+    win.frame(vec![]);
+    let click_tile = |win: &mut Window, x: f32, y: f32| {
+        win.click(
+            win.editor
+                .camera
+                .project(win.editor.canvas, x + 0.5, y + 0.5, 0.),
+        );
+    };
+    click_tile(&mut win, 495., 378.);
+    click_tile(&mut win, 560., 393.);
+    assert!(win.editor.shore.area.is_none());
+    click_tile(&mut win, 510., 393.);
+    let area = win.editor.shore.area.as_ref().unwrap();
+    assert_eq!(area.region.border[0], [495, 378]);
+    assert_eq!(area.size(), [16, 16]);
 }
 
 #[test]
@@ -230,7 +341,9 @@ impl Window {
         win
     }
     fn select_bank(&mut self, recipe: FishingRecipe) {
-        let area = recipe.demo_area(&self.editor.world);
+        self.select_area(recipe.demo_area(&self.editor.world));
+    }
+    fn select_area(&mut self, area: crate::shore::ShoreArea) {
         let [left, top] = area.region.border[0].map(|v| v as f32);
         let [right, bottom] = area.region.border[2].map(|v| v as f32);
         self.editor.camera.center = [(left + right) * 0.5, (top + bottom) * 0.5];

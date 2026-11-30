@@ -333,6 +333,23 @@ impl Column {
     }
 }
 
+/// The tallest child represents the parent. Ties follow the same quadrant order for
+/// committed construction and provisional geometry at a coarser zoom.
+pub(crate) fn representative(
+    (x, y): Spot,
+    column: impl FnMut(Spot) -> Option<Column>,
+) -> Option<Column> {
+    [
+        (2 * x, 2 * y),
+        (2 * x + 1, 2 * y),
+        (2 * x, 2 * y + 1),
+        (2 * x + 1, 2 * y + 1),
+    ]
+    .into_iter()
+    .filter_map(column)
+    .max_by_key(|c| c.top)
+}
+
 // Each level stores only occupied squares. A local change propagates once per parent.
 #[derive(Default)]
 pub struct Construction {
@@ -374,16 +391,7 @@ impl Construction {
         for n in 1..self.levels.len() {
             let mut next = HashSet::new();
             for (x, y) in parents {
-                let four = [
-                    (2 * x, 2 * y),
-                    (2 * x + 1, 2 * y),
-                    (2 * x, 2 * y + 1),
-                    (2 * x + 1, 2 * y + 1),
-                ];
-                let rep = four
-                    .iter()
-                    .filter_map(|p| self.get(n - 1, *p))
-                    .max_by_key(|c| c.top);
+                let rep = representative((x, y), |p| self.get(n - 1, p));
                 if self.get(n, (x, y)) != rep {
                     if let Some(c) = rep {
                         self.levels[n].insert((x, y), c);

@@ -32,7 +32,7 @@ async fn interpret(text: &str, size: [u32; 2], survey: Survey) -> Result<Intent,
     let payload = json!({
         "model": MODEL, "stream": false, "think": false, "keep_alive":"2m",
         "options":{"temperature":0,"seed":7,"num_ctx":2048,"num_predict":40},
-        "format":{"type":"object","properties":{"action":{"type":"string","enum":["boathouse","reed_bed","shore_stone","fishing_landing","fishing_village","unsupported"]}},
+        "format":{"type":"object","properties":{"action":{"type":"string","enum":["boathouse","reed_bed","shore_stone","fishing_landing","fishing_village","shore_grove","harbor_grove","unsupported"]}},
             "required":["action"],"additionalProperties":false},
         "messages":[
             {"role":"system","content":format!(concat!(
@@ -44,6 +44,8 @@ async fn interpret(text: &str, size: [u32; 2], survey: Survey) -> Result<Intent,
                 "En sjöbod eller ett båthus vid vattnet → boathouse.\n",
                 "En vassrugge eller en liten plantering av vass vid stranden → reed_bed.\n",
                 "En strandsten eller en liten sten vid vattnet → shore_stone.\n",
+                "Ett fiskeläge med strandbryn, eller en naturhamn med brygga och strandplantering → harbor_grove.\n",
+                "Ett strandbryn eller en strandplantering med vass, björk och en → shore_grove.\n",
                 "Ett litet fiskeläge → fishing_landing. Detta paket består av en sjöbod, en träbrygga, ",
                 "lastlådor och en vassrugge. Alla fyra delar tillsammans betyder också fishing_landing.\n",
                 "En fiskeby, eller ett fiskeläge med bostadshus och gångvägar till bryggan → fishing_village. ",

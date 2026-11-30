@@ -35,8 +35,7 @@ fn village_suggestion_rechecks_a_new_reserve_before_placing_even_its_marker() {
     assert!(editor.undo.is_empty());
 }
 
-#[test]
-fn new_world_dialog_opens_the_biome_interpretation_with_a_fresh_camera() {
+fn click_new_world_option(option: &str) -> (Editor, egui::Context) {
     let ctx = egui::Context::default();
     let mut editor = Editor::new(&ctx, Some("--borgfors".into()));
     editor.new_seed = Some(42);
@@ -69,7 +68,7 @@ fn new_world_dialog_opens_the_biome_interpretation_with_a_fresh_camera() {
             })
             .expect(name)
     };
-    let target = label("Bellaria med biomer");
+    let target = label(option);
     assert_ne!(target, label("Bellaria"));
     for pressed in [true, false] {
         frame(
@@ -86,8 +85,33 @@ fn new_world_dialog_opens_the_biome_interpretation_with_a_fresh_camera() {
         );
     }
     assert!(editor.new_seed.is_none());
+    (editor, ctx)
+}
+
+#[test]
+fn new_world_dialog_opens_the_biome_interpretation_with_a_fresh_camera() {
+    let (editor, _) = click_new_world_option("Bellaria med biomer");
     assert!(editor.world.base.imported.is_some());
     assert!(editor.tool == Tool::Pan && editor.fit);
     assert!(editor.walker.is_none() && !editor.first_person && editor.motion.is_none());
     assert!(editor.path.is_none() && editor.revision != editor.saved);
+}
+
+#[test]
+fn new_world_dialog_opens_the_agent_assignment_in_a_fresh_borgfors() {
+    let (mut editor, ctx) = click_new_world_option("Prova agentuppdrag i Borgfors");
+    assert!(editor.tool == Tool::Shore && !editor.first_person && !editor.fit);
+    assert_eq!(
+        editor.shore.area.as_ref().unwrap().region.border,
+        shore_ui::harbor_demo_area(&editor.world).region.border
+    );
+    editor.canvas = Rect::from_min_size(Pos2::ZERO, vec2(900., 650.));
+    let start = std::time::Instant::now();
+    while editor.shore.visible_plan().is_none() {
+        assert!(start.elapsed().as_secs() < 5);
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::SidePanel::left("agenttest").show(ctx, |ui| editor.shore_panel(ui));
+        });
+    }
+    assert!(editor.undo.is_empty());
 }

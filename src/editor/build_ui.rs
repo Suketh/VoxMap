@@ -489,6 +489,7 @@ impl Editor {
             Bellaria,
             Biomes,
             Example(Scene),
+            HarborGrove,
         }
         let mut choice = None;
         let mut cancel = false;
@@ -534,6 +535,13 @@ impl Editor {
                     }
                 }
             });
+            if ui
+                .button("Prova agentuppdrag i Borgfors")
+                .on_hover_text("Planera ett fiskeläge med strandbryn på en förvald strand.")
+                .clicked()
+            {
+                choice = Some(NewWorld::HarborGrove);
+            }
             if ui.button("Avbryt").clicked() {
                 cancel = true;
             }
@@ -553,6 +561,7 @@ impl Editor {
             }
             let (world, cam) = match choice {
                 NewWorld::Example(scene) => scene.build(),
+                NewWorld::HarborGrove => Scene::Borgfors.build(),
                 NewWorld::Landscape => {
                     let mut world = World::new(Base::generated(seed));
                     if self.populate_landscape {
@@ -576,11 +585,11 @@ impl Editor {
             } else {
                 None
             };
-            self.fit = !matches!(choice, NewWorld::Example(_));
-            self.tool = if matches!(choice, NewWorld::Example(Scene::Village)) {
-                Tool::Select
-            } else {
-                Tool::Pan
+            self.fit = !matches!(choice, NewWorld::Example(_) | NewWorld::HarborGrove);
+            self.tool = match choice {
+                NewWorld::Example(Scene::Village) => Tool::Select,
+                NewWorld::HarborGrove => Tool::Shore,
+                _ => Tool::Pan,
             };
             self.revision = if !matches!(choice, NewWorld::Bellaria) {
                 self.serial += 1;
@@ -591,6 +600,14 @@ impl Editor {
             self.saved = 0;
             self.status = match choice {
                 NewWorld::Example(scene) => scene.title().into(),
+                NewWorld::HarborGrove => {
+                    self.shore = shore_ui::ShorePanel::grove_demo(
+                        &self.world,
+                        crate::shore::Intent::HarborGrove,
+                        self.revision,
+                    );
+                    "Borgfors · fiskeläge med strandbryn".into()
+                }
                 NewWorld::Landscape => format!("Nytt landskap · frö {seed}"),
                 NewWorld::Bellaria => "Bellaria är redo.".into(),
                 NewWorld::Biomes => "Bellaria med biomer är redo.".into(),

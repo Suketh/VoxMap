@@ -25,11 +25,15 @@ För översikten samplar `cartography/regional.rs` tio filtrerade materialfamilj
 
 ## Strandassistentens ändringsförslag
 
-`editor/shore_ui.rs` håller markeringen, uppdraget och användarens urval. När området väljs räknar `shore/survey.rs` land, vatten och strandnära land innanför polygonen. För fritext får lokal Ollama instruktionen, områdets mått och dessa tre antal. Modellens svar väljer ett av tre enskilda objekt, ett fiskeläge, en fiskeby eller ett svar för uppdrag utanför stödet. Anropet körs på en egen tråd och kan avbrytas. **Planera fiskeläge** och **Planera fiskeby** startar respektive platssökning direkt. [Ollamas strukturerade svar](https://docs.ollama.com/capabilities/structured-outputs)
+`editor/shore_ui.rs` håller markeringen, uppdraget och användarens urval. När området väljs räknar `shore/survey.rs` land, vatten och strandnära land innanför polygonen. För fritext får lokal Ollama instruktionen, områdets mått och dessa tre antal. Modellens strukturerade svar väljer ett känt uppdrag eller anger att uppdraget saknar stöd. Anropet körs på en egen tråd och kan avbrytas. Knapparna för fiskeläge, fiskeby, strandbryn och fiskeläge med strandbryn startar samma platssökningar direkt. [Ollamas strukturerade svar](https://docs.ollama.com/capabilities/structured-outputs)
 
 `shore/fishing.rs` provar bryggfästen i fyra riktningar och placerar bod, last och vass i förhållande till landfästet. Den valda regionen avgränsar arbetet. Varje tomt kontrolleras med `building::design`, befintliga byggceller och skyddsområden. Gränskontakt räknas som skyddad mark. Bryggans spets ska nå vatten och den korta gången till boden ska vara fri. Sökningen lämnar regelbundet tillbaka kontrollen till gränssnittet.
 
 I fiskebyn har varje bostadsförslag en egen väg från dörren till bryggfästet. Förhandsvisningen slår samman de valda vägarnas byggceller så att en gemensam sträcka ritas en gång. Vid godkännande kontrollerar `shore/batch.rs` hela urvalet mot den aktuella världen före första skrivningen. Objekten får egna identiteter och vägarnas markceller kan ändras med vägpenseln eller suddas. Världen uppdaterar bygglagret en gång och ett gemensamt `Command::Houses` hamnar i historiken.
+
+`shore/naturalist.rs` prövar tre planteringslägen i olika avståndsband från vatten. `shore/cooperation.rs` tar en hamntomt från Arkitektens sökning och låter Naturvårdaren prova intilliggande mark. Växterna måste rymmas utanför hamntomterna och bryggans landgång. Planeraren kontrollerar en torr förbindelse till landfästet och kan begära nästa hamntomt. Båda sökningarna gör små arbetspass mellan bildrutorna.
+
+`editor/shore_map.rs` visar terräng och skyddsområden inom urvalet samt en numrerad punkt för varje förslag. Vid ändrat urval bygger editorn om den gemensamma planen. Voxelrenderaren väver in dess halvtransparenta material i terrängens djupordning, även när panoreringen återanvänder cachade kolumner. Förslaget stannar i editorn fram till godkännandet.
 
 ## Projektformat
 

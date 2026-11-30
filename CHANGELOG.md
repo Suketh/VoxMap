@@ -1,5 +1,10 @@
 # Ändringshistorik
 
+## Strandbrynet · utvecklingsbygge
+
+- Naturvårdaren planerar vass, silverbjörk och vindpinad en utifrån avståndet till vatten. I uppdraget **Fiskeläge med strandbryn** samordnas planteringen med Arkitektens hamn.
+- Fältkartan visar var varje föreslagen del hamnar. I kart- och voxelvyn kan du jämföra samma utsnitt före och efter och bygga de delar du väljer. [Prova uppdragen i Borgfors](USER_GUIDE.md#planera-ett-strandbryn)
+
 ## Integrationsbygget med Björns fork
 
 - Den lokala integrationsgrenen kombinerar strandassistenten och Borgfors med förstapersonsvy, kameravridning, bystilar, vägförslag och djurliv. [Björns utvecklingsgren](https://github.com/bjornkindstrom/VoxMap/tree/vidare-v0.3)

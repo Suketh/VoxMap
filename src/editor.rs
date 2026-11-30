@@ -1,3 +1,5 @@
+#[cfg(all(test, windows))]
+mod agent_visual_tests;
 #[cfg(test)]
 mod atlas_tests;
 mod atlas_ui;
@@ -8,6 +10,7 @@ mod import_ui;
 mod integration_tests;
 #[cfg(test)]
 mod pan_tests;
+mod shore_map;
 mod shore_ui;
 mod terrain_ui;
 mod views_ui;
@@ -163,6 +166,7 @@ struct CachedMesh {
     rect: Rect,
     camera: Camera,
     generation: u64,
+    proposal: Option<Arc<building::Plan>>,
     geometry: Arc<egui::Mesh>,
     pan: Option<crate::terrain::pan::PanCache>,
 }
@@ -191,7 +195,13 @@ impl Editor {
             Some("--fiskeby") => Some(crate::shore::FishingRecipe::Village),
             _ => None,
         };
-        let shore_demo = recipe.is_some() || initial_name == Some("--strandassistent");
+        let grove = match initial_name {
+            Some("--strandbryn") => Some(crate::shore::Intent::ShoreGrove),
+            Some("--naturhamn") => Some(crate::shore::Intent::HarborGrove),
+            _ => None,
+        };
+        let shore_demo =
+            grove.is_some() || recipe.is_some() || initial_name == Some("--strandassistent");
         let example = match initial_name {
             Some("--byggexempel") => Some(Scene::Village),
             Some("--kusthamn") => Some(Scene::Harbor),
@@ -265,7 +275,9 @@ impl Editor {
             show_regions: true,
             export_names: false,
             gazetteer: Default::default(),
-            shore: if let Some(recipe) = recipe {
+            shore: if let Some(intent) = grove {
+                shore_ui::ShorePanel::grove_demo(&world, intent, 0)
+            } else if let Some(recipe) = recipe {
                 shore_ui::ShorePanel::fishing_demo(&world, recipe)
             } else {
                 Default::default()
@@ -1697,10 +1709,18 @@ impl Editor {
             }
         }
         let generation = self.world.build.generation;
-        let fresh = self
-            .mesh
-            .as_ref()
-            .is_some_and(|m| m.rect == r && m.camera == self.camera && m.generation == generation);
+        let proposal = (self.camera.voxel && self.tool == Tool::Shore && !exporting)
+            .then(|| self.shore.visible_plan())
+            .flatten()
+            .cloned();
+        let fresh = self.mesh.as_ref().is_some_and(|m| {
+            let same_plan = match (&m.proposal, &proposal) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            m.rect == r && m.camera == self.camera && m.generation == generation && same_plan
+        });
         if !fresh {
             self.emitters = crate::ambient::visible_with_wildlife(
                 r,
@@ -1715,18 +1735,23 @@ impl Editor {
             } else {
                 None
             };
-            let mut geometry = if let Some(cache) = &mut pan {
-                cache.mesh(r, self.camera, &self.world)
-            } else if self.camera.voxel {
-                view::voxel_mesh(r, self.camera, &self.world)
-            } else {
-                crate::terrain::map_mesh(r, self.camera, &self.world)
+            let mut geometry = match (self.camera.voxel, &mut pan, proposal.as_deref()) {
+                (true, Some(cache), Some(plan)) => {
+                    cache.mesh_with_proposal(r, self.camera, &self.world, plan)
+                }
+                (true, Some(cache), None) => cache.mesh(r, self.camera, &self.world),
+                (true, None, Some(plan)) => {
+                    crate::terrain::mesh_with_proposal(r, self.camera, &self.world, plan)
+                }
+                (true, None, None) => view::voxel_mesh(r, self.camera, &self.world),
+                (false, _, _) => crate::terrain::map_mesh(r, self.camera, &self.world),
             };
             geometry.texture_id = self.materials.id();
             self.mesh = Some(CachedMesh {
                 rect: r,
                 camera: self.camera,
                 generation,
+                proposal,
                 geometry: Arc::new(geometry),
                 pan,
             });

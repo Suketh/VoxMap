@@ -2,6 +2,18 @@
 
 ## Prova strandassistenten
 
+### Planera ett strandbryn
+
+1. Starta `.\VoxMap.exe --strandbryn` för en förvald strand i Borgfors. På en egen karta väljer du **Agenter**, markerar två motstående hörn och klickar på **Planera strandbryn**. Låt urvalet omfatta både vattenbrynet och mark en bit inåt land.
+2. Naturvårdaren söker en plats för vass nära vattnet, silverbjörk en bit upp och vindpinad en längre från strandlinjen. På fältkartan motsvarar siffrorna raderna i listan. Klicka på en siffra för att titta närmare eller på **Visa förslaget** för att se hela urvalet.
+3. Växla mellan **Före** och **Med förslag** med samma kamera. Kryssa ur de delar du vill lämna obebyggda. **Godkänn valda delar** placerar urvalet. **Ctrl+Z** ångrar hela placeringen och **Ctrl+Y** gör om den.
+
+För att prova samarbetet på en förvald strand väljer du **Ny värld… → Prova agentuppdrag i Borgfors**. Du kan också starta `.\VoxMap.exe --naturhamn` eller välja **Fiskeläge med strandbryn** på din egen markering. Arkitekten väljer en plats för sjöbod, brygga och lastlådor. Naturvårdaren prövar sedan om vass, björk och en ryms på samma strand med fri plats vid landgången. Alla sex delar går att välja var för sig. På en trång strand kan du behöva markera en annan vik.
+
+Håll pekaren över en växt i listan för att läsa avståndet till vatten. På fältkartan visas skyddade terrängrutor med kopparfärgad skraffering. Planeraren kontrollerar även delvis skyddade tomter längs områdets gräns.
+
+Knapparna kör de inbyggda planerarna. Fritextfältet använder lokal Ollama med `qwen3.5:4b`. Prova *Skapa ett fiskeläge med strandbryn* och välj **Skapa förslag**.
+
 ### Bygg en fiskeby
 
 Öppna PowerShell i mappen där du sparade programmet och kör `.\VoxMap.exe --fiskeby` för att granska den förvalda stranden i Borgfors. På en egen karta väljer du **Agenter**, markerar en strand med byggbar mark en bit inåt land och väljer **Planera fiskeby**. Med lokal Ollama kan du också skriva *Bygg en fiskeby med bostäder och gångvägar till bryggan*.
