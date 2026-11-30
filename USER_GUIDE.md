@@ -4,7 +4,7 @@
 
 ### Bygg en fiskeby
 
-Starta med `cargo run --release --locked -- --fiskeby` för att granska den förvalda stranden i Borgfors. På en egen karta väljer du **Agenter**, markerar en strand med byggbar mark en bit inåt land och väljer **Planera fiskeby**. Med lokal Ollama kan du också skriva *Bygg en fiskeby med bostäder och gångvägar till bryggan*.
+Öppna PowerShell i mappen där du sparade programmet och kör `.\VoxMap.exe --fiskeby` för att granska den förvalda stranden i Borgfors. På en egen karta väljer du **Agenter**, markerar en strand med byggbar mark en bit inåt land och väljer **Planera fiskeby**. Med lokal Ollama kan du också skriva *Bygg en fiskeby med bostäder och gångvägar till bryggan*.
 
 Förslaget innehåller en fiskarstuga och en korsvirkesgård samt fiskelägets fyra delar. Prova att kryssa ur **Korsvirkesgård med stig**. Stigen från fiskarstugans trappa till bryggfästet ligger kvar. Välj **Godkänn valda delar** för att bygga urvalet eller **Avbryt** för att lämna stranden orörd.
 
@@ -17,7 +17,7 @@ Efter godkännandet kan du flytta husen med **Markera** och lägga om stigarna m
 3. Välj **Visa förslaget**. Bryggans ytterände ska ligga i vattnet och sjöbodens dörr ska vetta mot landfästet. Kryssa ur exempelvis **Lastlådor** och se dem försvinna ur förhandsvisningen. **Avbryt** lämnar världen som den var.
 4. Välj **Godkänn valda delar** för att bygga. **Ctrl+Z** ångrar hela placeringen och **Ctrl+Y** återställer den. Med **Markera** kan du sedan flytta eller vrida varje objekt för sig.
 
-För att prova en förvald strand i Borgfors, starta utvecklingsbygget med `cargo run --release --locked -- --fiskelage`. Det öppnar kartan med ett förslag som väntar på ditt godkännande. [Färdigt fiskeläge i Borgfors](assets/Borgfors-fiskelage.voxmap) · [Närbild från voxelvyn](assets/Borgfors-fiskelage.png)
+För att prova en förvald strand i Borgfors, kör `.\VoxMap.exe --fiskelage`. Det öppnar kartan med ett förslag som väntar på ditt godkännande. [Färdigt fiskeläge i Borgfors](assets/Borgfors-fiskelage.voxmap) · [Närbild från voxelvyn](assets/Borgfors-fiskelage.png)
 
 ### Skydda mark i atlasen
 
@@ -25,13 +25,13 @@ Välj **Atlas → Rita område → Skyddsområde**, ge området ett namn, klicka
 
 ### Placera ett enskilt objekt
 
-1. Öppna **Ny värld → Borgfors** och välj **Agenter** i vänsterpanelen. Utvecklingsbygget kan också startas direkt i detta läge med `cargo run --release --locked -- --strandassistent`.
+1. Öppna **Ny värld → Borgfors** och välj **Agenter** i vänsterpanelen. Du kan också starta direkt i detta läge med `.\VoxMap.exe --strandassistent`.
 2. Klicka på två motsatta hörn runt en strandremsa med både vatten och ledig mark. En markering får vara högst 64 × 64 terrängrutor. På en karta med namngivna atlasområden går det också att välja ett område från listan.
 3. Skriv till exempel *Placera en sjöbod nära vattnet*, *Plantera en vassrugge vid stranden* eller *Lägg en liten strandsten vid vattnet* och välj **Skapa förslag**. Assistenten använder lokal Ollama med modellen `qwen3.5:4b`. Om anslutningen saknas, starta Ollama och kontrollera modellen med `ollama list`.
 4. Den ljusgröna modellen visar placeringen. Välj **Visa förslaget** för närbild. **Godkänn placering** gör objektet redigerbart med de vanliga byggverktygen. **Avbryt** tar bort förslaget. Ett byte till ett annat verktyg avslutar också uppdraget.
 5. **Ctrl+Z** ångrar placeringen och **Ctrl+Y** gör om den. Använd **Spara som** för att behålla en egen kopia av Borgfors.
 
-Du kan även välja **Bygg → Objektbibliotek → Förlaga → Strandsten**. Tryck **R** för att vrida stenen och klicka för att placera den. En sparad värld med strandstenen kräver minst projektformat 12 och öppnas med utvecklingsbygget.
+Du kan även välja **Bygg → Objektbibliotek → Förlaga → Strandsten**. Tryck **R** för att vrida stenen och klicka för att placera den. En sparad värld med strandstenen kräver minst projektformat 12 och öppnas med VoxMap 0.3.6.
 
 Provvärlden öppnas vid sjöboden i Borgfors. Välj **Markera** och klicka på den grå stenen på stranden för att flytta eller vrida den. [Öppna provvärlden](assets/Borgfors-strandsten.voxmap) · [Se närbilden](assets/Borgfors-strandsten.png)
 

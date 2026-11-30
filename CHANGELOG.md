@@ -1,10 +1,10 @@
 # Ändringshistorik
 
-## Under utveckling efter v0.3.5-texturer
+## 0.3.6 · Fiskebyn och strandassistenten
 
 - Strandassistenten kan placera en fiskeby med sex valbara objekt. Fiskarstugan och korsvirkesgården får varsin stig till bryggfästet. Varje vald bostad tar med sig sin stig vid godkännandet. Fiskarstugan finns även i objektbiblioteket och kräver projektformat 14. [Bygg en fiskeby](USER_GUIDE.md#bygg-en-fiskeby)
 
-- Ett fiskeläge kan förhandsvisas med sjöbod, träbrygga, lastlådor och vassrugge. Varje del går att välja före godkännande, och hela bygget ångras i ett steg. **Atlas → Skyddsområde** låter användaren reservera mark för handredigering. Projekt med skyddsområden använder format 13. [Prova fiskeläget](USER_GUIDE.md#planera-ett-fiskeläge)
+- Ett fiskeläge kan förhandsvisas med sjöbod, träbrygga, lastlådor och vassrugge. Varje del går att välja före godkännande, och hela bygget ångras i ett steg. **Atlas → Skyddsområde** låter användaren reservera mark för handredigering. Skyddsområden kräver minst format 13. [Prova fiskeläget](USER_GUIDE.md#planera-ett-fiskeläge)
 
 - Strandassistenten föreslår en sjöbod, en vassrugge eller en strandsten inom en markerad strandremsa. Uppdraget tolkas med lokal Ollama. Förslaget kan granskas i båda vyerna, godkännas som ett redigerbart objekt och ångras i ett steg. [Prova strandassistenten](USER_GUIDE.md#prova-strandassistenten)
 

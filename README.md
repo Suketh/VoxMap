@@ -2,11 +2,11 @@
 
 VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in en ritad karta som PNG eller JPG, kontrollera hur landskapet tolkas och öppna det som en redigerbar voxelvärld. Kartvyn och voxelvyn använder samma terräng.
 
-**[Hämta VoxMap 0.3.5 med texturuppdateringen för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.5-texturer/VoxMap.exe)** · **[Hämta Borgfors som redigerbar värld](https://github.com/Suketh/VoxMap/releases/download/v0.3.5-texturer/Borgfors.voxmap)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Roadmap](ROADMAP.md)**
+**[Hämta VoxMap 0.3.6 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/VoxMap.exe)** · [Hämta Borgfors med fiskebyn](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/Borgfors-fiskeby.voxmap) · [Hämta Borgfors i grundutförande](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/Borgfors.voxmap) · [Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap) · [Roadmap](ROADMAP.md)
 
 ## Från kontinent till byggzoom
 
-Starta utvecklingsbygget med `cargo run --release --locked -- --fiskeby` för att granska en fiskeby i Borgfors. Du väljer vilka hus som byggs och ser hur stigarna från dörrarna når bryggfästet. För ett mindre fiskeläge kan du starta med `--fiskelage`. Båda går även att planera i panelen **Agenter**. [Bygg en fiskeby](USER_GUIDE.md#bygg-en-fiskeby) · [Närbild från Borgfors](assets/Borgfors-fiskeby.png)
+Starta `VoxMap.exe` och öppna `Borgfors-fiskeby.voxmap` med **Ctrl+O** för att utforska den färdiga byn. Vill du själv välja vilka hus och stigar som byggs, starta med `.\VoxMap.exe --fiskeby` i PowerShell. För ett mindre fiskeläge använder du `--fiskelage`. Båda går även att planera i panelen **Agenter**. [Bygg en fiskeby](USER_GUIDE.md#bygg-en-fiskeby) · [Närbild från Borgfors](assets/Borgfors-fiskeby.png)
 
 På avstånd visar kartan och voxelvyn skogar, åkrar, berg och vatten som sammanhängande ytor. När du zoomar in framträder gläntor, grödrader och stenskikt på samma platser. I byggzoom syns skiffrets överlapp, halmens riktning och fogarna mellan murstenarna. Välj **Ny värld → Borgfors**, öppna **Vyer → Gårdsgatan** och rulla ut över byn. **Tab** visar samma plats från den andra projektionen.
 
@@ -141,7 +141,7 @@ Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efte
 
 En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
 
-Texturuppdateringen av VoxMap 0.3.5 öppnar projektformat 1–11. Korsvirkesgården, bysmedjan, de nya landskapsobjekten och pilflätning använder format 11. Ett eget världsnamn, en stad eller ett namngivet område kräver format 10. Ett namnbyte på en vanlig by fungerar med tidigare format. Lokal biommålning, namngivna vyer, tornborg och valvbro kräver minst format 9. En kontinent med poler eller de äldre kustobjekten använder minst format 8. Kartor där marknadsstånd är det senaste tillägget använder format 7. **Spara som** bevarar den tidigare projektfilen.
+VoxMap 0.3.6 öppnar projektformat 1–14. Fiskarstugan kräver format 14, skyddsområden minst 13 och strandstenen minst 12. Korsvirkesgården, bysmedjan, de nya landskapsobjekten och pilflätning använder format 11. Ett eget världsnamn, en stad eller ett namngivet område kräver format 10. Ett namnbyte på en vanlig by fungerar med tidigare format. Lokal biommålning, namngivna vyer, tornborg och valvbro kräver minst format 9. En kontinent med poler eller de äldre kustobjekten använder minst format 8. Kartor där marknadsstånd är det senaste tillägget använder format 7. **Spara som** bevarar den tidigare projektfilen.
 
 ## Bygga från källkod
 
