@@ -158,12 +158,17 @@ pub fn bank_detail(
         }
         let exposed = ((bank.distance + 0.18) * 4.2).clamp(0., 1.);
         let h = 1 + (shape.sqrt() * exposed * (4. + (seed % 6) as f32)) as u8;
+        let rock = if seed & 32 == 0 {
+            Material::Granite
+        } else {
+            Material::Basalt
+        };
         let cap = if bank.distance > 0.08 && fertile {
             Material::MossRock
         } else {
-            Material::Stone
+            rock
         };
-        (h, Material::Stone, cap)
+        (h, rock, cap)
     } else {
         // Separate narrow blades are legible up close. Broader fans survive at
         // intermediate mesh pitches without a second distribution of plants.
@@ -665,7 +670,11 @@ mod tests {
                     tufts += usize::from(c.side == Material::Juniper);
                 }
                 if let Some(c) = bank_detail(&wet, None, x, y, 0.0625) {
-                    assert!(c.valid() && c.side == Material::Stone && c.top <= 4);
+                    assert!(
+                        c.valid()
+                            && matches!(c.side, Material::Granite | Material::Basalt)
+                            && c.top <= 4
+                    );
                     rocks += 1;
                 }
             }

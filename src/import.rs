@@ -1,4 +1,5 @@
 mod woodland;
+pub(crate) use woodland::stand;
 
 use crate::world::{Area, Base, Cell, Level};
 use image::{imageops::FilterType, ImageFormat, ImageReader, RgbaImage};

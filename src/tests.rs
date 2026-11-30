@@ -7,6 +7,48 @@ use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::sync::Arc;
 
 #[test]
+fn overview_materials_follow_imported_and_painted_area_coverage() {
+    use crate::{
+        import::{interpret, Source, Swatch, Terrain},
+        world::Edit,
+    };
+    let rgb = [52, 97, 74];
+    let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([52, 97, 74, 255]));
+    let base = interpret(
+        Arc::new(Source {
+            name: "Lillskogen".into(),
+            original_size: [8, 8],
+            image,
+        }),
+        vec![Swatch {
+            rgb,
+            terrain: Terrain::Forest,
+        }],
+    );
+    let mut world = World::new(base);
+    let at = |world: &World| world.levels[1].get(1, 1).biome;
+    assert_eq!(at(&world), Some(Terrain::Forest));
+
+    let cells = [18, 19, 26];
+    for (&i, expected) in cells
+        .iter()
+        .zip([Some(Terrain::Forest), None, Some(Terrain::Granite)])
+    {
+        let mut edit = Edit::from(world.base.level.cells[i]);
+        edit.biome = Some(Terrain::Granite);
+        world.set(i, Some(edit));
+        world.flush();
+        assert_eq!(at(&world), expected);
+    }
+    for i in cells {
+        world.set(i, None);
+    }
+    world.flush();
+    assert_eq!(at(&world), Some(Terrain::Forest));
+    assert_eq!(world.painted_cells, 0);
+}
+
+#[test]
 fn atlas_upgrades_a_legacy_map_and_preserves_names_and_borders_through_history() {
     use crate::atlas::{Region, RegionKind};
     let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Provkarta.voxmap");

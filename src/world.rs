@@ -35,15 +35,34 @@ impl Level {
         self.cells[y as usize * self.w + x as usize]
     }
 
-    fn reduce(&self, x: usize, y: usize, polar_ocean: bool) -> Cell {
+    fn reduce(
+        &self,
+        x: usize,
+        y: usize,
+        polar_ocean: bool,
+        source: Option<&crate::import::Imported>,
+    ) -> Cell {
         let mut weight = 0;
         let mut sum = [0u32; 3];
         let mut elev = 0;
         let mut wet = 0;
+        let mut materials = [(None, 0u32); 4];
         for dy in 0..2 {
             for dx in 0..2 {
-                let c = self.get((2 * x + dx) as i32, (2 * y + dy) as i32);
+                let (px, py) = ((2 * x + dx) as i32, (2 * y + dy) as i32);
+                let c = self.get(px, py);
                 let a = c.coverage as u32;
+                let underlying = c.biome.or_else(|| source.and_then(|m| m.at(px, py)));
+                let kind = if c.lake {
+                    Some(
+                        underlying
+                            .filter(|t| t.wet())
+                            .unwrap_or(crate::import::Terrain::Lake),
+                    )
+                } else {
+                    underlying
+                };
+                materials[2 * dy + dx] = (kind, a);
                 weight += a;
                 elev += c.height as u32 * a;
                 wet += u32::from(c.lake) * a;
@@ -72,12 +91,23 @@ impl Level {
                 ..Cell::default()
             };
         }
+        // Use one material only if it covers more than half the contributing
+        // land. Mixed parcels already have their coverage-weighted colour.
+        let biome = materials.iter().find_map(|&(kind, a)| {
+            let kind = kind.filter(|_| a != 0)?;
+            let votes: u32 = materials
+                .iter()
+                .filter(|m| m.0 == Some(kind))
+                .map(|m| m.1)
+                .sum();
+            (2 * votes > weight).then_some(kind)
+        });
         Cell {
             rgb: sum.map(|v| (v / weight) as u8),
             height: (elev / weight) as u8,
             coverage: (weight / 4) as u8,
             lake: wet * 2 > weight,
-            biome: None,
+            biome,
         }
     }
 }
@@ -387,8 +417,13 @@ impl World {
         while levels.len() < 3 || levels.last().unwrap().w.max(levels.last().unwrap().h) > 1 {
             let prev = levels.last().unwrap();
             let (w, h) = (prev.w.div_ceil(2), prev.h.div_ceil(2));
+            let source = if levels.len() == 1 {
+                base.imported.as_ref()
+            } else {
+                None
+            };
             let cells = (0..w * h)
-                .map(|i| prev.reduce(i % w, i / w, base.polar))
+                .map(|i| prev.reduce(i % w, i / w, base.polar, source))
                 .collect();
             levels.push(Level { w, h, cells });
         }
@@ -564,9 +599,14 @@ impl World {
             let (lower, upper) = self.levels.split_at_mut(n);
             let src = &lower[n - 1];
             let dst = &mut upper[0];
+            let source = if n == 1 {
+                self.base.imported.as_ref()
+            } else {
+                None
+            };
             for y in box_.y0..box_.y1 {
                 for x in box_.x0..box_.x1 {
-                    dst.cells[y * dst.w + x] = src.reduce(x, y, self.base.polar);
+                    dst.cells[y * dst.w + x] = src.reduce(x, y, self.base.polar, source);
                 }
             }
         }

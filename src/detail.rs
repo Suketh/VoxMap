@@ -23,7 +23,7 @@ impl Detail {
             for (&i, _) in world.edits.range(y * l.w + a.x0..y * l.w + a.x1) {
                 let c = l.cells[i];
                 image.pixels[(y - a.y0) * width + i % l.w - a.x0] =
-                    Color32::from_rgba_unmultiplied(c.rgb[0], c.rgb[1], c.rgb[2], c.coverage);
+                    crate::cartography::map_texel(world, c, i % l.w, y);
             }
         }
         image
@@ -51,6 +51,10 @@ impl Detail {
             return;
         }
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
+        // Bellaria's tiles resolve the same drawn map at four times the
+        // resolution. Keep the regional underpainting visible as they enter.
+        let t = ((cam.scale - 2.) / 1.5).clamp(0., 1.);
+        let opacity = (255. * t * t * (3. - 2. * t)).round() as u8;
         let mut decoded = 0;
         let mut wanted = Vec::new();
         for &(x, y, bytes) in TILES {
@@ -81,12 +85,14 @@ impl Detail {
             let tile = &self.tiles[&key];
             let exact = Rect::from_min_size(start, tile.size_vec2() * cam.scale / 4.);
             // Transparent pixels in the detailed artwork reveal the ocean, including islands' gaps.
-            p.rect_filled(exact, 0., crate::view::SEA);
-            if grid {
-                let clipped = p.with_clip_rect(exact.intersect(r));
-                crate::view::grid(&clipped, r, cam);
+            if opacity == 255 {
+                p.rect_filled(exact, 0., crate::view::SEA);
+                if grid {
+                    let clipped = p.with_clip_rect(exact.intersect(r));
+                    crate::view::grid(&clipped, r, cam);
+                }
             }
-            p.image(tile.id(), exact, uv, Color32::WHITE);
+            p.image(tile.id(), exact, uv, Color32::from_white_alpha(opacity));
         }
         self.tiles.retain(|key, _| wanted.contains(key));
         if !world.edits.is_empty() {

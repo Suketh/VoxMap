@@ -1,6 +1,11 @@
 # Ändringshistorik
 
-## 0.3.6-dev · Floddalen, Gårdsgatan och skogsbrynet
+## 0.3.5 · Texturer från kontinent till byggzoom
+
+- Kartvyn, minikartan och voxelvyn använder samma regionala materialfamiljer. Målning och ångring uppdaterar materialfördelningen genom kartans detaljnivåer. Fröbaserade höjder övergår gradvis från gräs till berg och snö.
+- I närbild följer tegel, skiffer och halm takfallet. Trä, murverk, blyinfattat glas, vegetation och vatten har egen detaljstruktur. Materialen och exempelkartan ingår i Windowsbygget. [Jämför fyra zoomnivåer i båda projektionerna](assets/Borgfors-materialskalor.jpg)
+
+### Floddalen, Gårdsgatan och skogsbrynet
 
 - **Forma mark → Bergsrygg** bygger sammanhängande kammar. Tre redigerbara ryggar i Borgfors visar hur snöhyllor, klippband, terrängskuggor och valbart dis ger djup i samma voxelvy. [Floddalen](assets/Borgfors-floddalen.png)
 - Byggzoomen återanvänder geometri under panorering och terrängprover under zoomning. I Windowsprovet ökade uppdateringstakten vid panorering på Gårdsgatan från 29 till 60 per sekund. [Provscener och mätvillkor](PERFORMANCE.md)

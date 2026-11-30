@@ -1137,18 +1137,17 @@ impl Editor {
             view::grid(p, r, self.camera);
         }
         if !self.camera.voxel {
-            view::map(p, r, self.camera, &self.world, &self.atlas);
-            if self.show_original {
-                if let Some(texture) = &self.atlas.original {
-                    let (w, h) = (self.world.base.level.w, self.world.base.level.h);
-                    let at = self.camera.project(r, 0., 0., 0.);
-                    p.image(
-                        texture.id(),
-                        Rect::from_min_size(at, vec2(w as f32, h as f32) * self.camera.scale),
-                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                        Color32::WHITE,
-                    );
-                }
+            if let Some(texture) = self.atlas.original.as_ref().filter(|_| self.show_original) {
+                let (w, h) = (self.world.base.level.w, self.world.base.level.h);
+                let at = self.camera.project(r, 0., 0., 0.);
+                p.image(
+                    texture.id(),
+                    Rect::from_min_size(at, vec2(w as f32, h as f32) * self.camera.scale),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            } else {
+                view::map(p, r, self.camera, &self.world, &self.atlas);
             }
             if self.world.base.is_bellaria() {
                 self.detail.paint(
@@ -1221,8 +1220,8 @@ impl Editor {
             p.add(egui::Shape::Mesh(
                 self.mesh.as_ref().unwrap().geometry.clone(),
             ));
+            crate::ambient::paint(p, &self.emitters, ctx.input(|i| i.time));
         }
-        crate::ambient::paint(p, &self.emitters, ctx.input(|i| i.time));
         if self.camera.voxel {
             if let Some(pass) = &self.sunlight {
                 let air = (self.atmosphere_enabled || self.sun_enabled)

@@ -5,13 +5,15 @@ VoxMap är ett lokalt Windowsprogram i Rust. Eframe äger fönstret och OpenGL-k
 ## Från penseldrag till bild
 
 1. `editor.rs` samlar pekarhändelser till ett helt drag. `terrain::pick_ground` träffar marken även när ett träd står framför den. `sculpt.rs` beräknar vikt från form, radie och hårdhet och sparar cellernas läge före draget. Utjämning läser ursprungliga grannhöjder så att ett långsamt drag inte fortplantar sig genom sin egen nya höjddata.
-2. `world.rs` håller ett oföränderligt kartunderlag, glesa ändringar, byggnader, orter och bokmärken. `World::set` markerar ändrade rutor. `flush` beräknar färger, kantzon och berörda föräldrar i upplösningspyramiden. En återställd cell kan återgå till grundkartans data.
+2. `world.rs` håller ett oföränderligt kartunderlag, glesa ändringar, byggnader, orter och bokmärken. `World::set` markerar ändrade rutor. `flush` beräknar färger, kantzon och berörda föräldrar i upplösningspyramiden. Varje förälder behåller barnens täckningsviktade färg och tar över en biom om den täcker mer än halva underlaget. Vid ångring kan den importerade materialfördelningen återställas från grundkartan.
 3. `landscape.rs` beräknar strandens lutning och grundvattnets färg mellan rutor. `import.rs` och `ambient.rs` bidrar med materialklasser, vegetation respektive synliga effekter. Målade biomer kan ersätta den importerade vegetationen på en enda plats.
 4. `terrain.rs` väljer detaljnivå och skapar synliga trianglar med en gemensam materialatlas. I byggzoom återanvänder `terrain/pan.rs` överlappande terrängprover och grupper om 16 × 16 byggceller när kameran panorerar. Byte av skala kräver nya trianglar. Terrängändringar och byggredigeringar tömmer berörda vydata. `terrain/alpine.rs` beräknar bergens sten- och snöytor före belysningen.
 5. `sunlight.rs` behandlar den färdiga voxelvyn. På landskapsavstånd använder ljuspasset en lokal höjdtextur på 160 × 160 texlar med två kanaler. Mark och överyta ger terrängskugga respektive avstånd till det synliga landskapet. Höjdtexturen återanvänds tills underlaget eller täckningen ändras.
 6. `editor/views_ui.rs` ritar världsvyn genom samma kod under PNG-exporten. Den väntar tills fönstersystemet faktiskt har lämnat tillbaka den rena bildrutan, beskär med skärmens pixeltäthet och skriver en temporär PNG som sedan ersätter målfilen.
 
 ## Underlag, byggnader och historik
+
+För översikten samplar `cartography/regional.rs` tio filtrerade materialfamiljer i världsrutor. Kartans och minikartans bilddata uppdateras från samma texlar. Voxelvyn använder materialet vid samma världskoordinater och tonar in närbildsstrukturen över en följd av zoomsteg. `materials/micro.rs` bygger närmaterialen i den gemensamma atlasen när programmet startar. [Materialens skala och riktning](ASSET_GUIDELINES.md#material-i-flera-skalor)
 
 | Ansvar | Representation | Viktig egenskap |
 | --- | --- | --- |

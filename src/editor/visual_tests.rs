@@ -1,6 +1,6 @@
 use super::*;
 use eframe::{egui::ViewportCommand, glow, App};
-use std::{path::Path, time::Instant};
+use std::{path::Path, sync::OnceLock, time::Instant};
 use winit::platform::windows::EventLoopBuilderExtWindows;
 
 #[path = "native_pan.rs"]
@@ -16,14 +16,54 @@ const STREET: &str = "Borgfors-gardsgatan.png";
 const STREET_CLEAR: &str = "Borgfors-gardsgatan-utan-dis.png";
 
 #[derive(Clone, Copy)]
+enum Framing {
+    Bookmark(&'static str),
+    // Centre every scale on the same plot by the smithy, as in the Gårdsgatan bookmark.
+    Plot { scale: f32, voxel: bool },
+    Island { voxel: bool },
+}
+impl Framing {
+    fn camera(self, editor: &Editor) -> Camera {
+        match self {
+            Self::Island { voxel } => Camera {
+                center: [128., 88.],
+                scale: 3.,
+                voxel,
+            },
+            Self::Bookmark(name) => {
+                editor
+                    .world
+                    .bookmarks
+                    .iter()
+                    .find(|b| b.name == name)
+                    .unwrap()
+                    .camera
+            }
+            Self::Plot { scale, voxel } => {
+                let point = pos2(509.7, 388.35);
+                let mut camera = Camera {
+                    center: [point.x, point.y],
+                    scale,
+                    voxel,
+                };
+                let z = editor.world.surface(point.x, point.y).0 + 0.6;
+                let frame = Rect::from_min_max(Pos2::ZERO, Pos2::ZERO);
+                camera.pin(frame, Pos2::ZERO, point, z);
+                camera
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Shot {
     file: &'static str,
-    view: &'static str,
+    view: Framing,
     sun: bool,
     haze: bool,
 }
 impl Shot {
-    const fn view(file: &'static str, view: &'static str) -> Self {
+    const fn new(file: &'static str, view: Framing) -> Self {
         Self {
             file,
             view,
@@ -31,16 +71,25 @@ impl Shot {
             haze: true,
         }
     }
+    const fn view(file: &'static str, name: &'static str) -> Self {
+        Self::new(file, Framing::Bookmark(name))
+    }
     const fn valley(file: &'static str, sun: bool, haze: bool) -> Self {
         Self {
             file,
-            view: "Floddalen",
+            view: Framing::Bookmark("Floddalen"),
             sun,
             haze,
         }
     }
+    const fn plot(file: &'static str, scale: f32, voxel: bool) -> Self {
+        Self::new(file, Framing::Plot { scale, voxel })
+    }
+    const fn island(file: &'static str, voxel: bool) -> Self {
+        Self::new(file, Framing::Island { voxel })
+    }
 }
-const SHOTS: [Shot; 10] = [
+const SHOTS: &[Shot] = &[
     Shot::view(VALLEY, "Floddalen"),
     Shot::view("Borgfors-byn.png", "Bron och byn"),
     Shot::view("Borgfors-skogen.png", "Skogsbrynet"),
@@ -54,6 +103,39 @@ const SHOTS: [Shot; 10] = [
     Shot::valley(HAZE, false, true),
     Shot::valley(NAMED, true, true),
     Shot::valley(RESTORED, true, true),
+    Shot::plot("Borgfors-karta-kontinent.png", 0.85, false),
+    Shot::plot("Borgfors-voxel-kontinent.png", 0.85, true),
+    Shot::plot("Borgfors-karta-region.png", 5.2, false),
+    Shot::plot("Borgfors-voxel-region.png", 5.2, true),
+    Shot::plot("Borgfors-karta-terrang-fore.png", 10.35, false),
+    Shot::plot("Borgfors-karta-terrang-efter.png", 10.45, false),
+    Shot::plot("Borgfors-voxel-terrang-fore.png", 10.35, true),
+    Shot::plot("Borgfors-voxel-terrang-efter.png", 10.45, true),
+    Shot::plot("Borgfors-karta-dal.png", 20., false),
+    Shot::plot("Borgfors-voxel-dal.png", 20., true),
+    Shot::plot("Borgfors-karta-bygg.png", 165., false),
+    Shot::plot("Borgfors-voxel-bygg.png", 165., true),
+    Shot::island("Biomon-kartmaterial.png", false),
+    Shot::island("Biomon-voxelmaterial.png", true),
+    Shot::island("Biomon-original.png", false),
+];
+
+const ROUTES: [(&str, Framing); 3] = [
+    (
+        "Region i kartvy",
+        Framing::Plot {
+            scale: 5.2,
+            voxel: false,
+        },
+    ),
+    (
+        "Region i voxelvy",
+        Framing::Plot {
+            scale: 5.2,
+            voxel: true,
+        },
+    ),
+    ("Floddalen", Framing::Bookmark("Floddalen")),
 ];
 
 struct Probe {
@@ -64,10 +146,11 @@ struct Probe {
     intervals: Vec<f64>,
     have_baseline: bool,
     capture_index: usize,
+    capture_density: Arc<OnceLock<f32>>,
     started: Instant,
 }
 impl Probe {
-    fn capture(&mut self, shot: Shot) {
+    fn capture(&mut self, shot: Shot, ctx: &egui::Context) {
         use crate::atlas::{Region, RegionKind};
         if shot.file == NAMED {
             self.editor
@@ -86,14 +169,16 @@ impl Probe {
                 .edit_settlement(0, "Älvhamn", true)
                 .unwrap();
         }
-        self.editor.camera = self
-            .editor
-            .world
-            .bookmarks
-            .iter()
-            .find(|b| b.name == shot.view)
-            .unwrap()
-            .camera;
+        let camera = shot.view.camera(&self.editor);
+        if matches!(shot.view, Framing::Island { .. }) && self.editor.world.base.imported.is_none()
+        {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Biomon.png");
+            let source = crate::import::read(&path).unwrap();
+            let world = World::new(crate::import::interpret(source, vec![]));
+            self.editor.replace_world(ctx, world, camera, None);
+        }
+        self.editor.camera = camera;
+        self.editor.show_original = shot.file == "Biomon-original.png";
         self.editor.sun_enabled = shot.sun;
         self.editor.atmosphere_enabled = shot.haze;
         self.editor.export_names = shot.file == NAMED;
@@ -107,20 +192,25 @@ impl App for Probe {
             return;
         }
         let now = Instant::now();
-        if self.frame < 36 {
-            if self.frame >= 4 {
+        const FRAMES: usize = 36;
+        if self.frame < ROUTES.len() * FRAMES {
+            let i = self.frame % FRAMES;
+            let (name, route) = ROUTES[self.frame / FRAMES];
+            if i >= 4 {
                 self.intervals
                     .push(now.duration_since(self.last).as_secs_f64() * 1000.);
             }
-            self.editor.camera = self.editor.world.bookmarks[0].camera;
-            self.editor.camera.center[0] +=
-                (self.frame as f32 - 17.) * 10. / self.editor.camera.scale;
-        } else if self.frame == 36 {
-            self.intervals.sort_by(f64::total_cmp);
-            let mean = self.intervals.iter().sum::<f64>() / self.intervals.len() as f64;
-            println!("Borgfors native camera, {:.0} × {:.0} pt at {:.2} px/pt: {:.1} updates/s, median {:.2} ms, p95 {:.2} ms",
-                self.editor.canvas.width(), self.editor.canvas.height(), ctx.pixels_per_point(), 1000./mean,
-                (self.intervals[15]+self.intervals[16])*0.5, self.intervals[30]);
+            self.editor.camera = route.camera(&self.editor);
+            self.editor.camera.center[0] += (i as f32 - 17.) * 10. / self.editor.camera.scale;
+            if i + 1 == FRAMES {
+                self.intervals.sort_by(f64::total_cmp);
+                let mean = self.intervals.iter().sum::<f64>() / self.intervals.len() as f64;
+                println!("{name}, {:.0} × {:.0} pt at {:.2} px/pt: {:.1} updates/s, median {:.2} ms, p95 {:.2} ms",
+                    self.editor.canvas.width(), self.editor.canvas.height(), ctx.pixels_per_point(), 1000./mean,
+                    (self.intervals[15]+self.intervals[16])*0.5, self.intervals[30]);
+                self.intervals.clear();
+            }
+        } else if self.frame == ROUTES.len() * FRAMES {
             self.editor.camera = self.editor.world.bookmarks[0].camera;
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::new(())));
         } else if !self.have_baseline {
@@ -141,13 +231,14 @@ impl App for Probe {
                 .save(&screen)
                 .unwrap();
                 self.have_baseline = true;
-                self.capture(SHOTS[0]);
+                self.capture(SHOTS[0], ctx);
             }
         } else if self.dir.join(SHOTS[self.capture_index].file).is_file() {
             self.capture_index += 1;
             if let Some(&shot) = SHOTS.get(self.capture_index) {
-                self.capture(shot);
+                self.capture(shot, ctx);
             } else {
+                self.capture_density.set(ctx.pixels_per_point()).unwrap();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
                 return;
             }
@@ -162,8 +253,8 @@ impl App for Probe {
     }
 }
 
-fn verify_exports(dir: &Path) {
-    let load = |name| image::open(dir.join(name)).unwrap().into_rgb8();
+fn verify_exports(dir: &Path, pixels_per_point: f32) {
+    let load = |name: &str| image::open(dir.join(name)).unwrap().into_rgb8();
     let changed = |a: &image::RgbImage, b: &image::RgbImage| {
         assert_eq!(a.dimensions(), b.dimensions());
         a.pixels()
@@ -228,14 +319,100 @@ fn verify_exports(dir: &Path) {
         0,
         "ren export återställs inte efter lägesbyte"
     );
+    assert_eq!(changed(&load("Borgfors-voxel-bygg.png"), &load(STREET)), 0,
+        "byggzoomens kartpunkt måste överensstämma med Gårdsgatan efter växling av skala och projektion");
+    for scale in ["kontinent", "region", "dal", "bygg"] {
+        let map = load(&format!("Borgfors-karta-{scale}.png"));
+        let voxel = load(&format!("Borgfors-voxel-{scale}.png"));
+        assert!(
+            changed(&map, &voxel) > count / 8,
+            "projektionerna sammanfaller vid {scale}"
+        );
+    }
+    for mode in ["karta", "voxel"] {
+        let lower = load(&format!("Borgfors-{mode}-terrang-fore.png"));
+        let upper = load(&format!("Borgfors-{mode}-terrang-efter.png"));
+        let shift = zoom_color_shift(&lower, &upper);
+        println!(
+            "{mode}, skala 10,35 → 10,45: {shift:.1} stegs genomsnittlig lokal färgändring av 255"
+        );
+        assert!(
+            shift < 9.0,
+            "materialens områdesfärger växlar abrupt vid byte av detaljnivå ({mode}: {shift:.1})"
+        );
+    }
+    let original = load("Biomon-original.png");
+    let interpreted = load("Biomon-kartmaterial.png");
+    assert!(changed(&interpreted, &original) > count / 8);
+    assert!(changed(&interpreted, &load("Biomon-voxelmaterial.png")) > count / 8);
+    let reference = image::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Biomon.png"))
+        .unwrap()
+        .into_rgb8();
+    // The importer uses a linear sampler. Sample opaque texel centres well
+    // inside each biome, accounting for the monitor's physical pixel density.
+    let pitch = 3. * pixels_per_point;
+    let x0 = (original.width() as f32 - pitch * reference.width() as f32) * 0.5;
+    let y0 = (original.height() as f32 - pitch * reference.height() as f32) * 0.5;
+    for (x, y) in [
+        (42, 19),
+        (56, 90),
+        (83, 46),
+        (126, 112),
+        (193, 90),
+        (97, 74),
+        (124, 54),
+        (115, 55),
+    ] {
+        let sx = (x0 + (x as f32 + 0.5) * pitch).floor() as u32;
+        let sy = (y0 + (y as f32 + 0.5) * pitch).floor() as u32;
+        let pixel = original.get_pixel(sx, sy);
+        assert!(
+            pixel
+                .0
+                .iter()
+                .zip(reference.get_pixel(x, y).0)
+                .all(|(a, b)| a.abs_diff(b) <= 3),
+            "kartbildens färg ändrades vid ({x},{y})"
+        );
+    }
+}
+
+// Compare mean colour per neighbourhood. This measures broad palette jumps across
+// a LOD boundary while permitting a one-percent movement of roof and canopy edges.
+fn zoom_color_shift(a: &image::RgbImage, b: &image::RgbImage) -> f32 {
+    assert_eq!(a.dimensions(), b.dimensions());
+    let (w, h) = a.dimensions();
+    let (bw, bh) = (w / 2 / 12, h / 2 / 8);
+    let mut total = 0;
+    for row in 0..8 {
+        for col in 0..12 {
+            let x0 = w / 4 + col * bw;
+            let y0 = h / 4 + row * bh;
+            let mut delta = [0i32; 3];
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    for (channel, (&lower, &upper)) in delta
+                        .iter_mut()
+                        .zip(a.get_pixel(x, y).0.iter().zip(&b.get_pixel(x, y).0))
+                    {
+                        *channel += i32::from(upper) - i32::from(lower);
+                    }
+                }
+            }
+            total += delta.map(i32::abs).into_iter().max().unwrap();
+        }
+    }
+    total as f32 / (96 * bw * bh) as f32
 }
 
 #[test]
-#[ignore = "Verifierar luftperspektiv, grundljus, atlas och ren PNG-export i Windowsfönstret"]
+#[ignore = "Verifierar material från kontinent till byggzoom, ljus och ren PNG-export i Windowsfönstret"]
 fn borgfors_native_exports() {
     use glow::HasContext;
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().to_owned();
+    let density = Arc::new(OnceLock::new());
+    let capture_density = Arc::clone(&density);
     let mut options = crate::options();
     options.persist_window = false;
     options.event_loop_builder = Some(Box::new(|b| {
@@ -263,11 +440,15 @@ fn borgfors_native_exports() {
                 intervals: Vec::new(),
                 have_baseline: false,
                 capture_index: 0,
+                capture_density,
             }))
         }),
     )
     .unwrap();
-    verify_exports(dir.path());
+    verify_exports(
+        dir.path(),
+        *density.get().expect("samtliga vyer ska ha exporterats"),
+    );
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/visual-check");
     std::fs::create_dir_all(&target).unwrap();
     std::fs::copy(

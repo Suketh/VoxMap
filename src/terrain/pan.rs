@@ -26,6 +26,7 @@ impl PanCache {
 #[derive(Default)]
 pub(super) struct Samples {
     level: usize,
+    canopy: u8,
     x: Range<i32>,
     y: Range<i32>,
     cells: Vec<Sample>,
@@ -36,12 +37,14 @@ impl Samples {
         &mut self,
         w: &World,
         level: usize,
+        canopy: u8,
         x: Range<i32>,
         y: Range<i32>,
     ) -> &[Sample] {
-        if self.level != level {
+        if self.level != level || self.canopy != canopy {
             *self = Self {
                 level,
+                canopy,
                 ..Default::default()
             };
         }
@@ -51,14 +54,14 @@ impl Samples {
             let mut cells = Vec::with_capacity(x.len() * y.len());
             for row in y.clone() {
                 if !self.y.contains(&row) || first == end {
-                    cells.extend(x.clone().map(|col| sample(w, level, col, row)));
+                    cells.extend(x.clone().map(|col| sample(w, level, col, row, canopy)));
                     continue;
                 }
-                cells.extend((x.start..first).map(|col| sample(w, level, col, row)));
+                cells.extend((x.start..first).map(|col| sample(w, level, col, row, canopy)));
                 let start =
                     (row - self.y.start) as usize * self.x.len() + (first - self.x.start) as usize;
                 cells.extend_from_slice(&self.cells[start..start + (end - first) as usize]);
-                cells.extend((end..x.end).map(|col| sample(w, level, col, row)));
+                cells.extend((end..x.end).map(|col| sample(w, level, col, row, canopy)));
             }
             self.x = x;
             self.y = y;

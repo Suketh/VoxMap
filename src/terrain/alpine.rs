@@ -23,7 +23,13 @@ pub(super) fn exposed(
         return None;
     }
     let slope_sq = dx * dx + dy * dy;
+    let upland =
+        sample.natural_upland && matches!(sample.kind, Some(Terrain::Plain | Terrain::Mountain));
+    if upland && (sample.z <= 30. || sample.ice) {
+        return None;
+    }
     let (face, base, green_slope) = match sample.kind {
+        _ if upland => (Surface::Granite, [151., 157., 145.], true),
         Some(Terrain::Granite | Terrain::Mountain) => (Surface::Granite, [150., 159., 157.], false),
         Some(Terrain::Basalt) => (Surface::Basalt, [103., 106., 112.], false),
         Some(Terrain::Sandstone) => (Surface::Sandstone, [184., 148., 110.], false),
@@ -36,7 +42,10 @@ pub(super) fn exposed(
         _ => return None,
     };
     let slope = slope_sq.sqrt();
-    let exposure = if green_slope {
+    let exposure = if upland {
+        let height = ((sample.z - 30.) / 28.).clamp(0., 1.);
+        height * height * (3. - 2. * height) * (0.72 + 0.28 * slope.min(1.))
+    } else if green_slope {
         ((sample.z - 15.) / 9.).clamp(0., 1.) * ((slope - 0.24) / 0.85).clamp(0., 1.)
     } else {
         ((sample.z - 18.) / 20. + 0.52 * slope).clamp(0., 1.)
@@ -63,7 +72,7 @@ pub(super) fn exposed(
         1.
     } else if face == Surface::Granite {
         // Wind-scoured cliffs expose rock below the snow on shelves and summits.
-        let line = 36. + 4.0 * shift + 2.5 * grain;
+        let line = if upland { 54. } else { 36. } + 4.0 * shift + 2.5 * grain;
         ((sample.z - line) / 12. - 0.36 * slope + 0.15 * (dy - dx).clamp(-1., 1.)).clamp(0., 1.)
     } else {
         0.
@@ -82,6 +91,54 @@ pub(super) fn exposed(
         top_rgb: snow_tint(snow),
         exposure,
     })
+}
+
+/// Orthographic relief uses the same exposed stone and snow as the voxel view.
+/// Recover the stone's albedo before applying one directional hillshade.
+pub(crate) fn map_rock(
+    world: &crate::world::World,
+    kind: Option<Terrain>,
+    rgb: [u8; 3],
+    pos: Pos2,
+    height: f32,
+) -> Option<(Surface, [u8; 3])> {
+    let (x, y) = (pos.x.floor() as i32, pos.y.floor() as i32);
+    let upland = world.base.seed.is_some()
+        && height > 30.
+        && world.cell(x, y).biome.is_none()
+        && matches!(kind, Some(Terrain::Plain | Terrain::Mountain));
+    if !upland
+        && !matches!(
+            kind,
+            Some(Terrain::Mountain | Terrain::Granite | Terrain::Basalt | Terrain::Sandstone)
+        )
+    {
+        return None;
+    }
+    let s = Sample {
+        kind,
+        rgb,
+        z: height,
+        natural_upland: upland,
+        ..Default::default()
+    };
+    let elevation = |x, y| {
+        let c = world.cell(x, y);
+        if c.land() {
+            f32::from(c.height)
+        } else {
+            height
+        }
+    };
+    let dx = (elevation(x + 1, y) - elevation(x - 1, y)) * 0.125;
+    let dy = (elevation(x, y + 1) - elevation(x, y - 1)) * 0.125;
+    let rock = exposed(s, s.ground_skin(true), pos, dx, dy)?;
+    let sun = (0.75 + 0.60 * dx - 0.33 * dy) / (1. + dx * dx + dy * dy).sqrt();
+    let light = 0.78 + 0.32 * sun.clamp(-0.28, 1.);
+    Some((
+        rock.top,
+        rock.top_rgb.map(|v| (f32::from(v) * light).round() as u8),
+    ))
 }
 
 #[cfg(test)]

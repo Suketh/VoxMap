@@ -88,6 +88,26 @@ impl App for NativePan {
 #[ignore = "Mäter bildintervall i Windowsfönstret medan två täta byggvyer panoreras och zoomas"]
 fn build_zoom_native_routes() {
     use glow::HasContext;
+    // winit permits one event loop per process. Keep the monitoring window
+    // independent of the export window when running the whole test suite.
+    const CHILD: &str = "VOXMAP_NATIVE_PAN_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "editor::visual_tests::native_pan::build_zoom_native_routes",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "Byggzoomens provfönster avslutades med {status}"
+        );
+        return;
+    }
     let completed = Arc::new(AtomicBool::new(false));
     let done = Arc::clone(&completed);
     let mut options = crate::options();

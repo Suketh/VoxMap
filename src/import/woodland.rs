@@ -1,15 +1,20 @@
 use super::Terrain;
 use crate::building::{noise, Column, Material, FOLLOW};
 
-// Use staggered stands with small elliptical clearings. Evaluate at the terrain
-// cell, so every voxel of a tree agrees on its species and neighbours at any LOD.
-pub(super) fn tree(kind: Terrain, gx: i32, gy: i32, dx: f32, dy: f32, seed: u32) -> Option<Column> {
+// The map uses the same openings between stands as the individual tree models.
+pub(crate) fn stand(gx: i32, gy: i32) -> (u32, f32) {
     let row = gy.div_euclid(6);
     let stagger = gx + (row & 1) * 3;
     let stand = noise(stagger.div_euclid(8), row);
     let cx = stagger.rem_euclid(8) as f32 - (2. + (stand & 3) as f32 * 1.12);
     let cy = gy.rem_euclid(6) as f32 - (1.25 + ((stand >> 2) & 3) as f32 * 0.92);
     let glade = cx * cx * 0.34 + cy * cy * 0.65;
+    (stand, glade)
+}
+
+// Evaluate at the terrain cell so every voxel agrees on its species and neighbours.
+pub(super) fn tree(kind: Terrain, gx: i32, gy: i32, dx: f32, dy: f32, seed: u32) -> Option<Column> {
+    let (stand, glade) = stand(gx, gy);
     if kind != Terrain::Tree && (glade < 0.72 || seed.is_multiple_of(13)) {
         return None;
     }

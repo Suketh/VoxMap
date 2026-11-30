@@ -10,6 +10,12 @@ En förlaga ska gå att hitta, förhandsvisa, placera, markera och flytta på an
 - Ge objektet en tydlig silhuett först. I Borgfors visar ljus kalksten och skiffer borgen, tegel och trä binder samman byhusen och tunnornas mörka band skiljer dem från lådorna. Bedöm också objektet med solljus avstängt.
 - Använd materialpaletten och dess gemensamma atlas. Atlasen har 5 × 8 platser om 256 × 256 pixlar med 8 pixlars marginal på varje sida. Prova texturens kantsöm, upprepning och detaljläsbarhet i flera zoomlägen. [Materialkod](src/materials.rs)
 
+## Material i flera skalor
+
+Terrängmaterial har en regional struktur i världsrutor och en lokal textur i byggskala. Den regionala variationen filtreras över ytan som varje prov täcker. Kartvy och voxelvy hämtar den från samma koordinater. Ett riktningsbundet material behöver en tydlig riktning i båda skalorna. Åkern är ett exempel där stråk i kartan övergår i modellerade rader.
+
+Skiffer, tegel, halm, trä och murverk får sin lokala struktur när atlasen byggs. För riktade ytor måste fogar och överlapp fortsätta över plattgränser och byggceller. Kontrollera takfallet i två vridningar, fogarnas storlek mot en dörr och materialet under en sammanhängande zoomrörelse. [Regionalt material](src/cartography/regional.rs) · [Mikromaterial](src/materials/micro.rs)
+
 ## Lägg till en inbyggd förlaga
 
 1. Beskriv namn, kategori, fotavtryck och pivot i `presets.rs`. Namn och kategori används av sökningen i biblioteket. Bygg formen i samma lokala koordinatsystem för alla riktningar.

@@ -2,7 +2,23 @@
 
 Mätningarna nedan gjordes lokalt på Windows 11 Home, bygge 26300, med Intel Core Ultra 9 285K, 63,4 GiB systemminne rapporterat av Windows och GeForce RTX 4090. OpenGL rapporterade NVIDIA GeForce RTX 4090/PCIe/SSE2. Rustprogrammet byggdes i releaseprofil med den låsta beroendefilen och MSVC för x86-64.
 
-## Byggzoom i Windowseditorn, 0.3.6-dev
+## Texturuppdateringen av 0.3.5
+
+Ett Windowsprov följer en tomt på Gårdsgatan vid skalorna 0,85, 5,2, 20 och 165 i både kartvy och voxelvy. Två extra exporter vid 10,35 och 10,45 ligger på varsin sida om bytet av detaljnivå. Provet jämför medelfärgen i 12 × 8 fält i bildens centrala hälft och tar den största ändringen bland färgkanalerna i varje fält. Jämfört med `1670f1e` sjönk ändringen från 17,8 till 1,7 av 255 i kartvyn och från 12,3 till 3,1 i voxelvyn. [Exportsvitens fyra skalor](assets/Borgfors-materialskalor.jpg)
+
+| Kamerarörelse i Windows | Före, uppdateringar/s | Texturuppdatering, uppdateringar/s |
+| --- | ---: | ---: |
+| Region, kartvy, 1 068 × 700 | 59,9 | 60,0 |
+| Region, voxelvy, 1 068 × 700 | 60,0 | 60,0 |
+| Floddalen, panorering, 1 068 × 700 | 37,6 | 35,9 |
+| Gårdsgatan, panorering, 1 920 × 860 | 60,0 | 60,0 |
+| Gårdsgatan, zoom, 1 920 × 860 | 59,0 | 58,7 |
+| Lindeby, panorering, 1 920 × 860 | 56,1 | 54,1 |
+| Lindeby, zoom, 1 920 × 860 | 32,7 | 31,7 |
+
+Byggrutterna använder samma sparade Borgfors eller samma Lindeby-recept. Före-värdena för byggzoom är medianen av tre körningar, efter-värdena kommer från slutprovet. Regionerna och Floddalen mättes i en körning per version. För att begränsa mängden geometri i byggzoom utelämnas markytor helt täckta av slutna byggkolumner. Med de nya materialen gav Gårdsgatan 154 104 trianglar i CPU-provet jämfört med tidigare 163 964, och Lindeby gick från 296 239 till 288 637. Atlasen för närmaterial är fortfarande 1 280 × 2 048 pixlar. De filtrerade regionala tonerna använder cirka 853 KiB delat CPU-minne. Integrerad grafik har ännu inte mätts.
+
+## Byggzoom före texturuppdateringen, 0.3.6-dev
 
 Samma sparade Borgfors från `b56c46c` öppnades före och efter ändringen. Lindeby genererades med samma scenrecept. Provet flyttar kameran i den vanliga OpenGL-editorn med en världsyta på 1 920 × 860 pixlar och mäter 36 intervall per kamerarörelse efter uppvärmning. Gårdsgatan börjar i skala 165 och Lindeby i 98. Varje zoomrutt går in och ut under förflyttning.
 

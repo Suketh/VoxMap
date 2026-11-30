@@ -1,4 +1,5 @@
 mod alpine;
+pub(crate) use alpine::map_rock;
 #[cfg(test)]
 mod gable_tests;
 pub mod pan;
@@ -33,6 +34,7 @@ fn pitch(level: usize) -> f32 {
 #[derive(Clone, Copy, Default)]
 struct Sample {
     ice: bool,
+    natural_upland: bool,
     natural_outcrop: bool,
     kind: Option<crate::import::Terrain>,
     sediment: Option<Surface>,
@@ -42,7 +44,11 @@ struct Sample {
     rgb: [u8; 3],
     object: Option<Column>,
 }
-fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
+fn canopy_detail(cam: Camera) -> u8 {
+    let t = ((cam.scale - 10.4) / 7.).clamp(0., 1.);
+    (255. * t * t * (3. - 2. * t)).round() as u8
+}
+fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
     let step = pitch(level);
     let (px, py) = ((x as f32 + 0.5) * step, (y as f32 + 0.5) * step);
     let c = if level < 4 {
@@ -77,10 +83,16 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
                 .then_some(crate::import::Terrain::Lake)
         })
         .or_else(|| {
-            w.base
-                .imported
-                .as_ref()
-                .and_then(|m| m.at(px.floor() as i32, py.floor() as i32))
+            // A mixed overview cell carries its blended albedo. Sampling a
+            // single imported pixel here would enlarge it across the region.
+            if level <= 4 || !c.land() {
+                w.base
+                    .imported
+                    .as_ref()
+                    .and_then(|m| m.at(px.floor() as i32, py.floor() as i32))
+            } else {
+                None
+            }
         });
     let polar_sea = w.base.polar
         && !c.land()
@@ -115,7 +127,31 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
                 return None;
             }
         }
-        let object = crate::import::vegetation(kind?, px, py, step)?;
+        let kind = kind?;
+        let mut object = crate::import::vegetation(kind, px, py, step)?;
+        // A full terrain cell is wider than a crown. The regional tone carries
+        // forest coverage until individual trees can occupy their subcells.
+        if canopy < 255
+            && matches!(
+                kind,
+                crate::import::Terrain::Forest
+                    | crate::import::Terrain::Tree
+                    | crate::import::Terrain::Taiga
+                    | crate::import::Terrain::Jungle
+            )
+        {
+            let rank = (building::noise(px.floor() as i32, py.floor() as i32) >> 25) as u8;
+            if canopy <= rank {
+                return None;
+            }
+            let growth = ((canopy - rank) as f32 / 100.).min(1.);
+            object.top = (f32::from(object.top) * growth).round() as u8;
+            object.bottom = (f32::from(object.bottom) * growth).round() as u8;
+            object.eave = (f32::from(object.eave) * growth).round() as u8;
+            if object.top <= object.bottom {
+                return None;
+            }
+        }
         // A stamp over a trunk also removes its hanging branches. Leave nearby
         // trees intact when only a path or a prop at the cell edge was placed.
         if matches!(object.side, Material::Timber | Material::BirchBark)
@@ -132,6 +168,7 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     });
     let over_water = !c.land() && object.is_some();
     Sample {
+        natural_upland: w.base.seed.is_some() && kind.is_none() && c.land() && !c.lake,
         natural_outcrop: built.is_none()
             && object.is_some_and(|c| {
                 matches!(
@@ -148,13 +185,8 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
             kind
         } else if polar_sea {
             Some(crate::import::Terrain::Sea)
-        } else if w.base.polar
-            && c.land()
-            && !c.lake
-            && c.height <= 4
-            && c.rgb[0] > c.rgb[2].saturating_add(35)
-        {
-            Some(crate::import::Terrain::Beach)
+        } else if kind.is_none() && c.land() && !c.lake && w.base.seed.is_some() {
+            Some(crate::cartography::generated_kind(c.rgb, c.height))
         } else {
             kind
         },
@@ -196,6 +228,9 @@ impl Sample {
             return skin;
         }
         if let Some(kind) = self.kind {
+            if self.natural_upland && kind == Terrain::Mountain {
+                return Surface::Meadow;
+            }
             if kind == Terrain::Mountain && b >= r && r > 178 {
                 return Surface::Snow;
             }
@@ -271,10 +306,11 @@ fn attenuate(ink: Color32, occlusion: f32) -> Color32 {
         return ink;
     }
     let factor = 1. - occlusion;
-    Color32::from_rgb(
+    Color32::from_rgba_premultiplied(
         (ink.r() as f32 * factor).round() as u8,
         (ink.g() as f32 * factor).round() as u8,
         (ink.b() as f32 * factor).round() as u8,
+        ink.a(),
     )
 }
 fn pitched(c: Column, l: usize) -> bool {
@@ -327,7 +363,7 @@ pub fn height(cam: Camera, p: Pos2, w: &World) -> f32 {
     let l = world_lod(cam, w);
     let d = pitch(l);
     let (x, y) = ((p.x / d).floor() as i32, (p.y / d).floor() as i32);
-    let s = sample(w, l, x, y);
+    let s = sample(w, l, x, y, canopy_detail(cam));
     if let Some(c) = s.object.filter(|&c| pitched(c, l)) {
         return s.z.max(interpolate(
             roof_profile(c, x, y, |i, j| w.build.get(l, (i, j))),
@@ -350,6 +386,7 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
     }
     let l = world_lod(cam, w);
     let size = pitch(l);
+    let canopy = canopy_detail(cam);
     let dir = vec2(0.4226183, 0.9063078) * cam.relief() / 0.68;
     let mut z = CEILING;
     let start = ground + dir * z;
@@ -361,7 +398,7 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
         let zx = (x as f32 * size - ground.x) / dir.x;
         let zy = (y as f32 * size - ground.y) / dir.y;
         let next = zx.max(zy).max(0.);
-        let mut s = sample(w, l, x, y);
+        let mut s = sample(w, l, x, y, canopy);
         if !objects {
             s.object = None;
         }
@@ -426,6 +463,7 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
     (ground, 0.)
 }
 pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
+    let canopy = canopy_detail(cam);
     let l = lod(cam);
     let base_ground = !w.base.is_bellaria() && l <= 3;
     let painted_ground = l <= 3 && w.painted_cells > 0;
@@ -433,6 +471,10 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
         return Mesh::default();
     }
     let d = pitch(l);
+    // The regional map stays underneath. Let the first resolved canopy and
+    // soil texels appear continuously as each terrain cell grows on screen.
+    let t = ((cam.scale - 10.4) / 9.).clamp(0., 1.);
+    let detail_alpha = t * t * (3. - 2. * t);
     let lo = cam.plane(r, r.left_top(), 0.);
     let hi = cam.plane(r, r.right_bottom(), 0.);
     let mut mesh = Mesh::default();
@@ -444,7 +486,7 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
         {
             let ground = base_ground
                 || (painted_ground && w.cell(x >> (4 - l), y >> (4 - l)).biome.is_some());
-            let surface = ground.then(|| sample(w, l, x, y));
+            let surface = ground.then(|| sample(w, l, x, y, canopy));
             let object = surface.map_or_else(|| w.build.get(l, (x, y)), |s| s.object);
             if object.is_none() && !ground {
                 continue;
@@ -517,9 +559,28 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
                     continue;
                 }
                 let shade = 1.07 * shadow(0.);
-                (s.ground_skin(true), s.rgb, shade, false)
+                let kind = s.kind;
+                let center = world + vec2(d * 0.5, d * 0.5);
+                let (skin, base) = if s.lake || s.ice || s.sediment.is_some() {
+                    (s.ground_skin(true), s.rgb)
+                } else {
+                    map_rock(w, kind, s.rgb, center, s.z).unwrap_or((s.ground_skin(true), s.rgb))
+                };
+                let rgb =
+                    crate::cartography::regional_rgb(kind, s.ice, base, center.x, center.y, d);
+                (skin, rgb, shade, false)
             };
-            prism.top([0.; 4], Finish::new(skin, rgb, light), swap);
+            let mut finish = Finish::new(skin, rgb, light);
+            if ground
+                && (detail_alpha < 1. || w.base.imported.is_some())
+                && (object.is_none() || w.build.get(l, (x, y)).is_none())
+            {
+                let coverage = w.base.imported.as_ref().map_or(1., |m| {
+                    f32::from(m.source.image.get_pixel(world.x as u32, world.y as u32).0[3]) / 255.
+                });
+                finish.ink = finish.ink.gamma_multiply(detail_alpha * coverage);
+            }
+            prism.top([0.; 4], finish, swap);
         }
     }
     mesh
@@ -605,6 +666,21 @@ impl Finish {
             ink: skin.light(rgb, light),
         }
     }
+
+    // At regional scale each footprint gets its area colour. Introduce
+    // filtered local detail over that colour as a continuous zoom gesture.
+    fn terrain(skin: Surface, rgb: [u8; 3], light: f32, detail: f32, mut draw: impl FnMut(Self)) {
+        if detail < 1. {
+            draw(Self::new(Surface::Plain, rgb, light));
+        }
+        if detail > 0. {
+            let mut finish = Self::new(skin, rgb, light);
+            if detail < 1. {
+                finish.ink = finish.ink.gamma_multiply(detail);
+            }
+            draw(finish);
+        }
+    }
 }
 fn textured(mesh: &mut Mesh, points: [Pos2; 4], uv: [Pos2; 4], color: Color32) {
     textured_corners(mesh, points, uv, [color; 4]);
@@ -655,21 +731,42 @@ impl Prism<'_> {
         self.lit_top(z, finish, swap, [0.; 4]);
     }
     fn lit_top(&mut self, z: [f32; 4], finish: Finish, swap: bool, contact: [f32; 4]) {
-        let skin = finish.skin;
-        let uv = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)].map(|(x, y)| {
-            let u = (self.world.x + x * self.step) / skin.period();
-            let v = (self.world.y + y * self.step) / skin.period();
-            if swap {
-                skin.uv(v, u)
-            } else {
-                skin.uv(u, v)
+        self.colored_top(
+            z,
+            finish.skin,
+            swap,
+            contact.map(|amount| attenuate(finish.ink, amount)),
+        );
+    }
+    fn colored_top(&mut self, z: [f32; 4], skin: Surface, swap: bool, colors: [Color32; 4]) {
+        let span = |start| [start / skin.period(), (start + self.step) / skin.period()];
+        let x = span(self.world.x);
+        let y = span(self.world.y);
+        // Use the actual roof plane, including the slope where two gables
+        // meet. Across a flat patch keep the object's fallback orientation.
+        let across = (z[1] - z[0]) + (z[2] - z[3]);
+        let along = (z[3] - z[0]) + (z[2] - z[1]);
+        let swap = if skin.runs_down_roof() && (across.abs() - along.abs()).abs() > 0.001 {
+            across.abs() > along.abs()
+        } else {
+            swap
+        };
+        let (u, mut v) = if swap { (y, x) } else { (x, y) };
+        if skin.runs_down_roof() {
+            let rise = if swap { across } else { along };
+            if rise > 0. {
+                v = v.map(|t| -t);
             }
-        });
+        }
+        let mut uv = skin.quad_uv(u, v);
+        if swap {
+            uv.swap(1, 3);
+        }
         textured_corners(
             self.mesh,
             std::array::from_fn(|i| self.base[i] - vec2(0., z[i] * self.rise)),
             uv,
-            contact.map(|amount| attenuate(finish.ink, amount)),
+            colors,
         );
     }
     fn face(
@@ -720,12 +817,7 @@ impl Prism<'_> {
             }
             let hi = vec2(0., next * self.rise);
             let lo = vec2(0., z * self.rise);
-            let uv = [
-                skin.uv(u, -next / period),
-                skin.uv(v, -next / period),
-                skin.uv(v, -z / period),
-                skin.uv(u, -z / period),
-            ];
+            let uv = skin.quad_uv([u, v], [-next / period, -z / period]);
             let points = [a - hi, b - hi, b - lo, a - lo];
             if let Some((floor, ceiling)) = contact {
                 let at = |h: f32| {
@@ -800,16 +892,16 @@ impl Prism<'_> {
         let heights = near.map(height);
         let dx = (heights[0] - heights[2]) * 0.125 / self.step;
         let dy = (heights[1] - heights[3]) * 0.125 / self.step;
-        let light = if leafy || roof {
+        let diffuse = |dx: f32, dy: f32| {
             0.68 + 0.56
                 * ((0.72 + 0.61 * dx - 0.35 * dy) / (1. + dx * dx + dy * dy).sqrt())
                     .clamp(-0.24, 1.)
-        } else {
-            1.14
         };
         let detailed = self.detailed;
         let skin = |m| {
-            if detailed {
+            if detailed && leafy && m == Material::Timber {
+                Surface::Bark
+            } else if detailed {
                 Surface::for_material(m)
             } else {
                 Surface::Plain
@@ -914,30 +1006,48 @@ impl Prism<'_> {
                         let za = z[a].clamp(lo, ceiling);
                         let zb = z[b].clamp(lo, ceiling);
                         let point = |i: usize, h: f32| self.base[i] - vec2(0., h * self.rise);
-                        let uv = [Surface::Plain.uv(0., 0.); 4];
+                        // These spans have unequal corner heights. Map the
+                        // wall grain up from the eave even in triangular ends.
+                        let ends = if edge == 0 {
+                            [self.world.y, self.world.y + self.step]
+                        } else {
+                            [self.world.x + self.step, self.world.x]
+                        };
+                        let panel_uv = |mat, za, zb, low_b, low_a| {
+                            let panel = skin(mat);
+                            let period = panel.period();
+                            let uv = |i: usize, z| {
+                                panel.uv(ends[i] / period, (eave - z) / (4. * period))
+                            };
+                            [uv(0, za), uv(1, zb), uv(1, low_b), uv(0, low_a)]
+                        };
                         if cloth {
                             textured(
                                 self.mesh,
                                 [point(a, za), point(b, zb), point(b, lo), point(a, lo)],
-                                uv,
-                                Surface::Plain.light(c.cap.rgb(), gain),
+                                panel_uv(c.cap, za, zb, lo, lo),
+                                skin(c.cap).light(c.cap.rgb(), gain),
                             );
                             continue;
                         }
-                        let timber = Surface::Plain.light(Material::Timber.rgb(), gain * 0.82);
+                        let timber =
+                            skin(Material::Timber).light(Material::Timber.rgb(), gain * 0.82);
                         let ba = (z[a] - 0.15).clamp(lo, za);
                         let bb = (z[b] - 0.15).clamp(lo, zb);
                         let along = if edge == 0 { at.1 } else { at.0 };
-                        let wall = if along.rem_euclid(5) == 0 {
-                            timber
+                        let (mat, wall) = if along.rem_euclid(5) == 0 {
+                            (Material::Timber, timber)
                         } else {
-                            Surface::Plain.light(Material::Plaster.rgb(), gain * 0.89)
+                            (
+                                Material::Plaster,
+                                skin(Material::Plaster).light(Material::Plaster.rgb(), gain * 0.89),
+                            )
                         };
                         if ba.max(bb) > lo {
                             textured(
                                 self.mesh,
                                 [point(a, ba), point(b, bb), point(b, lo), point(a, lo)],
-                                uv,
+                                panel_uv(mat, ba, bb, lo, lo),
                                 wall,
                             );
                         }
@@ -945,7 +1055,7 @@ impl Prism<'_> {
                             textured(
                                 self.mesh,
                                 [point(a, za), point(b, zb), point(b, bb), point(a, ba)],
-                                uv,
+                                panel_uv(Material::Timber, za, zb, bb, ba),
                                 timber,
                             );
                         }
@@ -958,6 +1068,25 @@ impl Prism<'_> {
         let swap = roof
             && (heights[0] - top).abs().max((heights[2] - top).abs())
                 > (heights[1] - top).abs().max((heights[3] - top).abs());
+        let cap = skin(c.cap);
+        if let Some(z) = profile.filter(|_| cap.runs_down_roof()) {
+            // A roof corner averages the four meeting column tops. Combining
+            // that mean with each adjacent pair gives a shared corner slope,
+            // including across the valley between two intersecting gables.
+            let [east, south, west, north] = heights;
+            let scale = 0.25 / self.step;
+            let slopes = [
+                (top + north - 2. * z[0], top + west - 2. * z[0]),
+                (2. * z[1] - top - north, top + east - 2. * z[1]),
+                (2. * z[2] - top - south, 2. * z[2] - top - east),
+                (top + south - 2. * z[3], 2. * z[3] - top - west),
+            ];
+            let colors =
+                slopes.map(|(x, y)| cap.light(c.cap.rgb(), diffuse(x * scale, y * scale) * shadow));
+            self.colored_top(z, cap, swap, colors);
+            return;
+        }
+        let light = if leafy || roof { diffuse(dx, dy) } else { 1.14 };
         self.lit_top(
             profile.unwrap_or([top; 4]),
             Finish::new(skin(c.cap), c.cap.rgb(), light * grain * shadow),
@@ -1066,6 +1195,8 @@ fn render(
         return Mesh::default();
     }
     let detailed = level <= 3;
+    let blend = ((cam.scale - 10.4) / 8.).clamp(0., 1.);
+    let material_detail = blend * blend * (3. - 2. * blend);
     // Query the sparse 4-terrain-cell overview before allocating a shadow halo.
     let cast = detailed && !w.build.cells().is_empty() && {
         let block = 1i32 << (6 - level);
@@ -1109,7 +1240,13 @@ fn render(
         1
     };
     let stride = (x1 - x0 + reach_x + 1) as usize;
-    let samples = grid.fetch(w, level, x0 - reach_x..x1 + 1, y0 - 1..y1 + reach_y);
+    let samples = grid.fetch(
+        w,
+        level,
+        canopy_detail(cam),
+        x0 - reach_x..x1 + 1,
+        y0 - 1..y1 + reach_y,
+    );
     if let Some(columns) = columns.as_deref_mut() {
         columns.begin(x0..x1, y0..y1, cast, canopy);
     }
@@ -1241,26 +1378,49 @@ fn render(
             let dy = (neighbors[1].z - neighbors[3].z) * 0.125 / step;
             let sun =
                 ((0.75 + 0.6 * dx - 0.33 * dy) / (1. + dx * dx + dy * dy).sqrt()).clamp(-0.28, 1.);
-            let shade = (0.75 + sun * 0.39) * shadow(s.z);
-            let skin = s.ground_skin(detailed);
-            let rock = alpine::exposed(s, skin, prism.world, dx, dy);
-            let (ground_skin, rgb, side_skin, side_rgb, face_contrast) =
-                rock.as_ref()
-                    .map_or((skin, s.rgb, skin, s.rgb, 1.), |rock| {
-                        (
-                            rock.top,
-                            rock.top_rgb,
-                            rock.face,
-                            rock.face_rgb,
-                            1. - 0.78 * rock.exposure,
-                        )
-                    });
-            prism.lit_top(
-                [s.z; 4],
-                Finish::new(ground_skin, rgb, shade),
-                false,
-                ground_contact,
-            );
+            // A closed column covers its entire ground quad. A raised deck
+            // or an eave above a cut in the terrain can still reveal the floor.
+            let ground_visible = level != 0
+                || s.object.is_none_or(|c| {
+                    let [bottom, eave, top] = c.heights(s.z);
+                    let cover = if pitched(c, level) { eave } else { top };
+                    (c.bottom != 0 && bottom > s.z) || cover <= s.z
+                });
+            let shade = if ground_visible
+                || s.natural_outcrop
+                || s.z > neighbors[0].z.min(neighbors[1].z)
+            {
+                (0.75 + sun * 0.39) * shadow(s.z)
+            } else {
+                1.
+            };
+            let skin = s.ground_skin(true);
+            let center = prism.world + vec2(step * 0.5, step * 0.5);
+            let rock = alpine::exposed(s, skin, center, dx, dy);
+            let (ground_skin, albedo, side_skin, side_albedo, face_contrast) = rock
+                .as_ref()
+                .map_or((skin, s.rgb, skin, s.rgb, 1.), |rock| {
+                    (
+                        rock.top,
+                        rock.top_rgb,
+                        rock.face,
+                        rock.face_rgb,
+                        1. - 0.78 * rock.exposure,
+                    )
+                });
+            let rgb =
+                crate::cartography::regional_rgb(s.kind, s.ice, albedo, center.x, center.y, step);
+            // Apply the same regional variation to risers without looking up
+            // the terrain pattern a second time. Snow on a shelf keeps its own albedo.
+            let side_rgb = std::array::from_fn(|i| {
+                (i16::from(side_albedo[i]) + i16::from(rgb[i]) - i16::from(albedo[i])).clamp(0, 255)
+                    as u8
+            });
+            if ground_visible {
+                Finish::terrain(ground_skin, rgb, shade, material_detail, |finish| {
+                    prism.lit_top([s.z; 4], finish, false, ground_contact);
+                });
+            }
             // Riverbed silt follows the bank's slope. Keep individual voxel
             // risers softer here while retaining pronounced faces on bare rock.
             let ledge_contrast = if s.sediment.is_some() {
@@ -1269,14 +1429,19 @@ fn render(
                 face_contrast
             };
             for (edge, n) in neighbors[..2].iter().enumerate() {
-                let ledge = ((s.z - n.z) * rise / 5.).clamp(0., 1.) * ledge_contrast;
+                if s.z <= n.z + 0.001 {
+                    continue;
+                }
+                let ledge = ((s.z - n.z) * rise / 5.).clamp(0., 1.)
+                    * ledge_contrast
+                    * (0.42 + 0.58 * material_detail);
                 let side = if edge == 0 { 0.68 } else { 0.95 };
-                prism.face(
-                    edge,
-                    n.z,
-                    s.z,
-                    Finish::new(side_skin, side_rgb, shade + (side - shade) * ledge),
-                    None,
+                Finish::terrain(
+                    side_skin,
+                    side_rgb,
+                    shade + (side - shade) * ledge,
+                    material_detail,
+                    |finish| prism.face(edge, n.z, s.z, finish, None),
                 );
             }
             if let Some((c, outcrop)) = s.object.zip(rock.filter(|_| s.natural_outcrop)) {

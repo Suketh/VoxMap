@@ -2,7 +2,13 @@
 
 VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in en ritad karta som PNG eller JPG, kontrollera hur landskapet tolkas och öppna det som en redigerbar voxelvärld. Kartvyn och voxelvyn använder samma terräng.
 
-**[Hämta VoxMap 0.3.5 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.5/VoxMap.exe)** · **[Hämta Borgfors som redigerbar värld](https://github.com/Suketh/VoxMap/releases/download/v0.3.5/Borgfors.voxmap)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Roadmap](ROADMAP.md)**
+**[Hämta VoxMap 0.3.5 med texturuppdateringen för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.5-texturer/VoxMap.exe)** · **[Hämta Borgfors som redigerbar värld](https://github.com/Suketh/VoxMap/releases/download/v0.3.5-texturer/Borgfors.voxmap)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Roadmap](ROADMAP.md)**
+
+## Från kontinent till byggzoom
+
+På avstånd visar kartan och voxelvyn skogar, åkrar, berg och vatten som sammanhängande ytor. När du zoomar in framträder gläntor, grödrader och stenskikt på samma platser. I byggzoom syns skiffrets överlapp, halmens riktning och fogarna mellan murstenarna. Välj **Ny värld → Borgfors**, öppna **Vyer → Gårdsgatan** och rulla ut över byn. **Tab** visar samma plats från den andra projektionen.
+
+![Samma plats i Borgfors i kartvy och voxelvy vid fyra skalor](assets/Borgfors-materialskalor.jpg)
 
 ## Namnge din värld
 
@@ -10,7 +16,7 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 
 ## Bygg en floddal i Borgfors
 
-I utvecklingsversion **0.3.6-dev**, välj **Ny värld → Borgfors → Vyer → Floddalen**. Tre bergsryggar ramar in borgen, floden och byn. Prova att slå av och på **Dis i fjärran** i voxelvyn och följ hur den bortre kammen framträder. Under **Vyer → Gårdsgatan** kommer du nära korsvirkesgården och smedjan. Exempelfilen i grenen använder projektformat 11. [Öppna det redigerbara Borgfors](assets/Borgfors.voxmap)
+Välj **Ny värld → Borgfors** och sedan **Vyer → Floddalen**. Tre bergsryggar ramar in borgen, floden och byn. Prova att slå av och på **Dis i fjärran** i voxelvyn och följ hur den bortre kammen framträder. Under **Vyer → Gårdsgatan** kommer du nära korsvirkesgården och smedjan. Exempelfilen använder projektformat 11. [Öppna det redigerbara Borgfors](assets/Borgfors.voxmap)
 
 ![Tre bergsryggar och ett skogspass bakom tornborgen och floden i editorns PNG-export](assets/Borgfors-floddalen.png)
 
@@ -133,7 +139,7 @@ Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efte
 
 En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
 
-VoxMap 0.3.5 öppnar projektformat 1–10. Ett eget världsnamn, en stad eller ett namngivet område kräver format 10. Ett namnbyte på en vanlig by fungerar med tidigare format. Lokal biommålning, namngivna vyer, tornborg och valvbro kräver minst version 9. En kontinent med poler eller de äldre kustobjekten använder minst version 8. Kartor där marknadsstånd är det senaste tillägget använder version 7. **Spara som** bevarar den tidigare projektfilen.
+Texturuppdateringen av VoxMap 0.3.5 öppnar projektformat 1–11. Korsvirkesgården, bysmedjan, de nya landskapsobjekten och pilflätning använder format 11. Ett eget världsnamn, en stad eller ett namngivet område kräver format 10. Ett namnbyte på en vanlig by fungerar med tidigare format. Lokal biommålning, namngivna vyer, tornborg och valvbro kräver minst format 9. En kontinent med poler eller de äldre kustobjekten använder minst format 8. Kartor där marknadsstånd är det senaste tillägget använder format 7. **Spara som** bevarar den tidigare projektfilen.
 
 ## Bygga från källkod
 
