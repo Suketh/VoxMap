@@ -137,8 +137,16 @@ impl Packed {
     }
 }
 pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
+    let houses: Vec<_> = world
+        .houses
+        .values()
+        .filter(|h| h.live(world))
+        .cloned()
+        .collect();
     let data = Project {
-        version: if world
+        version: if houses.iter().any(|h| h.canopy.is_some()) {
+            7
+        } else if world
             .base
             .imported
             .as_ref()
@@ -172,12 +180,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
             .map(EmbeddedImage::encode)
             .transpose()?,
         construction: Packed::encode(&world.build),
-        houses: world
-            .houses
-            .values()
-            .filter(|h| h.live(world))
-            .cloned()
-            .collect(),
+        houses,
     };
     let parent = path
         .parent()
@@ -195,34 +198,34 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
 }
 pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    if !(1..=6).contains(&data.version) {
+    if !(1..=7).contains(&data.version) {
         return Err("Okänd projektversion.".into());
     }
-    let base =
-        match (data.source.as_str(), data.seed) {
-            ("kartbild/v1", None) if data.version >= 4 => data
-                .image
+    let base = match (data.source.as_str(), data.seed) {
+        ("kartbild/v1", None) if data.version >= 4 => {
+            data.image
                 .ok_or("Bildunderlaget saknas.")?
-                .into_base(data.size, crate::import::ImportRules::Classic)?,
-            ("kartbild/v3", None) if data.version == 6 => data
-                .image
-                .ok_or("Projektet saknar sin kartbild.")?
-                .into_base(data.size, crate::import::ImportRules::Landscape)?,
-            ("kartbild/v2", None) if data.version == 5 => data
-                .image
-                .ok_or("Bildunderlaget saknas.")?
-                .into_base(data.size, crate::import::ImportRules::Biomes)?,
-            (SOURCE, None) if base.is_bellaria() => base,
-            (SOURCE, None) => Base::bellaria(),
-            ("landskap/v1", Some(seed)) if data.version >= 2 => {
-                if base.seed == Some(seed) {
-                    base
-                } else {
-                    Base::generated(seed)
-                }
+                .into_base(data.size, crate::import::ImportRules::Classic)?
+        }
+        ("kartbild/v3", None) if data.version >= 6 => data
+            .image
+            .ok_or("Projektet saknar sin kartbild.")?
+            .into_base(data.size, crate::import::ImportRules::Landscape)?,
+        ("kartbild/v2", None) if matches!(data.version, 5 | 7) => data
+            .image
+            .ok_or("Bildunderlaget saknas.")?
+            .into_base(data.size, crate::import::ImportRules::Biomes)?,
+        (SOURCE, None) if base.is_bellaria() => base,
+        (SOURCE, None) => Base::bellaria(),
+        ("landskap/v1", Some(seed)) if data.version >= 2 => {
+            if base.seed == Some(seed) {
+                base
+            } else {
+                Base::generated(seed)
             }
-            _ => return Err("Okänt kartunderlag.".into()),
-        };
+        }
+        _ => return Err("Okänt kartunderlag.".into()),
+    };
     let l = &base.level;
     if data.size != [l.w, l.h] {
         return Err("Okänt kartunderlag eller filformat.".into());
@@ -260,7 +263,11 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         world.base.level.h as i32 * 16,
     )?;
     for h in data.houses {
-        if data.version < 3 || !h.validate(&world) || world.houses.insert(h.id, h).is_some() {
+        if data.version < 3
+            || (data.version < 7 && h.canopy.is_some())
+            || !h.validate(&world)
+            || world.houses.insert(h.id, h).is_some()
+        {
             return Err("Ogiltiga hus i kartfilen.".into());
         }
     }

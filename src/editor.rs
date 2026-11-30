@@ -35,7 +35,7 @@ impl Tool {
             Self::Lake => "Sjö",
             Self::Village => "By",
             Self::Build => "Bygg",
-            Self::Select => "Markera hus",
+            Self::Select => "Markera byggnad",
         }
     }
 }
@@ -662,7 +662,7 @@ impl Editor {
                 ui.horizontal(|ui|{
                     if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select),"Terräng").clicked(){self.change_tool(Tool::Pan);}
                     if ui.selectable_label(self.tool==Tool::Build,"Bygg").on_hover_text("Byggläge (B)").clicked(){self.change_tool(Tool::Build);}
-                    if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera hus (V)").clicked(){self.change_tool(Tool::Select);}
+                    if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera hus eller marknadsstånd (V)").clicked(){self.change_tool(Tool::Select);}
                 });
                 if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
                 for (tool,k) in [(Tool::Pan,"1"),(Tool::Mountain,"2"),(Tool::Lake,"3"),(Tool::Village,"4")] {

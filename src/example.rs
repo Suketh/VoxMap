@@ -1,5 +1,5 @@
 use crate::{
-    building::{self, Brush, Settings},
+    building::{self, Brush, Dye, Settings},
     view::Camera,
     world::{Base, World},
 };
@@ -34,6 +34,10 @@ pub fn village() -> (World, Camera) {
     ] {
         apply(&mut w, &s, b.0, b.1, Some(a));
     }
+    // The market lane meets the south road. Moving a stall uncovers the gravel.
+    s.width = 13;
+    apply(&mut w, &s, -21, 35, Some((8, 28)));
+    apply(&mut w, &s, -19, 48, Some((-21, 35)));
     s.brush = Brush::Wall;
     s.width = 3;
     s.height = 25;
@@ -44,6 +48,11 @@ pub fn village() -> (World, Camera) {
     ] {
         apply(&mut w, &s, b.0, b.1, Some(a));
     }
+    s.brush = Brush::MarketStall;
+    apply(&mut w, &s, -20, 28, None);
+    s.turn = 1;
+    s.dye = Dye::Indigo;
+    apply(&mut w, &s, -12, 47, None);
     s.brush = Brush::House;
     s.turn = 0;
     s.slate = true;

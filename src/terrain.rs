@@ -145,7 +145,15 @@ impl Sample {
     }
 }
 fn pitched(c: Column, l: usize) -> bool {
-    l <= 2 && c.floor != building::FOLLOW && matches!(c.cap, Material::Tile | Material::Slate)
+    l <= 2
+        && c.floor != building::FOLLOW
+        && (matches!(c.cap, Material::Tile | Material::Slate) || c.cap.is_linen())
+}
+fn same_finish(c: Column, n: Column) -> bool {
+    c.owner == n.owner && (c.cap == n.cap || (c.cap.is_linen() && n.cap.is_linen()))
+}
+fn same_roof(c: Column, n: Column) -> bool {
+    c.floor == n.floor && same_finish(c, n)
 }
 fn roof_profile(
     c: Column,
@@ -157,9 +165,7 @@ fn roof_profile(
     let mut around = [[None; 3]; 3];
     for dy in -1..=1 {
         for dx in -1..=1 {
-            if let Some(n) = column(x + dx, y + dy)
-                .filter(|n| n.owner == c.owner && n.floor == c.floor && n.cap == c.cap)
-            {
+            if let Some(n) = column(x + dx, y + dy).filter(|&n| same_roof(c, n)) {
                 around[(dy + 1) as usize][(dx + 1) as usize] = Some(n.top as f32 / 16.);
             }
         }
@@ -349,7 +355,7 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
                 let z = |dx, dy| {
                     w.build
                         .get(l, (x + dx, y + dy))
-                        .filter(|n| n.owner == c.owner && n.cap == c.cap)
+                        .filter(|&n| same_finish(c, n))
                         .map_or(c.eave, |n| n.top) as f32
                 };
                 let dx = (z(1, 0) - z(-1, 0)) / (64. * d);
@@ -409,10 +415,7 @@ pub fn ghost(p: &eframe::egui::Painter, r: Rect, cam: Camera, w: &World, plan: &
         if let Some(c) = c.filter(|_| cam.voxel) {
             for (q, a, b) in [((x + 1, y), 1, 2), ((x, y + 1), 2, 3)] {
                 let neighbor = planned(q.0, q.1);
-                if pitched.is_some()
-                    && neighbor
-                        .is_some_and(|n| n.owner == c.owner && n.floor == c.floor && n.cap == c.cap)
-                {
+                if pitched.is_some() && neighbor.is_some_and(|n| same_roof(c, n)) {
                     continue;
                 }
                 let next = neighbor.map_or(ground, |v| v.heights(ground)[2]);
@@ -595,11 +598,12 @@ impl Prism<'_> {
                 | Material::Palm
                 | Material::Broadleaf
         );
-        let roof = matches!(c.cap, Material::Tile | Material::Slate);
+        let cloth = c.cap.is_linen();
+        let roof = cloth || matches!(c.cap, Material::Tile | Material::Slate);
         let grain = 0.96 + (building::noise(at.0, at.1) % 9) as f32 * 0.009;
         let height = |n: Sample| {
             n.object
-                .filter(|o| o.owner == c.owner && o.cap == c.cap)
+                .filter(|&o| same_finish(c, o))
                 .map_or(if leafy { top - self.step * 3. } else { top }, |o| {
                     o.heights(n.z)[2]
                 })
@@ -673,19 +677,25 @@ impl Prism<'_> {
                 band(split, top, c.cap, 0.96);
             } else if let Some(z) = profile {
                 // Contiguous roofs share exact edge elevations. Only their exposed fascia is visible.
-                if !n
-                    .object
-                    .is_some_and(|o| o.owner == c.owner && o.cap == c.cap && o.floor == c.floor)
-                {
+                if !n.object.is_some_and(|o| same_roof(c, o)) {
                     let (a, b) = if edge == 0 { (1, 2) } else { (2, 3) };
                     let lo = eave.max(base).max(n.solid().map_or(n.z, |v| v.1));
                     if z[a].max(z[b]) > lo {
                         let za = z[a].max(lo);
                         let zb = z[b].max(lo);
-                        let timber = Surface::Plain.light(Material::Timber.rgb(), gain * 0.82);
-                        let beam = |h: f32| (h - 0.15).max(lo);
                         let point = |i: usize, h: f32| self.base[i] - vec2(0., h * self.rise);
                         let uv = [Surface::Plain.uv(0., 0.); 4];
+                        if cloth {
+                            textured(
+                                self.mesh,
+                                [point(a, za), point(b, zb), point(b, lo), point(a, lo)],
+                                uv,
+                                Surface::Plain.light(c.cap.rgb(), gain),
+                            );
+                            continue;
+                        }
+                        let timber = Surface::Plain.light(Material::Timber.rgb(), gain * 0.82);
+                        let beam = |h: f32| (h - 0.15).max(lo);
                         let along = if edge == 0 { at.1 } else { at.0 };
                         let wall = if along.rem_euclid(5) == 0 {
                             timber

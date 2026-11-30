@@ -11,6 +11,22 @@ pub type Plan = BTreeMap<Spot, Option<Column>>;
 pub type Changes = Vec<(Spot, Option<Column>, Option<Column>)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Dye {
+    Madder,
+    Indigo,
+}
+impl Dye {
+    pub fn material(self) -> Material {
+        match self {
+            Self::Madder => Material::MadderLinen,
+            Self::Indigo => Material::IndigoLinen,
+        }
+    }
+    pub const ALL: [(Self, &'static str); 2] =
+        [(Self::Madder, "Krappröd"), (Self::Indigo, "Indigo")];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Material {
     Earth,
     Gravel,
@@ -37,8 +53,15 @@ pub enum Material {
     Coal,
     Lava,
     Flame,
+    Linen,
+    MadderLinen,
+    IndigoLinen,
+    Apples,
 }
 impl Material {
+    pub fn is_linen(self) -> bool {
+        matches!(self, Self::Linen | Self::MadderLinen | Self::IndigoLinen)
+    }
     pub fn rgb(self) -> [u8; 3] {
         match self {
             Self::Earth => [149, 127, 87],
@@ -66,6 +89,10 @@ impl Material {
             Self::Coal => [50, 52, 57],
             Self::Lava => [235, 79, 21],
             Self::Flame => [254, 163, 42],
+            Self::Linen => [234, 215, 167],
+            Self::MadderLinen => [172, 55, 47],
+            Self::IndigoLinen => [55, 92, 133],
+            Self::Apples => [182, 66, 44],
         }
     }
 }
@@ -184,13 +211,14 @@ pub enum Brush {
     Wall,
     House,
     Village,
+    MarketStall,
     Tree,
     Forest,
     Block,
     Erase,
 }
 impl Brush {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Road,
         Self::Wall,
         Self::House,
@@ -199,6 +227,7 @@ impl Brush {
         Self::Forest,
         Self::Block,
         Self::Erase,
+        Self::MarketStall,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -206,6 +235,7 @@ impl Brush {
             Self::Wall => "Mur",
             Self::House => "Hus",
             Self::Village => "By",
+            Self::MarketStall => "Marknadsstånd",
             Self::Tree => "Träd",
             Self::Forest => "Skog",
             Self::Block => "Byggblock",
@@ -231,6 +261,7 @@ pub struct Settings {
     pub spacing: i32,
     pub snap: i32,
     pub slate: bool,
+    pub dye: Dye,
     pub pine: bool,
     pub material: Material,
 }
@@ -247,6 +278,7 @@ impl Default for Settings {
             spacing: 13,
             snap: 1,
             slate: false,
+            dye: Dye::Madder,
             pine: false,
             material: Material::Stone,
         }
@@ -329,6 +361,75 @@ pub(crate) fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool,
         }
     }
 }
+fn market_stall(plan: &mut Plan, p: Spot, turn: i32, floor: u16, dye: Dye) {
+    let mut put = |x, y, bottom, eave, top, side, cap| {
+        plan.insert(
+            offset(p, x, y, turn),
+            Some(Column {
+                owner: 0,
+                floor,
+                bottom,
+                eave,
+                top,
+                side,
+                cap,
+            }),
+        );
+    };
+    // Keep the counter forward of the hanging cloth so that both fit the column grid.
+    for x in -7i32..=7 {
+        let stripe = (x + 7) / 3;
+        let cloth = if stripe % 2 == 0 {
+            dye.material()
+        } else {
+            Material::Linen
+        };
+        for y in -5i32..=2 {
+            let top = (42 - (y + 2).abs() * 3) as u8;
+            let post = x.abs() == 6 && matches!(y, -4 | 1);
+            let hem = if y == 2 {
+                6 - ((x + 7) % 3 - 1).unsigned_abs() as u8
+            } else {
+                3
+            };
+            let eave = top - hem;
+            put(
+                x,
+                y,
+                if post { 0 } else { eave },
+                eave,
+                top,
+                Material::Timber,
+                cloth,
+            );
+        }
+    }
+    for x in -7i32..=7 {
+        for y in 3..=5 {
+            let goods = match (x, y) {
+                (-5..=-2, 4) => Some(Material::Apples),
+                (0..=4, 4) => Some(Material::Crop),
+                _ => None,
+            };
+            let leg = x.abs() == 6;
+            let top = if goods.is_some() {
+                18 + (x % 2 == 0) as u8 * 2
+            } else {
+                16
+            };
+            put(
+                x,
+                y,
+                if leg { 0 } else { 11 },
+                15,
+                top,
+                Material::Timber,
+                goods.unwrap_or(Material::Timber),
+            );
+        }
+    }
+}
+
 fn tree(plan: &mut Plan, p: Spot, pine: bool, w: &World) {
     let h = noise(p.0, p.1);
     let radius = if pine { 5 } else { 7 } + (h % 3) as i32;
@@ -478,13 +579,17 @@ pub fn design(
             }
             line(&mut plan, a, p, s.width, s.brush == Brush::Wall, s.height);
         }
-        Brush::House | Brush::Village => {
+        Brush::House | Brush::Village | Brush::MarketStall => {
             if s.brush == Brush::Village {
                 plan = village_roads(p, s.turn);
             }
             for h in crate::houses::layout(s, p) {
                 let center = h.center();
-                house(&mut plan, w, center, h.turn, h.slate, h.long);
+                if let Some(dye) = h.canopy {
+                    market_stall(&mut plan, center, h.turn, h.ground_floor(w), dye);
+                } else {
+                    house(&mut plan, w, center, h.turn, h.slate, h.long);
+                }
             }
             if plan
                 .keys()

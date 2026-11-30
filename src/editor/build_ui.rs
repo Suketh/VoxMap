@@ -1,5 +1,5 @@
 use super::*;
-use crate::building::{Material, Plan};
+use crate::building::{Dye, Material, Plan};
 use egui::{Event, PointerButton};
 
 impl Editor {
@@ -66,7 +66,7 @@ impl Editor {
                     }
                 });
         }
-        if matches!(s.brush, Brush::House | Brush::Village) {
+        if matches!(s.brush, Brush::House | Brush::Village | Brush::MarketStall) {
             if s.brush == Brush::House {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut s.longhouse, false, "Stuga");
@@ -80,8 +80,14 @@ impl Editor {
                 ui.label(format!("{}°", s.turn * 90));
             });
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut s.slate, false, "Tegeltak");
-                ui.selectable_value(&mut s.slate, true, "Skiffertak");
+                if s.brush == Brush::MarketStall {
+                    for (dye, label) in Dye::ALL {
+                        ui.selectable_value(&mut s.dye, dye, label);
+                    }
+                } else {
+                    ui.selectable_value(&mut s.slate, false, "Tegeltak");
+                    ui.selectable_value(&mut s.slate, true, "Skiffertak");
+                }
             });
         }
         if s.brush == Brush::Village {
@@ -129,7 +135,7 @@ impl Editor {
     }
 
     pub(super) fn snap_at(&self, rect: Rect, pos: Pos2) -> Spot {
-        if self.build_settings.brush == Brush::House {
+        if matches!(self.build_settings.brush, Brush::House | Brush::MarketStall) {
             let p = crate::terrain::pick_ground(self.camera, rect, pos, &self.world);
             let step = self.build_settings.snap;
             let snap = |v: f32| (v * 16. / step as f32).round() as i32 * step;
@@ -325,7 +331,7 @@ impl Editor {
         match result {
             Ok(plan) => {
                 crate::terrain::ghost(p, r, self.camera, &self.world, &plan);
-                if self.build_settings.brush == Brush::House {
+                if matches!(self.build_settings.brush, Brush::House | Brush::MarketStall) {
                     let h = crate::houses::layout(&self.build_settings, spot)
                         .pop()
                         .unwrap();

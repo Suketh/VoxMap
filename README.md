@@ -41,6 +41,14 @@ De två nya texturarken är framtagna med ImageGen och ingår i Windows-programm
 
 ## Prova Lindeby på Windows
 
+### Marknaden i utvecklingsversionen
+
+Öppna **Ny värld → Byggexempel** i utvecklingsversionen 0.4.0-dev. Vid grusvägen i södra Lindeby finns ett krapprött och ett indigoblått marknadsstånd med äpplen och spannmål på diskarna. Klicka på ett stånd med **Markera**, byt tygfärg och tryck **Tab** för att se samma plats uppifrån. Dra ståndet åt sidan för att frilägga vägen under det.
+
+![Lindeby med två randiga marknadsstånd längs grusvägen](assets/Lindeby-marknad.png)
+
+### Stugan i version 0.3.3
+
 ![Lindeby i voxelvyn. Stugan längst fram har skiffertak och en guldpunkt vid dörren.](assets/Lindeby-stuga-voxel.png)
 
 1. Hämta och starta **VoxMap.exe**. Programmet öppnar Bellarias kontinentkarta. Kartunderlag och material ingår i programfilen.
@@ -59,6 +67,7 @@ Välj **Bygg** i sidopanelen. Från kontinentvyn klickar du på platsen du vill 
 | --- | --- |
 | Väg och mur | Klicka på startpunkten och på nästa punkt. Fortsätt för att lägga fler sammanhängande sträckor. Esc avslutar. Bredden styrs i byggceller. |
 | Hus och by | Välj stuga eller långhus, välj takmaterial och tryck R för att vrida förhandsvisningen. Klicka där tröskeln ska stå. Byverktyget anlägger fem markerbara hus och en bygata som kan redigeras ruta för ruta. |
+| Marknadsstånd (0.4.0-dev) | Välj tygfärg och klicka där diskens framkant ska stå. Med **Markera** kan du flytta ståndet, vrida det runt disken och färga om de vävda ränderna. |
 | Träd och skog | Placera lövträd eller granar. Skogspenselns radie och trädavstånd styr utbredning och täthet. |
 | Byggblock och sudd | Forma egna detaljer med vald bredd, höjd, underkant och material. Sudd tar bort byggceller. Ett penseldrag motsvarar ett ångrasteg. |
 
@@ -94,6 +103,8 @@ Bellarias originalbild är 8 192 × 7 832 pixlar. Terrängen har 2 048 × 1 958 
 Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efter zoom och bygger geometrin för kartutsnittet på skärmen. Bygglagret använder minne för placerade detaljer och deras översiktsnivåer. Kartvyn visar samma bygglager ovanpå kartunderlaget.
 
 En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
+
+Utvecklingsversionen öppnar även formatversion 7. En karta med marknadsstånd sparas i version 7 och behöver den nya editorn för att öppnas. Använd **Spara som** om du vill ha kvar en kopia för 0.3.3.
 
 ## Bygga från källkod
 

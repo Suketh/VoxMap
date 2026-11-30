@@ -706,6 +706,106 @@ fn sample_settlement_roundtrips_with_scene_and_materials_across_map_sources() {
 }
 
 #[test]
+fn market_stall_keeps_its_stripes_goods_and_underlying_road_when_edited() {
+    use crate::building::{self, Brush, Dye, Material, Settings};
+    let mut world = World::new(island());
+    let center = (160, 160);
+    let road = Settings {
+        brush: Brush::Road,
+        width: 9,
+        ..Settings::default()
+    };
+    world
+        .build
+        .apply(building::design(&world, &road, (180, 160), Some((140, 160))).unwrap());
+    let street = world.build.cells().clone();
+    let settings = Settings {
+        brush: Brush::MarketStall,
+        ..Settings::default()
+    };
+    let plan = building::design(&world, &settings, center, None).unwrap();
+    let placed = world.place_stamp(&settings, center, plan, None);
+    let stall = world.houses.values().next().unwrap().clone();
+    assert!(building::design(&world, &settings, center, None).is_err());
+    assert!(building::design(&world, &settings, (2, 2), None).is_err());
+    let original = world.build.cells().clone();
+    let dye = world.dye_canopy(stall.id, Dye::Indigo).unwrap();
+    assert!(world.dye_canopy(stall.id, Dye::Indigo).is_none());
+    assert_eq!(
+        world.build.get(0, (153, 160)).unwrap().cap,
+        Material::IndigoLinen
+    );
+    assert_eq!(world.build.get(0, (156, 160)).unwrap().cap, Material::Linen);
+    assert_eq!(
+        world.build.get(0, (155, 164)).unwrap().cap,
+        Material::Apples
+    );
+    assert_eq!(world.build.get(0, (160, 164)).unwrap().cap, Material::Crop);
+    world.replay(&dye, false);
+    assert_eq!(world.build.cells(), &original);
+    world.replay(&dye, true);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Marknadsgatan.voxmap");
+    project::save(&path, &world, Camera::default()).unwrap();
+    let (mut reopened, _) = project::load(&path, island()).unwrap();
+    reopened
+        .edit_house(stall.id, (235, 180), 1, false)
+        .unwrap()
+        .unwrap();
+    let turned = world
+        .edit_house(stall.id, (235, 180), 1, false)
+        .unwrap()
+        .unwrap();
+    for p in stall.cells() {
+        assert_eq!(world.build.get(0, p), street.get(&p).copied());
+    }
+    assert_eq!(reopened.build.cells(), world.build.cells());
+    world.replay(&turned, false);
+    world.replay(&dye, false);
+    world.replay(&placed, false);
+    assert_eq!(world.build.cells(), &street);
+    assert!(world.houses.is_empty());
+}
+
+#[test]
+fn market_files_reopen_with_their_original_image_interpretation() {
+    use crate::building::{self, Brush, Settings};
+    use crate::import::{interpret_with, ImportRules, Source};
+    let source = Arc::new(Source {
+        name: "Torget".into(),
+        original_size: [32, 32],
+        image: image::RgbaImage::from_pixel(32, 32, image::Rgba([229, 185, 111, 255])),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Torget.voxmap");
+    for rules in [
+        ImportRules::Classic,
+        ImportRules::Biomes,
+        ImportRules::Landscape,
+    ] {
+        let mut world = World::new(interpret_with(source.clone(), vec![], rules));
+        let settings = Settings {
+            brush: Brush::MarketStall,
+            ..Settings::default()
+        };
+        // The front edge is a grid vertex on the edge of the map.
+        let center = (160, 32 * building::SUB - 6);
+        let plan = building::design(&world, &settings, center, None).unwrap();
+        world.place_stamp(&settings, center, plan, None);
+        project::save(&path, &world, Camera::default()).unwrap();
+        let (mut copy, _) = project::load(&path, island()).unwrap();
+        assert_eq!(copy.base.imported.as_ref().unwrap().rules, rules);
+        assert_eq!(copy.build.cells(), world.build.cells());
+        assert_eq!(copy.houses, world.houses);
+        let stall = copy.houses.values().next().unwrap().clone();
+        copy.edit_house(stall.id, (240, 200), 3, false)
+            .unwrap()
+            .unwrap();
+        assert!(stall.cells().all(|p| copy.build.get(0, p).is_none()));
+    }
+}
+
+#[test]
 fn cottage_operations_move_the_actual_cells_around_the_threshold_and_restore_the_road() {
     use crate::building::{self, Brush, Material, Settings};
     let mut w = World::new(island());
@@ -823,7 +923,8 @@ fn version_two_recognizes_rotated_templates_and_rejects_broken_version_three_ref
 #[test]
 fn lindeby_demo_cottage_has_clearance_for_all_four_turns() {
     let (mut w, _) = crate::example::village();
-    assert_eq!(w.houses.len(), 6);
+    assert_eq!(w.houses.values().filter(|h| h.canopy.is_none()).count(), 6);
+    assert_eq!(w.houses.values().filter(|h| h.canopy.is_some()).count(), 2);
     let h = w.houses.last_key_value().unwrap().1.clone();
     let original = w.build.cells().clone();
     for t in 1..=4 {

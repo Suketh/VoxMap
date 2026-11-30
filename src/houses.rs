@@ -1,4 +1,6 @@
-use crate::building::{self, offset, Brush, Column, Material, Plan, Settings, Spot, FOLLOW, SUB};
+use crate::building::{
+    self, offset, Brush, Column, Dye, Material, Plan, Settings, Spot, FOLLOW, SUB,
+};
 use crate::world::{Command, Village, World, MAX_HEIGHT};
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +12,8 @@ pub struct House {
     pub turn: i32,
     pub long: bool,
     pub slate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canopy: Option<Dye>,
     pub floor: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub underneath: Vec<(Spot, Column)>,
@@ -26,6 +30,7 @@ impl House {
             door: (center.0 + x, center.1 + y),
             turn: turn.rem_euclid(4),
             slate,
+            canopy: None,
             long,
             floor: 0,
             underneath: vec![],
@@ -39,17 +44,27 @@ impl House {
         Self::stamp_center(self.door, self.turn)
     }
     pub fn half_width(&self) -> i32 {
-        if self.long {
+        if self.canopy.is_some() {
+            7
+        } else if self.long {
             11
         } else {
             8
+        }
+    }
+    pub fn half_depth(&self) -> i32 {
+        if self.canopy.is_some() {
+            5
+        } else {
+            6
         }
     }
     pub fn cells(&self) -> impl Iterator<Item = Spot> {
         let p = self.center();
         let turn = self.turn;
         let end = self.half_width();
-        (-6..=6).flat_map(move |y| (-end..=end).map(move |x| offset(p, x, y, turn)))
+        let depth = self.half_depth();
+        (-depth..=depth).flat_map(move |y| (-end..=end).map(move |x| offset(p, x, y, turn)))
     }
     pub fn local(&self, p: Spot) -> Spot {
         let c = self.center();
@@ -57,13 +72,13 @@ impl House {
     }
     pub fn contains(&self, p: Spot) -> bool {
         let (x, y) = self.local(p);
-        x.abs() <= self.half_width() && y.abs() <= 6
+        x.abs() <= self.half_width() && y.abs() <= self.half_depth()
     }
     pub fn live(&self, w: &World) -> bool {
         self.cells()
             .any(|p| w.build.get(0, p).is_some_and(|c| c.owner == self.id))
     }
-    fn ground_floor(&self, w: &World) -> u16 {
+    pub(crate) fn ground_floor(&self, w: &World) -> u16 {
         let end = self.half_width() - 1;
         [(-end, -5), (end, -5), (end, 5), (-end, 5), (0, 0)]
             .into_iter()
@@ -80,10 +95,11 @@ impl House {
     pub fn validate(&self, w: &World) -> bool {
         let (width, height) = (w.base.level.w as i32 * SUB, w.base.level.h as i32 * SUB);
         self.id != 0
+            && (self.canopy.is_none() || (!self.long && !self.slate))
             && (0..4).contains(&self.turn)
             && self.floor <= MAX_HEIGHT as u16 * 16
-            && (0..width).contains(&self.door.0)
-            && (0..height).contains(&self.door.1)
+            && (0..=width).contains(&self.door.0)
+            && (0..=height).contains(&self.door.1)
             && self
                 .cells()
                 .all(|p| (0..width).contains(&p.0) && (0..height).contains(&p.1))
@@ -101,6 +117,10 @@ impl House {
 pub fn layout(s: &Settings, p: Spot) -> Vec<House> {
     match s.brush {
         Brush::House => vec![House::at(p, s.turn, s.slate, s.longhouse)],
+        Brush::MarketStall => vec![House {
+            canopy: Some(s.dye),
+            ..House::at(p, s.turn, false, false)
+        }],
         Brush::Village => building::VILLAGE_HOUSES
             .iter()
             .enumerate()
@@ -248,6 +268,35 @@ impl World {
             vec![next],
             None,
         )))
+    }
+
+    pub fn dye_canopy(&mut self, id: u32, dye: Dye) -> Option<Command> {
+        let stall = self.houses.get_mut(&id)?;
+        let old_dye = stall.canopy?;
+        if old_dye == dye {
+            return None;
+        }
+        let plan = stall
+            .cells()
+            .filter_map(|p| {
+                let c = self.build.get(0, p)?;
+                (c.owner == id && c.cap == old_dye.material()).then_some((
+                    p,
+                    Some(Column {
+                        cap: dye.material(),
+                        ..c
+                    }),
+                ))
+            })
+            .collect();
+        let before = stall.clone();
+        stall.canopy = Some(dye);
+        Some(Command::Houses(
+            self.build.apply(plan),
+            vec![before],
+            vec![stall.clone()],
+            None,
+        ))
     }
 
     /// Old projects have no object IDs. Match the door pair, roof and chimney against

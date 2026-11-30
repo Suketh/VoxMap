@@ -42,6 +42,7 @@ pub enum Surface {
     PalmFronds,
     Snow,
     Furrows,
+    Linen,
 }
 impl Surface {
     pub fn for_material(m: Material) -> Self {
@@ -68,6 +69,8 @@ impl Surface {
             Material::Coal => Self::Coal,
             Material::Lava => Self::Lava,
             Material::Flame => Self::Plain,
+            Material::Linen | Material::MadderLinen | Material::IndigoLinen => Self::Linen,
+            Material::Apples => Self::Plain,
         }
     }
     pub fn for_terrain(kind: crate::import::Terrain) -> Self {
@@ -255,6 +258,11 @@ pub fn load(ctx: &egui::Context) -> TextureHandle {
             .powi(7);
         let n = 198. + wave * (17. + 12. * (u * 12.).cos());
         Color32::from_rgb(n as u8, (n + wave * 7.) as u8, (n + wave * 12.) as u8)
+    });
+    fill_slot(&mut atlas, Surface::Linen, |x, y| {
+        let warp = [6, 2, -4, -2][x % 4];
+        let weft = [4, 1, -3, -1][y % 4];
+        Color32::from_gray((178 + warp + weft) as u8)
     });
     ctx.load_texture(
         "Landskapsmaterial",
