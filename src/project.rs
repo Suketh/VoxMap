@@ -17,7 +17,7 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const SOURCE: &str = "Bellaria-sammansatt/4/v1";
-const LATEST_VERSION: u32 = 13;
+const LATEST_VERSION: u32 = 14;
 
 #[derive(Serialize, Deserialize)]
 struct Project {

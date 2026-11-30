@@ -1,10 +1,9 @@
 use super::*;
 use crate::{
     atlas::Point,
-    shore::{batch, ollama, Proposal, Search, ShoreArea},
+    shore::{batch, ollama, FishingRecipe, Proposal, Search, ShoreArea},
 };
 use std::sync::mpsc::TryRecvError;
-const FISHING_REQUEST: &str = "Skapa ett litet fiskeläge.";
 
 #[derive(Default)]
 enum Stage {
@@ -12,12 +11,28 @@ enum Stage {
     Idle,
     Interpreting(ollama::Job),
     Searching(Search),
-    Preview(Vec<Part>),
+    Preview(Preview),
 }
 
 struct Part {
     proposal: Proposal,
     selected: bool,
+    label: String,
+}
+
+struct Preview {
+    title: &'static str,
+    parts: Vec<Part>,
+    paths: building::Plan,
+}
+
+impl Preview {
+    fn update_paths(&mut self) {
+        self.paths.clear();
+        for part in self.parts.iter().filter(|p| p.selected) {
+            self.paths.extend(&part.proposal.access);
+        }
+    }
 }
 
 pub(super) fn frame_parts<'a>(
@@ -33,7 +48,7 @@ pub(super) fn frame_parts<'a>(
     for _ in 0..2 {
         let mut bounds = Rect::NOTHING;
         for p in parts.clone() {
-            for (&(cx, cy), col) in &p.plan {
+            for (&(cx, cy), col) in p.plan.iter().chain(&p.access) {
                 let (x, y) = building::center((cx, cy));
                 let ground = world.surface(x, y).0;
                 let top = col.map_or(ground, |c| c.heights(ground)[2]);
@@ -81,16 +96,32 @@ impl Default for ShorePanel {
 }
 
 impl ShorePanel {
-    pub(super) fn fishing_demo(world: &World) -> Self {
-        let area =
-            ShoreArea::rectangle([495, 378], [512, 394], world).expect("Borgfors strandremsa");
-        let stage = Stage::Searching(Search::fishing(&area));
+    pub(super) fn fishing_demo(world: &World, recipe: FishingRecipe) -> Self {
+        let area = recipe.demo_area(world);
+        let stage = Stage::Searching(recipe.search(&area));
         Self {
             area: Some(area),
-            instruction: FISHING_REQUEST.into(),
+            instruction: recipe.request().into(),
             stage,
             focus_preview: true,
             ..Self::default()
+        }
+    }
+}
+
+impl FishingRecipe {
+    pub(super) fn demo_area(self, world: &World) -> ShoreArea {
+        let (from, to) = match self {
+            Self::Landing => ([495, 378], [512, 394]),
+            Self::Village => ([506, 377], [535, 396]),
+        };
+        ShoreArea::rectangle(from, to, world).expect("Borgfors strandremsa")
+    }
+
+    fn request(self) -> &'static str {
+        match self {
+            Self::Landing => "Skapa ett litet fiskeläge.",
+            Self::Village => "Bygg en fiskeby med bostäder och gångvägar till bryggan.",
         }
     }
 }
@@ -158,15 +189,28 @@ impl Editor {
                         frame_parts(&mut self.camera, self.canvas, &self.world, proposals.iter());
                         self.shore.focus_preview = false;
                     }
-                    Ok(Stage::Preview(
-                        proposals
+                    let mut preview = Preview {
+                        title: search.progress().0,
+                        paths: building::Plan::new(),
+                        parts: proposals
                             .into_iter()
-                            .map(|proposal| Part {
-                                proposal,
-                                selected: true,
+                            .map(|proposal| {
+                                let name = proposal.preset.label();
+                                let label = if proposal.access.is_empty() {
+                                    name.into()
+                                } else {
+                                    format!("{name} med stig")
+                                };
+                                Part {
+                                    proposal,
+                                    selected: true,
+                                    label,
+                                }
                             })
                             .collect(),
-                    ))
+                    };
+                    preview.update_paths();
+                    Ok(Stage::Preview(preview))
                 }
                 Ok(None) => {
                     ctx.request_repaint();
@@ -222,19 +266,19 @@ impl Editor {
                     });
             }
         }
-        ui.label("Uppdrag");
-        let idle = matches!(self.shore.stage, Stage::Idle);
-        ui.add_enabled(
-            idle,
-            egui::TextEdit::multiline(&mut self.shore.instruction)
-                .desired_rows(2)
-                .desired_width(f32::INFINITY)
-                .char_limit(320),
-        );
-        ui.small(format!("Lokal Ollama · {}", ollama::MODEL));
         match &mut self.shore.stage {
             Stage::Idle => {
-                ui.small("Be om ett fiskeläge, en sjöbod, en vassrugge eller en strandsten.");
+                ui.label("Uppdrag");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.shore.instruction)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY)
+                        .char_limit(320),
+                );
+                ui.small(format!("Lokal Ollama · {}", ollama::MODEL));
+                ui.small(
+                    "Be om en fiskeby, ett fiskeläge, en sjöbod, en vassrugge eller en strandsten.",
+                );
                 if ui
                     .add_enabled(
                         self.shore.area.is_some() && !self.shore.instruction.trim().is_empty(),
@@ -256,49 +300,54 @@ impl Editor {
                         Err(e) => self.shore.message = e,
                     }
                 }
-                if ui
-                    .add_enabled(
-                        self.shore.area.is_some(),
-                        egui::Button::new("Planera fiskeläge"),
-                    )
-                    .on_hover_text(
-                        "Placera ut sjöbod, brygga, lastlådor och vass i den valda strandremsan.",
-                    )
-                    .clicked()
-                {
-                    self.finish();
-                    self.shore.revision = self.revision;
-                    self.shore.message.clear();
-                    let area = self.shore.area.as_ref().unwrap();
-                    self.shore.stage = Stage::Searching(Search::fishing(area));
-                    self.shore.instruction = FISHING_REQUEST.into();
-                    ui.ctx().request_repaint();
+                for (label, recipe) in [
+                    ("Planera fiskeläge", FishingRecipe::Landing),
+                    ("Planera fiskeby", FishingRecipe::Village),
+                ] {
+                    if ui
+                        .add_enabled(self.shore.area.is_some(), egui::Button::new(label))
+                        .on_hover_text(recipe.request())
+                        .clicked()
+                    {
+                        self.finish();
+                        self.shore.revision = self.revision;
+                        self.shore.message.clear();
+                        let area = self.shore.area.as_ref().unwrap();
+                        self.shore.stage = Stage::Searching(recipe.search(area));
+                        self.shore.instruction = recipe.request().into();
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
             Stage::Interpreting(_) => {
-                ui.label("Tolkar uppdraget lokalt…");
+                ui.label(format!("Tolkar uppdraget med {}…", ollama::MODEL));
             }
             Stage::Searching(s) => {
                 let (name, count) = s.progress();
                 ui.label(format!("{name} · {count} rutor prövade"));
             }
-            Stage::Preview(parts) => {
-                let group = parts.len() > 1;
+            Stage::Preview(preview) => {
+                let group = preview.parts.len() > 1;
                 if group {
-                    heading(ui, "Fiskeläge");
-                    for part in parts.iter_mut() {
-                        ui.checkbox(&mut part.selected, part.proposal.preset.label());
+                    heading(ui, preview.title);
+                    let mut changed = false;
+                    for part in &mut preview.parts {
+                        changed |= ui.checkbox(&mut part.selected, &part.label).changed();
                     }
-                    let selected = parts.iter().filter(|p| p.selected).count();
-                    ui.small(format!("{selected} av {} delar valda", parts.len()));
+                    if changed {
+                        preview.update_paths();
+                    }
+                    let selected = preview.parts.iter().filter(|p| p.selected).count();
+                    ui.small(format!("{selected} av {} delar valda", preview.parts.len()));
                 } else {
-                    let p = &parts[0].proposal;
+                    let p = &preview.parts[0].proposal;
                     ui.label(format!(
                         "{} · {} byggceller",
                         p.preset.label(),
                         p.plan.len()
                     ));
                 }
+                let parts = &mut preview.parts;
                 let has_selection = parts.iter().any(|p| p.selected);
                 if ui
                     .add_enabled(has_selection, egui::Button::new("Visa förslaget").small())
@@ -401,8 +450,12 @@ impl Editor {
                 ]);
             }
         }
-        if let Stage::Preview(parts) = &self.shore.stage {
-            for p in parts
+        if let Stage::Preview(preview) = &self.shore.stage {
+            if !preview.paths.is_empty() {
+                crate::terrain::ghost(painter, rect, self.camera, &self.world, &preview.paths);
+            }
+            for p in preview
+                .parts
                 .iter()
                 .filter(|part| part.selected)
                 .map(|part| &part.proposal)

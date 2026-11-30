@@ -2,7 +2,7 @@
 
 ## Agentstödet i utvecklingsbygget
 
-Strandassistentens sammanhängande arbetsprov omfattar terränganalys i en användarvald polygon, lokal språktolkning med Ollama, förslag med flera objekt och godkännande per del. Ett tillkommet skyddsområde eller en blockerad passage kan stoppa hela bygget före första skrivningen. Tester täcker även handredigering, undo/redo och sparning. Nästa lucka för fiskebyn är att kunna planera vägar och nåbara bostäder tillsammans med hamnen. Beständiga länkar till berättelser och ett register för fler specialister återstår. [Arkitektur](ARCHITECTURE.md#strandassistentens-ändringsförslag) · [Prov i Borgfors](USER_GUIDE.md#planera-ett-fiskeläge)
+Strandassistentens arbetsprov omfattar terränganalys i en användarvald polygon, lokal språktolkning med Ollama och godkännande per del. Fiskebyn har två bostäder med gångvägar till bryggfästet. Ett tillkommet skyddsområde eller en blockerad passage kan stoppa hela bygget före första skrivningen. Tester täcker delgodkännande, handredigering av vägar, ångring och sparning. Beständiga länkar till berättelser och ett register för fler specialister återstår. [Arkitektur](ARCHITECTURE.md#strandassistentens-ändringsförslag) · [Prov i Borgfors](USER_GUIDE.md#bygg-en-fiskeby)
 
 ## Nuläge vid v0.3.5-texturer, 30 november 2026
 

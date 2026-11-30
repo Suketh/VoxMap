@@ -2,6 +2,14 @@
 
 ## Prova strandassistenten
 
+### Bygg en fiskeby
+
+Starta med `cargo run --release --locked -- --fiskeby` för att granska den förvalda stranden i Borgfors. På en egen karta väljer du **Agenter**, markerar en strand med byggbar mark en bit inåt land och väljer **Planera fiskeby**. Med lokal Ollama kan du också skriva *Bygg en fiskeby med bostäder och gångvägar till bryggan*.
+
+Förslaget innehåller en fiskarstuga och en korsvirkesgård samt fiskelägets fyra delar. Prova att kryssa ur **Korsvirkesgård med stig**. Stigen från fiskarstugans trappa till bryggfästet ligger kvar. Välj **Godkänn valda delar** för att bygga urvalet eller **Avbryt** för att lämna stranden orörd.
+
+Efter godkännandet kan du flytta husen med **Markera** och lägga om stigarna med vägverktyget och suddgummit i **Bygg**. Stigarna ligger kvar i marken när ett hus flyttas. **Ctrl+Z** direkt efter placeringen ångrar hus och stigar tillsammans. Projekt som innehåller fiskarstugan sparas i format 14. [Öppna provvärlden](assets/Borgfors-fiskeby.voxmap) · [Bild från voxelvyn](assets/Borgfors-fiskeby.png)
+
 ### Planera ett fiskeläge
 
 1. Öppna **Borgfors → Agenter** och markera två motsatta hörn kring en strand med både vatten och ledig mark. Panelen räknar land, vatten och strandnära land inom markeringen.
@@ -13,7 +21,7 @@ För att prova en förvald strand i Borgfors, starta utvecklingsbygget med `carg
 
 ### Skydda mark i atlasen
 
-Välj **Atlas → Rita område → Skyddsområde**, ge området ett namn, klicka längs gränsen och välj **Spara ändring**. Strandassistenten håller objekten och gången till bryggan utanför den orange gränsen. Du kan fortfarande redigera platsen för hand. Ett projekt med skyddsområden sparas i format 13. Om du vill ta bort skyddet och behålla namnet och gränsen öppnar du området i atlasen och byter typ till **Område**.
+Välj **Atlas → Rita område → Skyddsområde**, ge området ett namn, klicka längs gränsen och välj **Spara ändring**. Strandassistenten håller objekten och stigarna utanför den orange gränsen. Du kan fortfarande redigera platsen för hand. Skyddsområden kräver minst projektformat 13. Om du vill ta bort skyddet och behålla namnet och gränsen öppnar du området i atlasen och byter typ till **Område**.
 
 ### Placera ett enskilt objekt
 

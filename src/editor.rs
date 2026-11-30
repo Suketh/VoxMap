@@ -150,12 +150,17 @@ impl Editor {
         ctx.set_style(style);
         use crate::example::Scene;
         let initial_name = initial.as_deref().and_then(|p| p.to_str());
-        let fishing_demo = initial_name == Some("--fiskelage");
-        let shore_demo = fishing_demo || initial_name == Some("--strandassistent");
+        let recipe = match initial_name {
+            Some("--fiskelage") => Some(crate::shore::FishingRecipe::Landing),
+            Some("--fiskeby") => Some(crate::shore::FishingRecipe::Village),
+            _ => None,
+        };
+        let shore_demo = recipe.is_some() || initial_name == Some("--strandassistent");
         let example = match initial_name {
             Some("--byggexempel") => Some(Scene::Village),
             Some("--kusthamn") => Some(Scene::Harbor),
-            Some("--borgfors" | "--strandassistent" | "--fiskelage") => Some(Scene::Borgfors),
+            Some("--borgfors") => Some(Scene::Borgfors),
+            _ if shore_demo => Some(Scene::Borgfors),
             _ => None,
         };
         let import_dialog = initial
@@ -220,8 +225,8 @@ impl Editor {
             show_regions: true,
             export_names: false,
             gazetteer: Default::default(),
-            shore: if fishing_demo {
-                shore_ui::ShorePanel::fishing_demo(&world)
+            shore: if let Some(recipe) = recipe {
+                shore_ui::ShorePanel::fishing_demo(&world, recipe)
             } else {
                 Default::default()
             },

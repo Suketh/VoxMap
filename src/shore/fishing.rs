@@ -1,6 +1,6 @@
-use super::{batch, centered_sites, near_water, Point, Proposal, ShoreArea};
+use super::{batch, centered_sites, near_water, village, Point, Proposal, ShoreArea};
 use crate::{
-    building::{self, offset, Spot, SUB},
+    building::{self, offset, Plan, Spot, SUB},
     presets::Preset,
     world::World,
 };
@@ -76,6 +76,7 @@ fn layout(
             anchor,
             turn: rotation,
             plan,
+            access: Plan::new(),
         };
         if result.iter().any(|other| batch::overlaps(&part, other)) {
             return None;
@@ -89,6 +90,7 @@ pub struct FishingSearch {
     sites: Peekable<std::vec::IntoIter<Point>>,
     variant: usize,
     pub checked: usize,
+    village: bool,
     trees: HashMap<Spot, bool>,
     best: Option<(u32, Vec<Proposal>)>,
 }
@@ -99,35 +101,17 @@ impl FishingSearch {
             sites: centered_sites(area).peekable(),
             variant: 0,
             checked: 0,
+            village: false,
             trees: HashMap::new(),
             best: None,
         }
     }
 
-    // Sample each jittered trunk once, at the same detail level used by the
-    // building viewport. Bank clipping and glades then match the rendered world.
-    fn tree_at(&mut self, world: &World, tile: Spot, trunk: Spot) -> bool {
-        *self.trees.entry(tile).or_insert_with(|| {
-            use crate::import::Terrain::{Forest, Jungle, Taiga, Tree};
-            let (x, y) = building::center(trunk);
-            let cell = world.cell(tile.0, tile.1);
-            let kind = cell
-                .biome
-                .or_else(|| world.bank(x, y).map(|bank| bank.terrain))
-                .or_else(|| world.base.imported.as_ref()?.at(tile.0, tile.1));
-            if !matches!(kind, Some(Tree | Forest | Taiga | Jungle))
-                || world.build.get(0, trunk).is_some()
-            {
-                return false;
-            }
-            let camera = crate::view::Camera {
-                scale: building::BUILD_ZOOM,
-                voxel: true,
-                ..Default::default()
-            };
-            crate::terrain::height(camera, eframe::egui::pos2(x, y), world)
-                > world.surface(x, y).0 + 0.45
-        })
+    pub fn village(area: &ShoreArea) -> Self {
+        Self {
+            village: true,
+            ..Self::new(area)
+        }
     }
 
     fn tree_cover(&mut self, world: &World, parts: &[Proposal]) -> Option<u32> {
@@ -153,10 +137,17 @@ impl FishingSearch {
                 ..=(right.div_euclid(SUB) + 1).min(map.w as i32 - 1)
             {
                 let trunk = crate::import::trunk_cell(x, y);
-                if !self.tree_at(world, (x, y), trunk) {
+                if !*self
+                    .trees
+                    .entry((x, y))
+                    .or_insert_with(|| visible_tree(world, (x, y), trunk))
+                {
                     continue;
                 }
-                if parts.iter().any(|p| p.plan.contains_key(&trunk)) {
+                if parts
+                    .iter()
+                    .any(|p| p.plan.contains_key(&trunk) || p.access.contains_key(&trunk))
+                {
                     return None;
                 }
                 let inside = (left..right).contains(&trunk.0) && (top..bottom).contains(&trunk.1);
@@ -180,9 +171,11 @@ impl FishingSearch {
                 break;
             }
             let Some(&[x, y]) = self.sites.peek() else {
-                return self.best.take().map(|(_,parts)| Some(parts)).ok_or(
+                return self.best.take().map(|(_,parts)| Some(parts)).ok_or(if self.village {
+                    "Här ryms ingen hel fiskeby. Markera en längre strand med ledig mark för hus och gångvägar."
+                } else {
                     "Här ryms inget helt fiskeläge. Markera en längre strand med ledig mark och vatten."
-                );
+                });
             };
             if self.variant == 0 {
                 self.checked += 1;
@@ -193,15 +186,23 @@ impl FishingSearch {
             }
             let turn = (self.variant % 4) as i32;
             let side = [1, -1][(self.variant / 4) % 2];
-            let shift = SHIFTS[self.variant / 8];
+            let shift = SHIFTS[(self.variant / 8) % SHIFTS.len()];
+            // A village occupies several terrain tiles. Sliding the quay along
+            // its bank can keep a doorstep off a trunk or an existing yard.
+            let along_bank = SHIFTS[self.variant / (8 * SHIFTS.len())];
             self.variant += 1;
-            if self.variant == SHIFTS.len() * 8 {
+            if self.variant == SHIFTS.len() * 8 * if self.village { SHIFTS.len() } else { 1 } {
                 self.sites.next();
                 self.variant = 0;
             }
             let center = (x as i32 * SUB + SUB / 2, y as i32 * SUB + SUB / 2);
-            let pier = offset(center, 0, shift, turn);
-            if let Some(parts) = layout(world, area, pier, turn, side) {
+            let pier = offset(center, along_bank, shift, turn);
+            if let Some(mut parts) = layout(world, area, pier, turn, side) {
+                if self.village
+                    && village::extend(world, area, pier, turn, side, &mut parts).is_none()
+                {
+                    continue;
+                }
                 if let Some(score) = self.tree_cover(world, &parts) {
                     if score == 0 {
                         return Ok(Some(parts));
@@ -215,6 +216,34 @@ impl FishingSearch {
         }
         Ok(None)
     }
+}
+
+// Match the jittered stems and bank clipping visible in the building viewport.
+pub(super) fn visible_tree(world: &World, tile: Spot, trunk: Spot) -> bool {
+    use crate::import::Terrain::{Forest, Jungle, Taiga, Tree};
+    let (x, y) = building::center(trunk);
+    let cell = world.cell(tile.0, tile.1);
+    let kind = cell
+        .biome
+        .or_else(|| world.bank(x, y).map(|bank| bank.terrain))
+        .or_else(|| world.base.imported.as_ref()?.at(tile.0, tile.1));
+    if !matches!(kind, Some(Tree | Forest | Taiga | Jungle)) || world.build.get(0, trunk).is_some()
+    {
+        return false;
+    }
+    let camera = crate::view::Camera {
+        scale: building::BUILD_ZOOM,
+        voxel: true,
+        ..Default::default()
+    };
+    crate::terrain::height(camera, eframe::egui::pos2(x, y), world) > world.surface(x, y).0 + 0.45
+}
+
+pub(super) fn plan_covers_tree(world: &World, plan: &Plan) -> bool {
+    plan.keys().any(|&spot| {
+        let tile = (spot.0.div_euclid(SUB), spot.1.div_euclid(SUB));
+        crate::import::trunk_cell(tile.0, tile.1) == spot && visible_tree(world, tile, spot)
+    })
 }
 
 #[cfg(test)]

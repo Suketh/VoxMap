@@ -1,6 +1,37 @@
 use super::Section;
 use crate::building::Material::*;
 
+pub(super) fn fisher_cottage(x: i32, y: i32) -> Option<Section> {
+    // Three granite steps meet the front gable. The path can begin at (0, 8).
+    if y >= 5 {
+        return (x.abs() <= 2).then(|| {
+            let top = ((8 - y) * 2) as u8;
+            (0, top - 1, top, Stone, Granite)
+        });
+    }
+    // A terracotta chimney pierces the landward slope and ends in an open flue.
+    if (1..=3).contains(&x) && (-4..=-2).contains(&y) {
+        if (x, y) == (2, -3) {
+            return Some((0, 71, 72, Tile, Coal));
+        }
+        return Some((0, 76, 79, Tile, Stone));
+    }
+    let top = (36 + (8 - x.abs()) * 4) as u8;
+    if x.abs() > 6 || y < -5 {
+        return Some((top - 4, top - 2, top, Timber, Slate));
+    }
+    let side = if y == 4 && x.abs() <= 1 {
+        Door
+    } else if (y == 4 && matches!(x.abs(), 4 | 5)) || (x.abs() == 6 && (-2..=0).contains(&y)) {
+        Glass
+    } else if x.abs() == 6 || (y == 4 && x.abs() == 2) {
+        Plaster
+    } else {
+        DockPlank
+    };
+    Some((0, 35, top, side, Slate))
+}
+
 pub(super) fn timber_hall(x: i32, y: i32) -> Option<Section> {
     // A cross-gable projects through the long thatched roof over the entrance bay.
     let bay = (x - 5).abs();

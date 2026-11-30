@@ -1,9 +1,12 @@
 use super::{Proposal, ShoreArea};
 use crate::{
-    building::{offset, Spot},
+    building::{offset, Plan, Spot},
     presets::Preset,
     world::{Command, World},
 };
+
+#[cfg(test)]
+mod access_tests;
 
 // The inspector and house moves use the full rectangular footprint, including gaps in the model.
 pub(super) fn footprint(part: &Proposal) -> [i32; 4] {
@@ -40,6 +43,8 @@ pub fn apply_selected(
     if parts.len() > (u32::MAX as usize).saturating_sub(world.houses.len()) {
         return Err("Det finns inga lediga objektnummer för hela förslaget.");
     }
+    let footprints: Vec<_> = parts.iter().map(footprint).collect();
+    let mut paths = Plan::new();
     for (i, part) in parts.iter().enumerate() {
         if !part.valid_for(world, area) {
             return Err("Tomten har ändrats. Skapa ett nytt förslag.");
@@ -47,11 +52,35 @@ pub fn apply_selected(
         if parts[..i].iter().any(|other| overlaps(other, part)) {
             return Err("Förslagets objekt överlappar. Skapa ett nytt förslag.");
         }
+        if !super::village::valid_access(world, area, &part.access) {
+            return Err("Gångvägen har ändrats. Skapa ett nytt förslag.");
+        }
+        for (&(x, y), &column) in &part.access {
+            if footprints.iter().any(|&[left, top, right, bottom]| {
+                (left..right).contains(&x) && (top..bottom).contains(&y)
+            }) {
+                return Err("Gångvägen går genom en vald tomt. Skapa ett nytt förslag.");
+            }
+            if paths
+                .insert((x, y), column)
+                .is_some_and(|old| old != column)
+            {
+                return Err("Gångvägarna har olika underlag. Skapa ett nytt förslag.");
+            }
+        }
+    }
+    if !paths.is_empty()
+        && parts
+            .iter()
+            .any(|part| part.preset == Preset::Pier && !super::village::dock_reachable(world, part))
+    {
+        return Err("Gångvägen når inte längre bryggans nivå. Skapa ett nytt förslag.");
     }
     Ok(world.place_preset_group(
         parts
             .into_iter()
             .map(|p| (p.preset, p.anchor, p.turn, p.plan)),
+        paths,
     ))
 }
 
@@ -75,6 +104,7 @@ mod tests {
                             anchor,
                             turn: 0,
                             plan,
+                            access: Plan::new(),
                         };
                         if p.valid_for(world, area)
                             && parts.iter().all(|other| !overlaps(other, &p))
@@ -101,6 +131,7 @@ mod tests {
                 anchor,
                 turn: 0,
                 plan,
+                access: Plan::new(),
             }
         };
         let a = reeds(20);
@@ -125,6 +156,7 @@ mod tests {
             anchor: first.anchor,
             turn: first.turn,
             plan: first.plan.clone(),
+            access: first.access.clone(),
         };
         let before = world.build.generation;
         let mut duplicate_parts = pair(&world, &area);

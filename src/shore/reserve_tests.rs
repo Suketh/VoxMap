@@ -1,7 +1,7 @@
 use super::{batch, fishing, settings, Intent, Proposal, ShoreArea};
 use crate::{
     atlas::{Region, RegionKind},
-    building::{self, Spot, SUB},
+    building::{self, Plan, Spot, SUB},
     import::{self, Source},
     presets::Preset,
     world::World,
@@ -45,6 +45,7 @@ fn stone(world: &World, area: &ShoreArea, anchor: Spot) -> Proposal {
         anchor,
         turn,
         plan,
+        access: Plan::new(),
     };
     assert!(proposal.valid_for(world, area));
     proposal
@@ -130,6 +131,7 @@ fn touching_only_the_pier_approach_prevents_individual_approval() {
         anchor,
         turn,
         plan,
+        access: Plan::new(),
     };
     assert!(pier.valid_for(&world, &area));
     // The gangway starts at y=160; the first pier cell starts at y=164.

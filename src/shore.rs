@@ -15,6 +15,7 @@ mod reserve_tests;
 pub mod survey;
 #[cfg(test)]
 mod tests;
+mod village;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -23,22 +24,23 @@ pub enum Intent {
     ReedBed,
     ShoreStone,
     FishingLanding,
+    FishingVillage,
     Unsupported,
 }
 
 impl Intent {
     pub fn search(self, area: &ShoreArea) -> Result<Search, &'static str> {
-        let preset = match self {
-            Self::Boathouse => Preset::Boathouse,
-            Self::ReedBed => Preset::ReedBed,
-            Self::ShoreStone => Preset::ShoreStone,
-            Self::FishingLanding => return Ok(Search::fishing(area)),
-            Self::Unsupported => {
-                return Err(
-                    "Beskriv ett litet fiskeläge, en sjöbod, en vassrugge eller en strandsten.",
-                )
-            }
-        };
+        let preset =
+            match self {
+                Self::Boathouse => Preset::Boathouse,
+                Self::ReedBed => Preset::ReedBed,
+                Self::ShoreStone => Preset::ShoreStone,
+                Self::FishingLanding => return Ok(FishingRecipe::Landing.search(area)),
+                Self::FishingVillage => return Ok(FishingRecipe::Village.search(area)),
+                Self::Unsupported => return Err(
+                    "Be om en fiskeby, ett fiskeläge, en sjöbod, en vassrugge eller en strandsten.",
+                ),
+            };
         Ok(Search::Single(SiteSearch::new(area, preset)))
     }
 }
@@ -118,6 +120,8 @@ pub struct Proposal {
     pub anchor: Spot,
     turn: i32,
     pub plan: Plan,
+    /// The entire walk to the waterfront for this residence, including any shared stretch.
+    pub access: Plan,
 }
 
 fn settings(preset: Preset, turn: i32) -> Settings {
@@ -157,10 +161,13 @@ impl Proposal {
     fn valid_for(&self, world: &World, area: &ShoreArea) -> bool {
         let (x, y) = self.anchor;
         building::dry(world, self.anchor)
-            && near_water(world, x.div_euclid(SUB), y.div_euclid(SUB))
+            && (matches!(self.preset, Preset::TimberHall | Preset::FisherCottage)
+                || near_water(world, x.div_euclid(SUB), y.div_euclid(SUB)))
             && (self.preset != Preset::Pier
                 || (fishing::pier_reaches_water(world, self.anchor, self.turn)
                     && fishing::pier_approach_clear(world, area, self.anchor, self.turn)))
+            && !fishing::plan_covers_tree(world, &self.plan)
+            && village::doorstep_reachable(world, self)
             && Self::design(world, area, self.anchor, self.preset, self.turn).as_ref()
                 == Some(&self.plan)
     }
@@ -218,11 +225,15 @@ impl SiteSearch {
             }
             for turn in 0..4 {
                 if let Some(plan) = Proposal::design(world, area, anchor, self.preset, turn) {
+                    if fishing::plan_covers_tree(world, &plan) {
+                        continue;
+                    }
                     return Ok(Some(Proposal {
                         preset: self.preset,
                         anchor,
                         turn,
                         plan,
+                        access: Plan::new(),
                     }));
                 }
             }
@@ -233,14 +244,33 @@ impl SiteSearch {
 
 pub enum Search {
     Single(SiteSearch),
-    Fishing(fishing::FishingSearch),
+    Fishing(FishingRecipe, fishing::FishingSearch),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FishingRecipe {
+    Landing,
+    Village,
+}
+
+impl FishingRecipe {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Landing => "Fiskeläge",
+            Self::Village => "Fiskeby",
+        }
+    }
+
+    pub fn search(self, area: &ShoreArea) -> Search {
+        let search = match self {
+            Self::Landing => fishing::FishingSearch::new(area),
+            Self::Village => fishing::FishingSearch::village(area),
+        };
+        Search::Fishing(self, search)
+    }
 }
 
 impl Search {
-    pub fn fishing(area: &ShoreArea) -> Self {
-        Self::Fishing(fishing::FishingSearch::new(area))
-    }
-
     pub fn step(
         &mut self,
         world: &World,
@@ -250,14 +280,14 @@ impl Search {
             Self::Single(search) => search
                 .step(world, area)
                 .map(|result| result.map(|part| vec![part])),
-            Self::Fishing(search) => search.step(world, area),
+            Self::Fishing(_, search) => search.step(world, area),
         }
     }
 
-    pub fn progress(&self) -> (&str, usize) {
+    pub fn progress(&self) -> (&'static str, usize) {
         match self {
             Self::Single(s) => (s.preset.label(), s.checked),
-            Self::Fishing(s) => ("Fiskeläge", s.checked),
+            Self::Fishing(recipe, s) => (recipe.label(), s.checked),
         }
     }
 }

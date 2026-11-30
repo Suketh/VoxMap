@@ -6,6 +6,8 @@ På samma Windowsdator lästes en konkav Borgforsregion på 64 × 64 terrängrut
 
 Fiskelägets sökning delar upp arbetet över bildrutor. Den kontrollerar tidsbudgeten på 3 ms mellan kandidater. En enskild kandidat kan ta längre tid. Det separata editorprovet mäter tiden från ett fritextuppdrag till färdig förhandsvisning, inklusive modellens svarstid. Kör det med `cargo test --release --locked shoreline_request_through_the_editor_with_ollama -- --ignored --nocapture` när lokal Ollama är igång. [Test av områdesanalysen](src/shore/survey.rs) · [Platsval för fiskeläget](src/shore/fishing.rs)
 
+På den östra stranden i Borgfors tog uppdraget *Bygg en fiskeby med bostäder och gångvägar till bryggan* 2,98 s från knapptryckning till förhandsvisning i ett enskilt releaseprov. Markeringen var 30 × 20 terrängrutor. Den lokala modellen `qwen3.5:4b` var redan laddad efter fyra tidigare uppdrag. Mätningen omfattar modellsvaret, platssökningen och editorprovets bildrutor. [Editorprovet](src/editor/atlas_tests.rs)
+
 ## Panorering efter v0.3.5-texturer, 30 november 2026
 
 På Windows 11 Pro (26300), Core i7-12700F, 31,8 GiB RAM och GeForce RTX 3070 kördes `borgfors_native_exports` växelvis tre gånger vardera på `5da14e4` och utvecklingsbygget. Båda byggdes med Rust 1.99.1, MSVC och `--release --locked`. I **Floddalen** flyttas kameran tio skärmpunkter per steg i skala 22,5. Världsvyn var 1 068 × 700 pixlar vid 100 % skärmskala.

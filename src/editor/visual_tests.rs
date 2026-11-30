@@ -20,6 +20,9 @@ const STONE_PROJECT: &str = "Borgfors-strandsten.voxmap";
 const FISH_BEFORE: &str = "Borgfors-fiskelage-fore.png";
 const FISH_AFTER: &str = "Borgfors-fiskelage.png";
 const FISH_PROJECT: &str = "Borgfors-fiskelage.voxmap";
+const VILLAGE_BEFORE: &str = "Borgfors-fiskeby-fore.png";
+const VILLAGE_AFTER: &str = "Borgfors-fiskeby.png";
+const VILLAGE_PROJECT: &str = "Borgfors-fiskeby.voxmap";
 
 #[derive(Clone, Copy)]
 enum Framing {
@@ -125,6 +128,8 @@ const SHOTS: &[Shot] = &[
     Shot::view(STONE, "Vid sjöboden"),
     Shot::view(FISH_BEFORE, "Fiskeläget"),
     Shot::view(FISH_AFTER, "Fiskeläget"),
+    Shot::view(VILLAGE_BEFORE, "Fiskebyn"),
+    Shot::view(VILLAGE_AFTER, "Fiskebyn"),
     Shot::island("Biomon-kartmaterial.png", false),
     Shot::island("Biomon-voxelmaterial.png", true),
     Shot::island("Biomon-original.png", false),
@@ -160,20 +165,24 @@ struct Probe {
     started: Instant,
 }
 impl Probe {
-    fn prepare_fishing_shots(&mut self, ctx: &egui::Context) {
-        use crate::shore::{batch, fishing::FishingSearch, ShoreArea};
+    fn prepare_fishing_shots(&mut self, ctx: &egui::Context, recipe: crate::shore::FishingRecipe) {
+        use crate::shore::{batch, FishingRecipe};
         let (mut world, mut camera) = crate::example::Scene::Borgfors.build();
-        let area = ShoreArea::rectangle([495, 378], [512, 394], &world).unwrap();
-        let mut search = FishingSearch::new(&area);
+        let area = recipe.demo_area(&world);
+        let mut search = recipe.search(&area);
         let parts = loop {
             if let Some(found) = search.step(&world, &area).unwrap() {
                 break found;
             }
         };
-        assert_eq!(parts.len(), 4);
+        let (name, count) = match recipe {
+            FishingRecipe::Landing => ("Fiskeläget", 4),
+            FishingRecipe::Village => ("Fiskebyn", 6),
+        };
+        assert_eq!(parts.len(), count);
         super::shore_ui::frame_parts(&mut camera, self.editor.canvas, &world, parts.iter());
         world.bookmarks.push(crate::view::Bookmark {
-            name: "Fiskeläget".into(),
+            name: name.into(),
             camera,
         });
         self.editor.replace_world(ctx, world, camera, None);
@@ -218,10 +227,11 @@ impl Probe {
             });
             self.editor.replace_world(ctx, world, camera, None);
         }
-        if shot.file == FISH_BEFORE {
-            self.prepare_fishing_shots(ctx);
-        } else if shot.file == FISH_AFTER {
-            self.editor.history(true);
+        match shot.file {
+            FISH_BEFORE => self.prepare_fishing_shots(ctx, crate::shore::FishingRecipe::Landing),
+            VILLAGE_BEFORE => self.prepare_fishing_shots(ctx, crate::shore::FishingRecipe::Village),
+            FISH_AFTER | VILLAGE_AFTER => self.editor.history(true),
+            _ => (),
         }
         let camera = shot.view.camera(&self.editor);
         if shot.file == STONE {
@@ -247,6 +257,7 @@ impl Probe {
         let project = match shot.file {
             STONE => Some(STONE_PROJECT),
             FISH_AFTER => Some(FISH_PROJECT),
+            VILLAGE_AFTER => Some(VILLAGE_PROJECT),
             _ => None,
         };
         if let Some(file) = project {
@@ -355,12 +366,13 @@ fn verify_exports(dir: &Path, pixels_per_point: f32) {
         changed(&load(BANK), &load(STONE)) > 300,
         "Strandstenen syns inte i närbild"
     );
-    let fishing = load(FISH_AFTER);
-    let visibly_changed = changed(&load(FISH_BEFORE), &fishing);
-    assert!(
-        visibly_changed > fishing.pixels().len() / 100,
-        "Fiskeläget syns inte på stranden"
-    );
+    for (before, after) in [(FISH_BEFORE, FISH_AFTER), (VILLAGE_BEFORE, VILLAGE_AFTER)] {
+        let scene = load(after);
+        assert!(
+            changed(&load(before), &scene) > scene.pixels().len() / 100,
+            "{after}"
+        );
+    }
     let clean = load(VALLEY);
     let count = clean.pixels().len();
     let baseline = load("with-overlays.png");
@@ -550,7 +562,12 @@ fn borgfors_native_exports() {
     );
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/visual-check");
     std::fs::create_dir_all(&target).unwrap();
-    for name in ["Borgfors.voxmap", STONE_PROJECT, FISH_PROJECT] {
+    for name in [
+        "Borgfors.voxmap",
+        STONE_PROJECT,
+        FISH_PROJECT,
+        VILLAGE_PROJECT,
+    ] {
         std::fs::copy(dir.path().join(name), target.join(name)).unwrap();
     }
     for shot in SHOTS {

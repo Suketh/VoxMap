@@ -27,17 +27,24 @@ pub enum Preset {
     WattleFence,
     ReedBed,
     ShoreStone,
+    FisherCottage,
 }
 
 impl Preset {
     pub fn is_building(self) -> bool {
         matches!(
             self,
-            Self::Beacon | Self::Boathouse | Self::Keep | Self::TimberHall | Self::Smithy
+            Self::Beacon
+                | Self::Boathouse
+                | Self::Keep
+                | Self::TimberHall
+                | Self::Smithy
+                | Self::FisherCottage
         )
     }
     pub fn project_version(self) -> u32 {
         match self {
+            Self::FisherCottage => 14,
             Self::ShoreStone => 12,
             Self::TimberHall | Self::Smithy | Self::WattleFence | Self::ReedBed => 11,
             Self::Keep | Self::ArchBridge => 9,
@@ -52,6 +59,7 @@ impl Preset {
             "Byggnader",
             &[
                 Self::TimberHall,
+                Self::FisherCottage,
                 Self::Smithy,
                 Self::Beacon,
                 Self::Boathouse,
@@ -88,6 +96,7 @@ impl Preset {
             Self::WattleFence => "Flätgärde",
             Self::ReedBed => "Vassrugge",
             Self::ShoreStone => "Strandsten",
+            Self::FisherCottage => "Fiskarstuga",
         }
     }
     pub fn extent(self) -> Spot {
@@ -108,6 +117,7 @@ impl Preset {
             Self::WattleFence => (8, 1),
             Self::ReedBed => (6, 5),
             Self::ShoreStone => (4, 4),
+            Self::FisherCottage => (8, 7),
         }
     }
     pub fn stamp(self, plan: &mut Plan, at: Spot, turn: i32, floor: u16) {
@@ -152,6 +162,7 @@ impl Preset {
         let cell = match self {
             Self::ShoreStone => return SHORE_STONE[(y + 4) as usize][(x + 4) as usize],
             Self::TimberHall => return village::timber_hall(x, y),
+            Self::FisherCottage => return village::fisher_cottage(x, y),
             Self::Smithy => return village::smithy(x, y),
             Self::WattleFence | Self::ReedBed => return crate::surroundings::section(self, x, y),
             Self::Keep => {

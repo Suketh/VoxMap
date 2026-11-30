@@ -1,4 +1,5 @@
 use super::*;
+use crate::shore::FishingRecipe;
 use std::collections::HashMap;
 
 struct Window {
@@ -15,7 +16,7 @@ fn shoreline_request_through_the_editor_with_ollama() {
     let mut win = Window::shoreline();
     let houses = win.editor.world.houses.clone();
     let cells = win.editor.world.build.cells().clone();
-    win.select_bank();
+    win.select_bank(FishingRecipe::Landing);
     let create = |win: &mut Window, approve: &str| {
         let start = std::time::Instant::now();
         win.button("Skapa förslag");
@@ -70,7 +71,7 @@ fn shoreline_request_through_the_editor_with_ollama() {
 
     win.editor.history(false);
     win.frame(vec![]);
-    win.select_bank();
+    win.select_bank(FishingRecipe::Landing);
     win.type_below("Uppdrag", "Skapa ett litet fiskeläge här vid stranden.");
     create(&mut win, "Godkänn valda delar");
     for part in ["Sjöbod", "Träbrygga", "Lastlådor", "Vassrugge"] {
@@ -109,6 +110,18 @@ fn shoreline_request_through_the_editor_with_ollama() {
     let reopened = Editor::new(&win.ctx, win.editor.path.clone());
     assert_eq!(reopened.world.houses, after_houses);
     assert_eq!(reopened.world.build.cells(), &after_cells);
+
+    win.editor.history(false);
+    win.frame(vec![]);
+    win.select_bank(FishingRecipe::Village);
+    win.type_below(
+        "Uppdrag",
+        "Bygg en fiskeby med bostäder och gångvägar till bryggan.",
+    );
+    create(&mut win, "Godkänn valda delar");
+    assert!(win.labels.contains_key("Fiskeby") && win.labels.contains_key("Fiskarstuga med stig"));
+    win.button("Avbryt");
+    assert_eq!(win.editor.world.build.cells(), &cells);
 }
 
 #[test]
@@ -116,7 +129,7 @@ fn fishing_layout_updates_the_visible_preview_and_cancels_without_a_model() {
     let mut win = Window::shoreline();
     let houses = win.editor.world.houses.clone();
     let cells = win.editor.world.build.cells().clone();
-    win.select_bank();
+    win.select_bank(FishingRecipe::Landing);
     let baseline = win.frame(vec![egui::Event::PointerMoved(pos2(5., 5.))]);
     win.button("Planera fiskeläge");
     let start = std::time::Instant::now();
@@ -147,6 +160,54 @@ fn fishing_layout_updates_the_visible_preview_and_cancels_without_a_model() {
     assert_eq!(win.editor.world.build.cells(), &cells);
 }
 
+#[test]
+fn residential_paths_follow_the_selection_in_the_fishing_village_preview() {
+    let mut win = Window::shoreline();
+    win.select_bank(FishingRecipe::Village);
+    let cells = win.editor.world.build.cells().clone();
+    let houses = win.editor.world.houses.clone();
+    let baseline = win.frame(vec![]);
+    win.button("Planera fiskeby");
+    let start = std::time::Instant::now();
+    while !win.labels.contains_key("Godkänn valda delar") {
+        assert!(
+            win.labels.contains_key("Avbryt") && start.elapsed().as_secs() < 15,
+            "{:?}",
+            win.labels.keys()
+        );
+        win.frame(vec![]);
+    }
+    assert!(win.labels.contains_key("Fiskeby"));
+    for name in [
+        "Sjöbod",
+        "Träbrygga",
+        "Lastlådor",
+        "Vassrugge",
+        "Korsvirkesgård med stig",
+    ] {
+        win.button(name);
+    }
+    let one_home = win.frame(vec![]);
+    win.button("Fiskarstuga med stig");
+    assert_eq!(win.frame(vec![]), baseline);
+    win.button("Fiskarstuga med stig");
+    assert_eq!(win.frame(vec![]), one_home);
+    assert_eq!(win.editor.world.build.cells(), &cells);
+    win.button("Godkänn valda delar");
+    assert_eq!(win.editor.undo.len(), 1);
+    assert_eq!(win.editor.world.houses.len(), houses.len() + 1);
+    assert!(win
+        .editor
+        .world
+        .build
+        .cells()
+        .iter()
+        .any(|(p, c)| !cells.contains_key(p) && c.is_path()));
+    win.editor.history(false);
+    assert_eq!(win.editor.world.houses, houses);
+    assert_eq!(win.editor.world.build.cells(), &cells);
+}
+
 impl Window {
     fn shoreline() -> Self {
         let ctx = egui::Context::default();
@@ -167,11 +228,20 @@ impl Window {
         win.frame(vec![]);
         win
     }
-    fn select_bank(&mut self) {
-        for [x, y] in [[495.5, 378.5], [512.5, 394.5]] {
+    fn select_bank(&mut self, recipe: FishingRecipe) {
+        let area = recipe.demo_area(&self.editor.world);
+        let [left, top] = area.region.border[0].map(|v| v as f32);
+        let [right, bottom] = area.region.border[2].map(|v| v as f32);
+        self.editor.camera.center = [(left + right) * 0.5, (top + bottom) * 0.5];
+        self.editor.camera.scale = 16.;
+        self.frame(vec![]);
+        for [x, y] in [[left + 0.5, top + 0.5], [right - 0.5, bottom - 0.5]] {
             self.click(self.editor.camera.project(self.editor.canvas, x, y, 0.));
         }
-        assert_eq!(self.editor.shore.area.as_ref().unwrap().size(), [18, 17]);
+        assert_eq!(
+            self.editor.shore.area.as_ref().unwrap().region.border,
+            area.region.border
+        );
     }
     fn frame(&mut self, events: Vec<egui::Event>) -> usize {
         self.time += 0.1;

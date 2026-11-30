@@ -594,10 +594,18 @@ pub fn along(a: Spot, b: Spot, mut f: impl FnMut(Spot)) {
         ));
     }
 }
+pub(crate) fn road_column(p: Spot) -> Column {
+    let material = if noise(p.0, p.1) % 9 < 2 {
+        Material::Earth
+    } else {
+        Material::Gravel
+    };
+    Column::solid(material, 2)
+}
+
 fn line(plan: &mut Plan, a: Spot, b: Spot, width: i32, wall: bool, height: u8) {
     along(a, b, |p| {
         disk(p, width as f32 * 0.5, |q| {
-            let h = noise(q.0, q.1);
             let c = if wall {
                 let battlement = (q.0 + q.1).rem_euclid(7) < 3;
                 Column {
@@ -605,14 +613,7 @@ fn line(plan: &mut Plan, a: Spot, b: Spot, width: i32, wall: bool, height: u8) {
                     ..Column::solid(Material::Stone, height)
                 }
             } else {
-                Column::solid(
-                    if h % 9 < 2 {
-                        Material::Earth
-                    } else {
-                        Material::Gravel
-                    },
-                    2,
-                )
+                road_column(q)
             };
             plan.insert(q, Some(c));
         })

@@ -257,13 +257,13 @@ impl World {
         }
         self.houses.insert(h.id, h.clone());
     }
-    /// Install independently editable presets after all footprints have been validated as disjoint.
+    /// Commit the validated presets and their shared, unowned paths as one edit.
     pub(crate) fn place_preset_group(
         &mut self,
         parts: impl IntoIterator<Item = (crate::presets::Preset, Spot, i32, Plan)>,
+        mut combined: Plan,
     ) -> Command {
         let mut houses = Vec::new();
-        let mut combined = Plan::new();
         let roads = Plan::new();
         for (preset, anchor, turn, mut plan) in parts {
             let mut house = preset_house(preset, anchor, turn);

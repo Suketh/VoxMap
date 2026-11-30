@@ -38,6 +38,7 @@ fn village_objects_rotate_over_a_path_and_reopen_on_an_older_import() {
         Preset::WattleFence,
         Preset::ReedBed,
         Preset::ShoreStone,
+        Preset::FisherCottage,
     ] {
         let mut world = village_lot();
         let settings = Settings {
@@ -105,7 +106,11 @@ fn village_objects_rotate_over_a_path_and_reopen_on_an_older_import() {
         let mut data: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(data["source"], "kartbild/v2");
-        let version = if preset == Preset::ShoreStone { 12 } else { 11 };
+        let version = match preset {
+            Preset::FisherCottage => 14,
+            Preset::ShoreStone => 12,
+            _ => 11,
+        };
         assert_eq!(data["version"], version);
         data["version"] = (version - 1).into();
         std::fs::write(&path, data.to_string()).unwrap();
@@ -114,6 +119,33 @@ fn village_objects_rotate_over_a_path_and_reopen_on_an_older_import() {
         assert_eq!(world.build.cells(), &street);
         world.replay(&place, true);
         assert_eq!(world.build.cells(), &before);
+    }
+}
+
+#[test]
+fn fisher_cottage_keeps_its_threshold_roof_and_flue_when_turned() {
+    let preset = Preset::FisherCottage;
+    assert!(preset.is_building());
+    for turn in 0..4 {
+        let mut plan = building::Plan::new();
+        let anchor = (80, 80);
+        preset.stamp(&mut plan, anchor, turn, 0);
+        let cell = |x, y| plan[&offset(anchor, x, y, turn)].unwrap();
+        for x in -1..=1 {
+            let door = cell(x, 4);
+            assert_eq!((door.bottom, door.side), (0, Material::Door));
+        }
+        assert_eq!(cell(4, 4).side, Material::Glass);
+        assert_eq!([5, 6, 7].map(|y| cell(0, y).top), [6, 4, 2]);
+        assert!(!plan.contains_key(&offset(anchor, 0, 8, turn)));
+        let ridge = cell(0, 0);
+        let eave = cell(8, 0);
+        assert_eq!((ridge.cap, eave.cap), (Material::Slate, Material::Slate));
+        assert!(ridge.top > eave.top && eave.bottom > 0);
+        let rim = cell(1, -3);
+        let flue = cell(2, -3);
+        assert_eq!((rim.side, flue.cap), (Material::Tile, Material::Coal));
+        assert!(rim.top > flue.top && flue.top > ridge.top);
     }
 }
 
