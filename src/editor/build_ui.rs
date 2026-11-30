@@ -553,7 +553,8 @@ impl Editor {
         if let Some((name, bytes)) = bundled {
             self.new_seed = None;
             if self.may_leave() {
-                self.import_dialog = Some(super::import_ui::ImportDialog::open_bytes(ctx, name, bytes));
+                self.import_dialog =
+                    Some(super::import_ui::ImportDialog::open_bytes(ctx, name, bytes));
             }
             return;
         }

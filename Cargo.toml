@@ -1,6 +1,6 @@
 [package]
 name = "voxmap"
-version = "0.3.5-fork"
+version = "0.3.6-fork"
 edition = "2021"
 description = "Lokal kart- och voxeleditor för Bellaria"
 

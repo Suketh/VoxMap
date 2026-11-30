@@ -163,7 +163,12 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
             (land, lake, e, rgb)
         }
     } else {
-        (c.land(), c.lake, if c.land() { c.height as f32 } else { 0. }, c.rgb)
+        (
+            c.land(),
+            c.lake,
+            if c.land() { c.height as f32 } else { 0. },
+            c.rgb,
+        )
     };
     let paint = c
         .biome
@@ -937,6 +942,15 @@ impl Prism<'_> {
             }
         }
     }
+    /// A ground top with explicit texture coordinates (the draped fine map).
+    fn uv_top(&mut self, z: [f32; 4], uv: [Pos2; 4], colors: [Color32; 4]) {
+        textured_corners(
+            self.mesh,
+            std::array::from_fn(|i| self.base[i] - vec2(0., z[i] * self.rise)),
+            uv,
+            colors,
+        );
+    }
     fn top(&mut self, z: [f32; 4], finish: Finish, swap: bool) {
         self.lit_top(z, finish, swap, [0.; 4]);
     }
@@ -1325,7 +1339,18 @@ fn bounds(cam: Camera, r: Rect, z0: f32, z1: f32) -> Rect {
     b
 }
 pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
-    render(rect, cam, w, &mut pan::Samples::default(), None)
+    render(rect, cam, w, &mut pan::Samples::default(), None, None)
+}
+/// As `mesh`, with open ground taking its colour from the fine map window of
+/// the shared texture (`drape`) at strength `alpha`. Texture coordinates are
+/// for the material atlas alone; `Mapping::rescale` moves them afterwards.
+pub fn mesh_draped(
+    rect: Rect,
+    cam: Camera,
+    w: &World,
+    drape: Option<(crate::drape::Mapping, f32)>,
+) -> Mesh {
+    render(rect, cam, w, &mut pan::Samples::default(), None, drape)
 }
 fn render(
     rect: Rect,
@@ -1333,6 +1358,7 @@ fn render(
     w: &World,
     grid: &mut pan::Samples,
     mut columns: Option<&mut pan::Columns>,
+    drape: Option<(crate::drape::Mapping, f32)>,
 ) -> Mesh {
     let level = world_lod(cam, w);
     let step = pitch(level);
@@ -1641,7 +1667,29 @@ fn render(
                 (i16::from(side_albedo[i]) + i16::from(rgb[i]) - i16::from(albedo[i])).clamp(0, 255)
                     as u8
             });
-            if ground_visible {
+            // Open land can take the fine map: smooth boundaries between land
+            // covers at texel resolution, however coarse the voxel grid is.
+            let draped = drape
+                .filter(|_| ground_visible && s.land && !s.lake && rock.is_none())
+                .and_then(|(mapping, alpha)| {
+                    let corners = [(0., 0.), (step, 0.), (step, step), (0., step)]
+                        .map(|(u, v)| frame.to_world(prism.world + vec2(u, v)));
+                    let uv = mapping.drape(corners)?;
+                    Some((
+                        uv.map(|p| pos2(p.x / mapping.material.x, p.y / mapping.material.y)),
+                        alpha,
+                    ))
+                });
+            if let Some((uv, alpha)) = draped {
+                let ink = Finish::new(Surface::Plain, [255; 3], shade).ink;
+                prism.uv_top([s.z; 4], uv, ground_contact.map(|c| attenuate(ink, c)));
+                let detail = material_detail * (1. - alpha);
+                if detail > 0.01 {
+                    let mut finish = Finish::new(ground_skin, rgb, shade);
+                    finish.ink = finish.ink.gamma_multiply(detail);
+                    prism.lit_top([s.z; 4], finish, false, ground_contact);
+                }
+            } else if ground_visible {
                 Finish::terrain(ground_skin, rgb, shade, material_detail, |finish| {
                     prism.lit_top([s.z; 4], finish, false, ground_contact);
                 });

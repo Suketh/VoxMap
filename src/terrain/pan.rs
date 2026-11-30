@@ -26,7 +26,7 @@ impl PanCache {
             self.columns = Columns::default();
             None
         };
-        super::render(rect, cam, w, &mut self.samples, columns)
+        super::render(rect, cam, w, &mut self.samples, columns, None)
     }
 }
 

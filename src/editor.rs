@@ -122,6 +122,7 @@ pub struct Editor {
     new_seed: Option<u32>,
     detail: crate::detail::Detail,
     fine: crate::cartography::fine::FineMap,
+    drape: Option<crate::drape::Drape>,
     world: World,
     atlas: Atlas,
     materials: egui::TextureHandle,
@@ -158,6 +159,8 @@ struct CachedMesh {
     rect: Rect,
     camera: Camera,
     generation: u64,
+    /// Version of the draped fine map the mesh addresses, if any.
+    drape: Option<u64>,
     geometry: Arc<egui::Mesh>,
     pan: Option<crate::terrain::pan::PanCache>,
 }
@@ -260,6 +263,7 @@ impl Editor {
             new_seed: None,
             detail: Default::default(),
             fine: Default::default(),
+            drape: None,
             world,
             atlas,
             materials,
@@ -1610,6 +1614,13 @@ impl Editor {
         }
         self.hovered = None;
     }
+    /// Changes whenever the map underneath changes: edits bump the revision and
+    /// a new world has a new base.
+    fn map_key(&self) -> u64 {
+        self.revision
+            ^ (Arc::as_ptr(&self.world.base) as u64).rotate_left(17)
+            ^ (self.world.edits.len() as u64).rotate_left(41)
+    }
     fn paint_world(&mut self, p: &Painter, r: Rect, ctx: &egui::Context, exporting: bool) {
         p.rect_filled(r, 0., view::SEA);
         if self.show_grid {
@@ -1627,12 +1638,8 @@ impl Editor {
                 );
             } else {
                 view::map(p, r, self.camera, &self.world, &self.atlas);
-                // Edits change the revision; a new world changes its base.
-                let key = self.revision
-                    ^ (Arc::as_ptr(&self.world.base) as u64).rotate_left(17)
-                    ^ (self.world.edits.len() as u64).rotate_left(41);
-                self.fine
-                    .paint(ctx, p, r, self.camera, &self.world, key);
+                let key = self.map_key();
+                self.fine.paint(ctx, p, r, self.camera, &self.world, key);
             }
             if self.world.base.is_bellaria() {
                 self.detail.paint(
@@ -1673,10 +1680,29 @@ impl Editor {
             }
         }
         let generation = self.world.build.generation;
-        let fresh = self
-            .mesh
-            .as_ref()
-            .is_some_and(|m| m.rect == r && m.camera == self.camera && m.generation == generation);
+        // Between the flat map and the voxel materials the tipped ground wears
+        // the fine map, fading out as the build cells become legible.
+        let draping = {
+            let t = ((self.camera.scale - 18.) / 10.).clamp(0., 1.);
+            let alpha = 1. - t * t * (3. - 2. * t);
+            let level = crate::terrain::world_lod(self.camera, &self.world);
+            (self.camera.voxel && alpha > 0.01 && (2..=4).contains(&level)).then_some(alpha)
+        };
+        let drape = draping.and_then(|alpha| {
+            let key = self.map_key();
+            let d = self
+                .drape
+                .get_or_insert_with(|| crate::drape::Drape::new(ctx));
+            d.ensure_fine(ctx, &self.world, self.camera, r, key)
+                .then(|| (d.mapping(), alpha, d.version))
+        });
+        let drape_version = drape.map(|d| d.2);
+        let fresh = self.mesh.as_ref().is_some_and(|m| {
+            m.rect == r
+                && m.camera == self.camera
+                && m.generation == generation
+                && m.drape == drape_version
+        });
         if !fresh {
             self.emitters = crate::ambient::visible(r, self.camera, &self.world);
             let mut pan = if self.camera.voxel && crate::terrain::lod(self.camera) == 0 {
@@ -1687,16 +1713,29 @@ impl Editor {
             };
             let mut geometry = if let Some(cache) = &mut pan {
                 cache.mesh(r, self.camera, &self.world)
+            } else if let Some((mapping, alpha, _)) = drape {
+                let mut mesh = crate::terrain::mesh_draped(
+                    r,
+                    self.camera,
+                    &self.world,
+                    Some((mapping, alpha)),
+                );
+                mapping.rescale(&mut mesh);
+                mesh
             } else if self.camera.voxel {
                 view::voxel_mesh(r, self.camera, &self.world)
             } else {
                 crate::terrain::map_mesh(r, self.camera, &self.world)
             };
-            geometry.texture_id = self.materials.id();
+            geometry.texture_id = match (&drape, &self.drape) {
+                (Some(_), Some(d)) => d.id(),
+                _ => self.materials.id(),
+            };
             self.mesh = Some(CachedMesh {
                 rect: r,
                 camera: self.camera,
                 generation,
+                drape: drape_version,
                 geometry: Arc::new(geometry),
                 pan,
             });
@@ -1856,9 +1895,7 @@ impl Editor {
                 };
                 match building::design(&self.world, &settings, spot, None) {
                     Ok(plan) => {
-                        let cmd = self
-                            .world
-                            .place_stamp(&settings, spot, plan, Some(village));
+                        let cmd = self.world.place_stamp(&settings, spot, plan, Some(village));
                         self.mesh = None;
                         self.record(cmd);
                         self.status = format!(

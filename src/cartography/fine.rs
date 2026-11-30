@@ -12,7 +12,9 @@
 //!    behåller sin ton och kanten blir skarp. En tunn mörkare kontur följer
 //!    gränsen, som på en målad karta.
 use crate::{building::noise, import::Terrain, view::Camera, world::World};
-use eframe::egui::{self, pos2, Color32, ColorImage, Painter, Rect, TextureHandle, TextureOptions};
+use eframe::egui::{
+    self, pos2, Color32, ColorImage, Painter, Pos2, Rect, TextureHandle, TextureOptions,
+};
 
 /// Fönstrets sida i texlar.
 const SIDE: usize = 2048;
@@ -21,13 +23,40 @@ const FROM: f32 = 2.2;
 const FULL: f32 = 3.4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Window {
+pub(crate) struct Window {
     /// Övre vänstra rutan och antal rutor per sida.
-    x0: i32,
-    y0: i32,
-    n: i32,
+    pub x0: i32,
+    pub y0: i32,
+    pub n: i32,
     /// Texlar per ruta.
-    k: i32,
+    pub k: i32,
+}
+impl Window {
+    /// Täcker fönstret de synliga rutorna `lo..hi`?
+    pub fn covers(self, lo: Pos2, hi: Pos2) -> bool {
+        lo.x >= self.x0 as f32
+            && lo.y >= self.y0 as f32
+            && hi.x <= (self.x0 + self.n) as f32
+            && hi.y <= (self.y0 + self.n) as f32
+    }
+    /// Så många texlar per ruta som fönstret rymmer med marginal kring de
+    /// synliga rutorna, men inte fler än skärmen visar.
+    pub fn choose(lo: Pos2, hi: Pos2, scale: f32) -> Self {
+        let span = (hi.x - lo.x).max(hi.y - lo.y).max(1.);
+        let mut k = 16;
+        while k > 2 && (span * 1.8 * k as f32 > SIDE as f32 || k as f32 > scale * 1.5) {
+            k /= 2;
+        }
+        let n = (SIDE as i32) / k;
+        let snap = (n / 8).max(1);
+        let centre = pos2((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5);
+        Self {
+            x0: ((centre.x as i32 - n / 2).div_euclid(snap)) * snap,
+            y0: ((centre.y as i32 - n / 2).div_euclid(snap)) * snap,
+            n,
+            k,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -76,33 +105,14 @@ impl FineMap {
             cam.plane(r, r.left_top(), 0.),
             cam.plane(r, r.right_bottom(), 0.),
         );
-        let span = (hi.x - lo.x).max(hi.y - lo.y).max(1.);
-        // Så många texlar per ruta som fönstret rymmer med marginal, men inte
-        // fler än skärmen visar.
-        let mut k = 16;
-        while k > 2 && (span * 1.8 * k as f32 > SIDE as f32 || k as f32 > cam.scale * 1.5) {
-            k /= 2;
-        }
-        let n = (SIDE as i32) / k;
-        let current = self.window.filter(|(win, stamp)| {
-            *stamp == key
-                && win.k == k
-                && lo.x >= win.x0 as f32
-                && lo.y >= win.y0 as f32
-                && hi.x <= (win.x0 + win.n) as f32
-                && hi.y <= (win.y0 + win.n) as f32
-        });
+        let wanted = Window::choose(lo, hi, cam.scale);
+        let current = self
+            .window
+            .filter(|(win, stamp)| *stamp == key && win.k == wanted.k && win.covers(lo, hi));
         let win = match current {
             Some((win, _)) => win,
             None => {
-                let snap = (n / 8).max(1);
-                let centre = pos2((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5);
-                let win = Window {
-                    x0: ((centre.x as i32 - n / 2) / snap) * snap,
-                    y0: ((centre.y as i32 - n / 2) / snap) * snap,
-                    n,
-                    k,
-                };
+                let win = wanted;
                 let image = render(w, win);
                 match &mut self.texture {
                     Some(t) => t.set(image, TextureOptions::LINEAR),
@@ -238,7 +248,7 @@ fn value_noise(x: f32, y: f32, seed: i32) -> f32 {
         + (h(ix, iy + 1) * (1. - u) + h(ix + 1, iy + 1) * u) * v
 }
 
-fn render(w: &World, win: Window) -> ColorImage {
+pub(crate) fn render(w: &World, win: Window) -> ColorImage {
     let (tiles, side) = tiles(w, win);
     let k = win.k as usize;
     let size = win.n as usize * k;
@@ -260,7 +270,7 @@ fn render(w: &World, win: Window) -> ColorImage {
                     // Organisk kant: förskjut provpunkten upp till en kvarts ruta, i långa vågor.
                     let jx = (value_noise(wx * 0.8, wy * 0.8, 101) - 0.5) * 0.5;
                     let jy = (value_noise(wx * 0.8, wy * 0.8, 707) - 0.5) * 0.5;
-                    *px = shade(tiles, side, gx + 2. + jx, gy + 2. + jy);
+                    *px = grain(shade(tiles, side, gx + 2. + jx, gy + 2. + jy), wx, wy);
                 }
             });
         }
@@ -269,6 +279,16 @@ fn render(w: &World, win: Window) -> ColorImage {
         size: [size, size],
         pixels,
     }
+}
+
+/// Ett svagt korn i två skalor, så att stora ytor inte blir platta.
+fn grain(c: Color32, x: f32, y: f32) -> Color32 {
+    let g = (value_noise(x * 3.1, y * 3.1, 31) - 0.5) * 0.09
+        + (value_noise(x * 0.9, y * 0.9, 53) - 0.5) * 0.07;
+    let f = 1. + g;
+    let [r, gr, b, a] = c.to_array();
+    let m = |v: u8| ((v as f32 * f).round() as u32).min(a as u32) as u8;
+    Color32::from_rgba_premultiplied(m(r), m(gr), m(b), a)
 }
 
 /// Färgen i en punkt (i rutor, inklusive ramen).

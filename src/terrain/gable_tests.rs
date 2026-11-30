@@ -53,7 +53,14 @@ fn gables_are_closed_behind_projecting_eaves() {
                 detailed: true,
                 ground_contact: [0.; 4],
             }
-            .object(sample_at, near, c, (x, y, crate::building::noise(x, y)), 1., Some(profile));
+            .object(
+                sample_at,
+                near,
+                c,
+                (x, y, crate::building::noise(x, y)),
+                1.,
+                Some(profile),
+            );
             covers(&mesh, probe)
         };
         let (dx, dy) = if edge == 0 { (1, 0) } else { (0, 1) };

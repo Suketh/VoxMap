@@ -1595,52 +1595,42 @@ fn mesh_timing() {
 }
 
 #[test]
-#[ignore]
-fn drape_preview() {
-    let Some(dir) = std::env::var_os("VOXMAP_PREVIEW_DIR") else {
-        return;
-    };
-    let w = World::new(Base::bellaria());
-    let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.));
+fn tipped_ground_wears_the_fine_map_window() {
+    let w = World::new(island());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
     let ctx = eframe::egui::Context::default();
     let mut drape = crate::drape::Drape::new(&ctx);
-    for (name, scale, center) in [("naer", 24., [1100., 760.]), ("mellan", 6., [1100., 760.])] {
-        for blend in [0., 0.5, 1.] {
-            let cam = Camera {
-                center,
-                scale,
-                voxel: true,
-                blend,
-                ..Camera::default()
-            };
-            let input = eframe::egui::RawInput {
-                max_texture_side: Some(16384),
-                ..Default::default()
-            };
-            let _ = ctx.run(input, |ctx| drape.ensure(ctx, &w, cam, r, 0));
-            let _mapping = drape.mapping();
-            let mesh = crate::view::voxel_mesh(r, cam, &w);
-            let region = drape.region().unwrap();
-            let window = drape.compose(&w, region);
-            let material = crate::materials::image();
-            let size = drape.size();
-            let mut atlas = eframe::egui::ColorImage::new(size, eframe::egui::Color32::TRANSPARENT);
-            for y in 0..material.size[1] {
-                for x in 0..material.size[0] {
-                    atlas.pixels[y * size[0] + x] = material.pixels[y * material.size[0] + x];
-                }
-            }
-            for y in 0..window.size[1] {
-                for x in 0..window.size[0] {
-                    atlas.pixels[y * size[0] + material.size[0] + x] =
-                        window.pixels[y * window.size[0] + x];
-                }
-            }
-            rasterise_with(&mesh, r, [25, 47, 58], Some(&atlas))
-                .save(std::path::Path::new(&dir).join(format!("drape-{name}-{blend}.png")))
-                .unwrap();
-        }
-    }
+    let cam = Camera {
+        center: [18., 15.],
+        scale: 14.,
+        voxel: true,
+        blend: 1.,
+        ..Camera::default()
+    };
+    let input = eframe::egui::RawInput {
+        max_texture_side: Some(16384),
+        ..Default::default()
+    };
+    let mut ok = false;
+    let _ = ctx.run(input, |ctx| ok = drape.ensure_fine(ctx, &w, cam, r, 7));
+    assert!(ok, "a wide texture holds the window");
+    let window = drape.region().expect("fine map window");
+    assert!(window.k >= 2 && window.w * window.k == 2048);
+    let mapping = drape.mapping();
+    let mut mesh = crate::terrain::mesh_draped(r, cam, &w, Some((mapping, 1.)));
+    mapping.rescale(&mut mesh);
+    let material_width = mapping.material.x;
+    let draped = mesh
+        .vertices
+        .iter()
+        .filter(|v| v.uv.x > material_width)
+        .count();
+    assert!(
+        draped > 100,
+        "open ground addresses the map window ({draped} vertices)"
+    );
+    let plain = crate::view::voxel_mesh(r, cam, &w);
+    assert!(plain.vertices.iter().all(|v| v.uv.x <= 1.));
 }
 
 #[test]
@@ -1675,7 +1665,10 @@ fn micro_coastline_rounds_hard_convex_and_concave_corners() {
 
     // 95% of coastline cells slope smoothly toward 0 instead of dropping as a vertical cliff.
     let (shore_land, _, shore_z, _) = w.surface_sample(1.5, 1.01);
-    assert!(shore_land && shore_z < 7., "shoreline should slope down smoothly");
+    assert!(
+        shore_land && shore_z < 7.,
+        "shoreline should slope down smoothly"
+    );
 }
 
 #[test]
@@ -1723,8 +1716,14 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         ..Settings::default()
     };
     let hut_plan = crate::building::design(&w, &hut_s, (120, 120), None).unwrap();
-    assert!(hut_plan.get(&(126, 126)).is_none(), "round hut omits outer corners");
-    assert!(hut_plan.get(&(120, 120)).is_some(), "round hut has center peak");
+    assert!(
+        hut_plan.get(&(126, 126)).is_none(),
+        "round hut omits outer corners"
+    );
+    assert!(
+        hut_plan.get(&(120, 120)).is_some(),
+        "round hut has center peak"
+    );
 
     let large_s = Settings {
         brush: Brush::Village,
@@ -1785,7 +1784,9 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
     let pier_spot = (80, 120); // near left shoreline of `island()` (x=16 is water edge)
     let pier_plan = crate::building::design(&w_fort, &coastal_v, pier_spot, None).unwrap();
     assert!(
-        pier_plan.iter().any(|(&(px, _), col)| px < 16 && col.is_some()),
+        pier_plan
+            .iter()
+            .any(|(&(px, _), col)| px < 16 && col.is_some()),
         "coastal village should extend a pier out over water"
     );
 }
@@ -1802,7 +1803,10 @@ fn wildlife_emitters_appear_in_voxel_view_and_toggle_cleanly() {
     };
     let on = crate::ambient::visible_with_wildlife(r, cam, &w, true);
     let off = crate::ambient::visible_with_wildlife(r, cam, &w, false);
-    assert!(!on.is_empty(), "wildlife emitters should appear in voxel view");
+    assert!(
+        !on.is_empty(),
+        "wildlife emitters should appear in voxel view"
+    );
     assert!(on.len() >= off.len());
 }
 
@@ -1873,8 +1877,14 @@ fn natural_road_network_routes_around_lakes_and_connects_villages() {
     w2.place_stamp(&vs, spot, plan, None);
     let exit_east = crate::settlement::village_exit(&w2, (15, 15), (30, 15));
     let exit_west = crate::settlement::village_exit(&w2, (15, 15), (2, 15));
-    assert!(exit_east.0 > 15, "eastbound road should leave from east exit");
-    assert!(exit_west.0 < 15, "westbound road should leave from west exit");
+    assert!(
+        exit_east.0 > 15,
+        "eastbound road should leave from east exit"
+    );
+    assert!(
+        exit_west.0 < 15,
+        "westbound road should leave from west exit"
+    );
 }
 
 #[test]
@@ -1977,7 +1987,10 @@ fn painted_water_matches_connected_water_color() {
 fn settlement_suggestions_find_candidates_and_avoid_existing_villages() {
     let mut w = World::new(Base::bellaria());
     let initial = crate::settlement::suggest(&w);
-    assert!(!initial.is_empty(), "Bellaria should have settlement suggestions");
+    assert!(
+        !initial.is_empty(),
+        "Bellaria should have settlement suggestions"
+    );
     let first = &initial[0];
     w.add_village(Village {
         city: false,

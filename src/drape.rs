@@ -1,18 +1,13 @@
-// Shared texture for the voxel view: the material atlas plus a window of the painted map,
-// so the ground in the voxel view can show the same artwork as the map view.
+// Shared texture for the voxel view: the material atlas plus a window of the fine map
+// (`cartography::fine`), so tipped ground keeps the map view's smooth land-cover boundaries.
 use crate::{
     view::Camera,
     world::{World, MAX_HEIGHT},
 };
 use eframe::egui::{self, pos2, vec2, Color32, ColorImage, Pos2, Rect, TextureHandle, Vec2};
-use std::collections::HashMap;
 
 /// Side of the map window in texels.
 const SLOT: usize = 2048;
-/// Texels per terrain cell in the original art.
-const ART: usize = 4;
-/// Art tiles are 512 px, i.e. 128 terrain cells.
-const ART_CELLS: usize = 512 / ART;
 
 /// Which part of the map the window holds, in terrain cells, at `k` texels per cell.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -34,24 +29,11 @@ pub struct Mapping {
     size: Vec2,
 }
 impl Mapping {
-    /// Material atlas only, as a texture of its own.
-    pub fn plain() -> Self {
-        Self {
-            material: vec2(1., 1.),
-            region: None,
-            origin: 0.,
-            size: vec2(1., 1.),
-        }
-    }
     /// Moves material-atlas coordinates of a mesh built for the material atlas alone.
-    #[allow(dead_code)]
     pub fn rescale(&self, mesh: &mut egui::Mesh) {
         for v in &mut mesh.vertices {
             v.uv = pos2(v.uv.x * self.material.x, v.uv.y * self.material.y);
         }
-    }
-    pub fn drapes(&self) -> bool {
-        self.region.is_some()
     }
     /// Texture coordinates of world points in the map window, if all of them are inside it.
     pub fn drape(&self, corners: [Pos2; 4]) -> Option<[Pos2; 4]> {
@@ -74,7 +56,6 @@ impl Mapping {
 }
 
 /// Shared texture for the voxel view.
-#[allow(dead_code)]
 pub struct Drape {
     texture: TextureHandle,
     material: [usize; 2],
@@ -85,7 +66,6 @@ pub struct Drape {
     stamp: u64,
     /// Bumps whenever texture coordinates change, so cached meshes can be rebuilt.
     pub version: u64,
-    tiles: HashMap<(u32, u32), image::RgbaImage>,
 }
 
 impl Drape {
@@ -100,18 +80,12 @@ impl Drape {
             region: None,
             stamp: u64::MAX,
             version: 0,
-            tiles: HashMap::new(),
         }
     }
     #[cfg(test)]
     pub fn region(&self) -> Option<Region> {
         self.region
     }
-    #[cfg(test)]
-    pub fn size(&self) -> [usize; 2] {
-        self.size
-    }
-    #[allow(dead_code)]
     pub fn id(&self) -> egui::TextureId {
         self.texture.id()
     }
@@ -126,17 +100,23 @@ impl Drape {
             size: vec2(self.size[0] as f32, self.size[1] as f32),
         }
     }
-    /// Makes sure the window covers what `cam` shows. `stamp` changes when the map is edited.
-    pub fn ensure(&mut self, ctx: &egui::Context, world: &World, cam: Camera, r: Rect, stamp: u64) {
-        if world.base.seed.is_some() || !cam.voxel || !self.widen(ctx) {
-            if self.region.take().is_some() {
-                self.version += 1;
-            }
-            return;
+    /// Fills the map window with the fine map (`cartography::fine`) around what
+    /// the tipped camera shows, so voxel ground can take its smooth boundaries.
+    /// Returns false when the texture cannot hold a window on this GPU.
+    pub fn ensure_fine(
+        &mut self,
+        ctx: &egui::Context,
+        world: &World,
+        cam: Camera,
+        r: Rect,
+        stamp: u64,
+    ) -> bool {
+        use crate::cartography::fine::{render, Window};
+        if !self.widen(ctx) {
+            return false;
         }
-        let (mw, mh) = (world.base.level.w, world.base.level.h);
         let mut seen = Rect::NOTHING;
-        for z in [0., MAX_HEIGHT as f32 + 17.] {
+        for z in [0., MAX_HEIGHT as f32 * 0.25] {
             for p in [
                 r.left_top(),
                 r.right_top(),
@@ -146,51 +126,39 @@ impl Drape {
                 seen.extend_with(cam.plane(r, p, z));
             }
         }
-        let map = Rect::from_min_size(Pos2::ZERO, vec2(mw as f32, mh as f32));
-        let seen = seen.intersect(map);
-        let close = seen.width().max(seen.height()) * 1.5 <= (SLOT / ART) as f32;
-        let wanted = if close {
-            // Align to art tiles, with room to pan before the window has to move.
-            let grow = seen.expand(seen.width().max(seen.height()) * 0.25);
-            let snap = |v: f32| (v.max(0.) as usize / ART_CELLS) * ART_CELLS;
-            let (x0, y0) = (snap(grow.left()), snap(grow.top()));
-            let x1 = (grow.right().ceil() as usize).div_ceil(ART_CELLS) * ART_CELLS;
-            let y1 = (grow.bottom().ceil() as usize).div_ceil(ART_CELLS) * ART_CELLS;
-            let span = SLOT / ART;
-            Region {
-                x0,
-                y0,
-                w: (x1 - x0).min(span),
-                h: (y1 - y0).min(span),
-                k: ART,
-            }
-        } else {
-            Region {
-                x0: 0,
-                y0: 0,
-                w: mw.min(SLOT),
-                h: mh.min(SLOT),
-                k: 1,
-            }
-        };
+        let (lo, hi) = (seen.min, seen.max);
+        let wanted = Window::choose(lo, hi, cam.scale);
         let covers = self.region.is_some_and(|have| {
-            have.k == wanted.k
-                && (wanted.k == 1
-                    || (seen.left() >= have.x0 as f32
-                        && seen.top() >= have.y0 as f32
-                        && seen.right() <= (have.x0 + have.w) as f32
-                        && seen.bottom() <= (have.y0 + have.h) as f32))
+            have.k == wanted.k as usize
+                && Window {
+                    x0: have.x0 as i32,
+                    y0: have.y0 as i32,
+                    n: have.w as i32,
+                    k: have.k as i32,
+                }
+                .covers(lo.max(Pos2::ZERO), hi)
         });
         if covers && self.stamp == stamp {
-            return;
+            return true;
         }
-        let region = if covers { self.region.unwrap() } else { wanted };
-        let image = self.compose(world, region);
+        let win = Window {
+            x0: wanted.x0.max(0),
+            y0: wanted.y0.max(0),
+            ..wanted
+        };
+        let image = render(world, win);
         self.texture
             .set_partial([self.material[0], 0], image, crate::materials::options());
-        self.region = Some(region);
+        self.region = Some(Region {
+            x0: win.x0 as usize,
+            y0: win.y0 as usize,
+            w: win.n as usize,
+            h: win.n as usize,
+            k: win.k as usize,
+        });
         self.stamp = stamp;
         self.version += 1;
+        true
     }
     /// Grows the texture to hold the map window. The GPU's limit is only known once the
     /// first frame has run, so this happens on first use.
@@ -216,74 +184,5 @@ impl Drape {
         self.region = None;
         self.version += 1;
         true
-    }
-    pub(crate) fn compose(&mut self, world: &World, r: Region) -> ColorImage {
-        let (w, h) = (r.w * r.k, r.h * r.k);
-        let mut out = ColorImage::new([w, h], Color32::TRANSPARENT);
-        let level = &world.levels[0];
-        let cell = |x: usize, y: usize| level.cells[y * level.w + x];
-        if r.k == 1 {
-            for y in 0..h {
-                for x in 0..w {
-                    let c = cell(r.x0 + x, r.y0 + y);
-                    out.pixels[y * w + x] =
-                        Color32::from_rgba_unmultiplied(c.rgb[0], c.rgb[1], c.rgb[2], c.coverage);
-                }
-            }
-            return out;
-        }
-        let mut wanted = Vec::new();
-        for &(tx, ty, bytes) in crate::detail::art_tiles() {
-            let (tx, ty) = (tx as usize, ty as usize);
-            if tx + ART_CELLS <= r.x0
-                || ty + ART_CELLS <= r.y0
-                || tx >= r.x0 + r.w
-                || ty >= r.y0 + r.h
-            {
-                continue;
-            }
-            let key = (tx as u32, ty as u32);
-            wanted.push(key);
-            let art = self.tiles.entry(key).or_insert_with(|| {
-                image::load_from_memory(bytes)
-                    .expect("Inbyggd kartdetalj")
-                    .into_rgba8()
-            });
-            for (px, py, p) in art.enumerate_pixels() {
-                let (gx, gy) = (tx * ART + px as usize, ty * ART + py as usize);
-                if gx < r.x0 * ART || gy < r.y0 * ART {
-                    continue;
-                }
-                let (x, y) = (gx - r.x0 * ART, gy - r.y0 * ART);
-                if x < w && y < h {
-                    let [cr, cg, cb, ca] = p.0;
-                    out.pixels[y * w + x] = Color32::from_rgba_unmultiplied(cr, cg, cb, ca);
-                }
-            }
-        }
-        self.tiles.retain(|k, _| wanted.contains(k));
-        // Painted mountains and lakes cover the original art, as in the map view.
-        for y in r.y0..r.y0 + r.h {
-            let row = y * level.w;
-            for (&i, _) in world.edits.range(row + r.x0..row + r.x0 + r.w) {
-                let c = level.cells[i];
-                let a = c.coverage as f32 / 255.;
-                let x = i - row - r.x0;
-                for dy in 0..ART {
-                    for dx in 0..ART {
-                        let at = ((y - r.y0) * ART + dy) * w + x * ART + dx;
-                        let [ur, ug, ub, ua] = out.pixels[at].to_srgba_unmultiplied();
-                        let mix = |top: u8, low: u8| (top as f32 * a + low as f32 * (1. - a)) as u8;
-                        out.pixels[at] = Color32::from_rgba_unmultiplied(
-                            mix(c.rgb[0], ur),
-                            mix(c.rgb[1], ug),
-                            mix(c.rgb[2], ub),
-                            mix(c.coverage, ua),
-                        );
-                    }
-                }
-            }
-        }
-        out
     }
 }

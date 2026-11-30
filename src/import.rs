@@ -465,6 +465,90 @@ fn distance(kinds: &[Terrain], w: usize, h: usize, inside: impl Fn(Terrain) -> b
     d
 }
 
+/// Painted texture is not land cover. A brush stroke of lighter paint in a
+/// field, or the dark blue shading of a tree symbol, classifies as its own
+/// small patch. Such patches take the land cover around them:
+///
+/// - open ground (meadow, field, soil, sand, hills) smaller than `10 s²`
+///   pixels, where `s` grows with the image (one per 400 px of its short side);
+/// - meadow inside a field, which on a painted map is the field's own
+///   texture, up to `48 s²`;
+/// - water wholly ringed by woodland, up to `12 s²`: shading, not a pond.
+///
+/// Woodland stays as painted, since a lone tree is a deliberate symbol, and
+/// so do pixels pinned by a calibrated swatch. Land is never absorbed by
+/// water, so small islands survive.
+fn tidy_regions(kinds: &mut [Terrain], pinned: &[bool], w: usize, h: usize) {
+    let s = (w.min(h) / 400).max(1);
+    let area = s * s;
+    let open = |k: Terrain| matches!(k, Plain | Crops | Soil | Desert | Beach | Hill);
+    let woodland = |k: Terrain| matches!(k, Forest | Taiga | Jungle | Tree);
+    let mut seen = vec![false; kinds.len()];
+    let mut component = Vec::new();
+    let mut around: Vec<Terrain> = Vec::new();
+    for start in 0..kinds.len() {
+        if seen[start] {
+            continue;
+        }
+        let kind = kinds[start];
+        component.clear();
+        around.clear();
+        component.push(start);
+        seen[start] = true;
+        let mut at = 0;
+        let mut fixed = false;
+        while at < component.len() {
+            let j = component[at];
+            at += 1;
+            fixed |= pinned[j];
+            neighbors(j, w, h, |n| {
+                if kinds[n] == kind {
+                    if !seen[n] {
+                        seen[n] = true;
+                        component.push(n);
+                    }
+                } else {
+                    around.push(kinds[n]);
+                }
+            });
+        }
+        if fixed || around.is_empty() {
+            continue;
+        }
+        let share = |f: &dyn Fn(Terrain) -> bool| {
+            around.iter().filter(|&&k| f(k)).count() as f32 / around.len() as f32
+        };
+        let limit = if kind == Plain && share(&|k| k == Crops) >= 0.85 {
+            48 * area
+        } else if open(kind) {
+            10 * area
+        } else if kind == Water && share(&woodland) >= 0.85 {
+            12 * area
+        } else {
+            0
+        };
+        if component.len() >= limit {
+            continue;
+        }
+        around.sort_unstable_by_key(|&k| k as u8);
+        let mut best = (0, around[0]);
+        let mut run = (0, around[0]);
+        for &k in &around {
+            run = if k == run.1 { (run.0 + 1, k) } else { (1, k) };
+            if run.0 > best.0 {
+                best = run;
+            }
+        }
+        // Land never drowns: a small island stays an island.
+        if best.1.wet() && !kind.wet() {
+            continue;
+        }
+        for &j in &component {
+            kinds[j] = best.1;
+        }
+    }
+}
+
 fn water_shapes(kinds: &mut [Terrain], w: usize, h: usize, landscape: bool) {
     let width = (w.min(h) / 160).clamp(2, 7) as u16;
     let depth = distance(kinds, w, h, Terrain::wet);
@@ -630,6 +714,9 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
     if landscape {
         crate::landscape::painted_relief(&mut kinds, &pinned, image);
     }
+    if rules != ImportRules::Classic {
+        tidy_regions(&mut kinds, &pinned, w, h);
+    }
     water_shapes(&mut kinds, w, h, landscape);
     // An isolated green symbol is a tree. Continuous green areas form forest.
     let green = kinds.clone();
@@ -763,4 +850,45 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
         level: Level { w, h, cells },
         bounds,
     })
+}
+
+#[cfg(test)]
+mod tidy_tests {
+    use super::*;
+
+    #[test]
+    fn brush_strokes_and_tree_shading_take_the_land_around_them_but_islands_stay() {
+        let (w, h) = (40, 30);
+        let mut kinds = vec![Crops; w * h];
+        // Left: sea with a 3 × 3 island. Middle: a lighter stroke in the field.
+        for y in 0..h {
+            for x in 0..12 {
+                kinds[y * w + x] = Sea;
+            }
+        }
+        for y in 10..13 {
+            for x in 4..7 {
+                kinds[y * w + x] = Plain;
+            }
+        }
+        for y in 12..16 {
+            for x in 20..26 {
+                kinds[y * w + x] = Plain;
+            }
+        }
+        // Right: a tree with dark blue shading in its crown.
+        for y in 4..10 {
+            for x in 30..36 {
+                kinds[y * w + x] = Forest;
+            }
+        }
+        kinds[6 * w + 32] = Water;
+        kinds[7 * w + 33] = Water;
+        let pinned = vec![false; w * h];
+        tidy_regions(&mut kinds, &pinned, w, h);
+        assert_eq!(kinds[11 * w + 5], Plain, "the island stays land");
+        assert_eq!(kinds[13 * w + 22], Crops, "the stroke is part of the field");
+        assert_eq!(kinds[6 * w + 32], Forest, "shading is not a pond");
+        assert_eq!(kinds[5 * w + 2], Sea);
+    }
 }

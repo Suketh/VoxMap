@@ -9,7 +9,8 @@
 //! `xvfb-run -a env -u WAYLAND_DISPLAY LIBGL_ALWAYS_SOFTWARE=1 cargo test --release lekplats -- --ignored`
 //! Bilderna hamnar i `target/lekplats/<VOXMAP_LEKPLATS eller "senaste">/`, så att
 //! en tidigare omgång kan sparas under eget namn och jämföras sida vid sida.
-//! `VOXMAP_LEKPLATS_SCEN=kungarike` fotograferar bara en scen.
+//! `VOXMAP_LEKPLATS_SCEN=kungarike` fotograferar bara en scen, och
+//! `VOXMAP_LEKPLATS_KARTA=nordic_fjords` byter kartan i den scenen.
 use super::*;
 use eframe::{egui::ViewportCommand, App};
 use std::{path::Path, time::Instant};
@@ -115,7 +116,8 @@ fn network() -> (World, Pos2, Pos2) {
 /// mitt och det skogsbryn som ligger närmast mitten.
 fn kingdom() -> (World, Pos2, Pos2) {
     use crate::import::Terrain;
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps/painted_kingdom.jpg");
+    let map = std::env::var("VOXMAP_LEKPLATS_KARTA").unwrap_or_else(|_| "painted_kingdom".into());
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/maps/{map}.jpg"));
     let source = crate::import::read(&path).unwrap();
     let world = World::new(crate::import::interpret(source, vec![]));
     let (w, h) = (world.base.level.w as i32, world.base.level.h as i32);

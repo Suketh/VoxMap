@@ -37,7 +37,11 @@ impl ImportDialog {
             selected: Terrain::Water,
         }
     }
-    pub(super) fn open_bytes(ctx: &egui::Context, name: &'static str, bytes: &'static [u8]) -> Self {
+    pub(super) fn open_bytes(
+        ctx: &egui::Context,
+        name: &'static str,
+        bytes: &'static [u8],
+    ) -> Self {
         Self {
             pending: Some(worker(ctx, move || {
                 let source = import::read_bytes(name, bytes).map_err(|e| e.to_string())?;
