@@ -194,18 +194,17 @@ pub fn suggest(w: &World) -> Vec<Suggestion> {
                     } else if n.lake {
                         river_or_lake += 1;
                     }
-                    if let Some(m) = imported {
-                        match m.at(nx, ny) {
-                            Some(Terrain::Sea) => sea_count += 1,
-                            Some(Terrain::River | Terrain::Lake) => river_or_lake += 1,
-                            Some(Terrain::Crops | Terrain::Plain) => fertile += 1,
-                            Some(
-                                Terrain::Mountain
-                                | Terrain::IronOre
-                                | Terrain::CopperOre
-                                | Terrain::Coal
-                                | Terrain::Granite,
-                            ) => mountain_or_ore += 1,
+                    let terrain = n.biome.or_else(|| imported.and_then(|m| m.at(nx, ny)));
+                    if let Some(kind) = terrain {
+                        match kind {
+                            Terrain::Sea => sea_count += 1,
+                            Terrain::River | Terrain::Lake => river_or_lake += 1,
+                            Terrain::Crops | Terrain::Plain => fertile += 1,
+                            Terrain::Mountain
+                            | Terrain::IronOre
+                            | Terrain::CopperOre
+                            | Terrain::Coal
+                            | Terrain::Granite => mountain_or_ore += 1,
                             _ => {}
                         }
                     } else {
@@ -361,6 +360,27 @@ impl PartialOrd for Node {
     }
 }
 
+const ROAD_WIDTH: i32 = 5;
+
+fn road_center((x, y): building::Spot) -> building::Spot {
+    (x * SUB + SUB / 2, y * SUB + SUB / 2)
+}
+
+fn road_fits(w: &World, a: building::Spot, b: building::Spot) -> bool {
+    // A step between adjacent tile centres can touch up to four terrain tiles.
+    if [a, b, (a.0, b.1), (b.0, a.1)]
+        .iter()
+        .all(|&tile| w.build.get(4, tile).is_none())
+    {
+        return true;
+    }
+    let mut clear = true;
+    building::line_cells(road_center(a), road_center(b), ROAD_WIDTH, |q| {
+        clear = clear && w.build.get(0, q).is_none_or(|c| c.is_path());
+    });
+    clear
+}
+
 /// Finds a natural terrain-following path (avoiding steep slopes, water, and buildings) between two cell coordinates.
 pub fn natural_path(w: &World, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32, i32)> {
     let (mw, mh) = (w.base.level.w as i32, w.base.level.h as i32);
@@ -437,6 +457,7 @@ pub fn natural_path(w: &World, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32,
                 || (dx != 0
                     && dy != 0
                     && (!open_ground((pos.0, next.1)) || !open_ground((next.0, pos.1))))
+                || !road_fits(w, pos, next)
             {
                 continue;
             }
@@ -446,8 +467,6 @@ pub fn natural_path(w: &World, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32,
             if let Some(col) = w.build.get(4, next) {
                 if col.is_path() {
                     step_cost *= 0.35;
-                } else if col.owner != 0 {
-                    step_cost += 40.0;
                 }
             }
             let ng = g + step_cost;
@@ -507,20 +526,22 @@ pub fn build_road_network(w: &mut World) -> Option<(Command, usize)> {
         if path.len() < 2 {
             continue;
         }
-        connected += 1;
-        // Convert cell path to sub-cell road segments, skipping existing buildings/walls/water.
+        let cells_before = plan.len();
         for pair in path.windows(2) {
-            let p0 = (pair[0].0 * SUB + SUB / 2, pair[0].1 * SUB + SUB / 2);
-            let p1 = (pair[1].0 * SUB + SUB / 2, pair[1].1 * SUB + SUB / 2);
-            building::line(&mut plan, p0, p1, 5, false, 0);
+            building::line_cells(
+                road_center(pair[0]),
+                road_center(pair[1]),
+                ROAD_WIDTH,
+                |q| {
+                    if w.build.get(0, q).is_none() {
+                        plan.entry(q)
+                            .or_insert_with(|| Some(building::road_column(q)));
+                    }
+                },
+            );
         }
+        connected += usize::from(plan.len() > cells_before);
     }
-    plan.retain(|&q, _| {
-        let cx = q.0.div_euclid(SUB);
-        let cy = q.1.div_euclid(SUB);
-        let c = w.cell(cx, cy);
-        c.land() && !c.lake && w.build.get(0, q).is_none_or(|col| col.is_path())
-    });
     if plan.is_empty() {
         return None;
     }

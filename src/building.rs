@@ -230,6 +230,19 @@ impl VillageStyle {
         Self::Desert,
         Self::Jungle,
     ];
+    pub(crate) fn roofs(self) -> [(Material, &'static str); 2] {
+        use Material::*;
+        match self {
+            Self::Classic | Self::Medieval => [(Tile, "Tegel"), (Slate, "Skiffer")],
+            Self::Nordic | Self::Coastal => [(Slate, "Skiffer"), (Tile, "Tegel")],
+            Self::Desert => [(Sandstone, "Sandsten"), (Tile, "Tegel")],
+            Self::Jungle => [(Palm, "Palmblad"), (Tile, "Tegel")],
+            Self::Auto => [(Tile, "Stilens tak"), (Slate, "Alternativt tak")],
+        }
+    }
+    pub(crate) fn has_roof_options(self, kind: HouseKind) -> bool {
+        kind != HouseKind::Tower || !matches!(self, Self::Classic | Self::Medieval | Self::Desert)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Auto => "Anpassad (Biom)",
@@ -256,7 +269,10 @@ impl VillageStyle {
         if self != Self::Auto {
             return self;
         }
-        let kind = w.base.imported.as_ref().and_then(|m| m.at(cell_x, cell_y));
+        let kind = w
+            .cell(cell_x, cell_y)
+            .biome
+            .or_else(|| w.base.imported.as_ref().and_then(|m| m.at(cell_x, cell_y)));
         let mut near_sea = false;
         for dy in -6..=6 {
             for dx in -6..=6 {
@@ -546,44 +562,16 @@ pub(crate) fn house_with_kind(
     } else {
         style
     };
-    let (wall, frame_mat, default_cap, alt_cap, chimney_mat) = match style {
-        VillageStyle::Nordic => (
-            Material::Timber,
-            Material::Stone,
-            Material::Slate,
-            Material::Tile,
-            Material::Stone,
-        ),
-        VillageStyle::Coastal => (
-            Material::Plaster,
-            Material::Slate,
-            Material::Slate,
-            Material::Tile,
-            Material::Stone,
-        ),
-        VillageStyle::Desert => (
-            Material::Sandstone,
-            Material::Sand,
-            Material::Sandstone,
-            Material::Tile,
-            Material::Sandstone,
-        ),
-        VillageStyle::Jungle => (
-            Material::Timber,
-            Material::Timber,
-            Material::Palm,
-            Material::Tile,
-            Material::Stone,
-        ),
-        VillageStyle::Classic | VillageStyle::Medieval | VillageStyle::Auto => (
-            Material::Plaster,
-            Material::Timber,
-            Material::Tile,
-            Material::Slate,
-            Material::Stone,
-        ),
+    let (wall, frame_mat, chimney_mat) = match style {
+        VillageStyle::Nordic => (Material::Timber, Material::Stone, Material::Stone),
+        VillageStyle::Coastal => (Material::Plaster, Material::Slate, Material::Stone),
+        VillageStyle::Desert => (Material::Sandstone, Material::Sand, Material::Sandstone),
+        VillageStyle::Jungle => (Material::Timber, Material::Timber, Material::Stone),
+        VillageStyle::Classic | VillageStyle::Medieval | VillageStyle::Auto => {
+            (Material::Plaster, Material::Timber, Material::Stone)
+        }
     };
-    let cap = if slate { alt_cap } else { default_cap };
+    let cap = style.roofs()[usize::from(slate)].0;
     let long = kind == HouseKind::Longhouse;
     let end = if long { 10 } else { 7 };
     let floor = [(-end, -5), (end, -5), (end, 5), (-end, 5), (0, 0)]
@@ -1154,20 +1142,22 @@ pub(crate) fn road_column(p: Spot) -> Column {
     Column::solid(material, 2)
 }
 
+pub(crate) fn line_cells(a: Spot, b: Spot, width: i32, mut visit: impl FnMut(Spot)) {
+    along(a, b, |p| disk(p, width as f32 * 0.5, &mut visit));
+}
+
 pub(crate) fn line(plan: &mut Plan, a: Spot, b: Spot, width: i32, wall: bool, height: u8) {
-    along(a, b, |p| {
-        disk(p, width as f32 * 0.5, |q| {
-            let c = if wall {
-                let battlement = (q.0 + q.1).rem_euclid(7) < 3;
-                Column {
-                    top: height.saturating_add(if battlement { 8 } else { 0 }),
-                    ..Column::solid(Material::Stone, height)
-                }
-            } else {
-                road_column(q)
-            };
-            plan.insert(q, Some(c));
-        })
+    line_cells(a, b, width, |q| {
+        let c = if wall {
+            let battlement = (q.0 + q.1).rem_euclid(7) < 3;
+            Column {
+                top: height.saturating_add(if battlement { 8 } else { 0 }),
+                ..Column::solid(Material::Stone, height)
+            }
+        } else {
+            road_column(q)
+        };
+        plan.insert(q, Some(c));
     });
 }
 pub fn design(

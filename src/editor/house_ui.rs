@@ -218,14 +218,16 @@ impl Editor {
                 }
             });
         } else if h.preset.is_none() {
-            ui.label("Takmaterial");
-            ui.horizontal(|ui| {
-                for (slate, label) in [(false, "Tegel"), (true, "Skiffer")] {
-                    if ui.selectable_label(h.slate == slate, label).clicked() {
-                        self.commit_house(h.door, h.turn, slate);
+            if h.style.has_roof_options(h.kind) {
+                ui.label("Takmaterial");
+                ui.horizontal(|ui| {
+                    for (alternate, (_, label)) in [false, true].into_iter().zip(h.style.roofs()) {
+                        if ui.selectable_label(h.slate == alternate, label).clicked() {
+                            self.commit_house(h.door, h.turn, alternate);
+                        }
                     }
-                }
-            });
+                });
+            }
             ui.label("Byggnadsstil");
             ui.horizontal_wrapped(|ui| {
                 for style in building::VillageStyle::CONCRETE {

@@ -1901,6 +1901,85 @@ fn automatic_roads_detour_around_reserves_and_skip_an_impassable_crossing() {
 }
 
 #[test]
+fn changing_the_roof_matches_a_fresh_house_in_each_style() {
+    use crate::building::{self, Brush, HouseKind, Settings, VillageStyle};
+    let spot = (120, 120);
+    for style in VillageStyle::CONCRETE {
+        for kind in [HouseKind::Cottage, HouseKind::Tower, HouseKind::Smithy] {
+            let mut w = World::new(island());
+            let settings = Settings {
+                brush: Brush::House,
+                style,
+                house_kind: kind,
+                ..Default::default()
+            };
+            let stamp = building::design(&w, &settings, spot, None).unwrap();
+            w.place_stamp(&settings, spot, stamp, None);
+            let h = w.houses[&1].clone();
+            let original = w.build.cells().clone();
+            let mut expected = World::new(island());
+            let alt = Settings {
+                slate: true,
+                ..settings
+            };
+            let target = building::design(&expected, &alt, spot, None).unwrap();
+            expected.place_stamp(&alt, spot, target, None);
+            let cmd = w.edit_house(h.id, h.door, h.turn, true).unwrap().unwrap();
+            assert!(
+                w.build.cells() == expected.build.cells(),
+                "{style:?} {kind:?}"
+            );
+            w.replay(&cmd, false);
+            assert!(w.build.cells() == &original, "{style:?} {kind:?} undo");
+        }
+    }
+}
+
+#[test]
+fn a_road_only_connects_villages_through_a_wide_enough_opening() {
+    use crate::building::{self, Plan, SUB};
+    let mut w = World::new(island());
+    for (x, name) in [(6, "Västby"), (26, "Östby")] {
+        w.add_village(Village {
+            city: false,
+            name: name.into(),
+            x,
+            y: 14,
+        })
+        .unwrap();
+    }
+    let wall_x = 16 * SUB;
+    let gate_y = 7 * SUB + SUB / 2;
+    let mut wall = Plan::new();
+    building::line(
+        &mut wall,
+        (wall_x, 0),
+        (wall_x, w.base.level.h as i32 * SUB - 1),
+        1,
+        true,
+        20,
+    );
+    wall.remove(&(wall_x, gate_y));
+    w.build.apply(wall);
+    let before = w.build.cells().clone();
+    assert!(crate::settlement::build_road_network(&mut w).is_none());
+    assert_eq!(w.build.cells(), &before);
+    w.build.apply(
+        (gate_y - 2..=gate_y + 2)
+            .map(|y| ((wall_x, y), None))
+            .collect(),
+    );
+    let open = w.build.cells().clone();
+    let (road, count) = crate::settlement::build_road_network(&mut w).unwrap();
+    assert_eq!(count, 1);
+    for y in gate_y - 2..=gate_y + 2 {
+        assert!(w.build.get(0, (wall_x, y)).is_some_and(|c| c.is_path()));
+    }
+    w.replay(&road, false);
+    assert_eq!(w.build.cells(), &open);
+}
+
+#[test]
 fn roads_clear_entire_trees_instead_of_slicing_them() {
     use crate::building::{self, Brush, Material, Settings};
     let mut w = World::new(island());
@@ -1931,6 +2010,51 @@ fn roads_clear_entire_trees_instead_of_slicing_them() {
             .any(|c| matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine)),
         "entire tree should be cleared when touched by a road"
     );
+}
+
+#[test]
+fn settlements_use_painted_biomes_over_the_imported_map() {
+    use crate::{
+        building::VillageStyle,
+        import::{interpret, Source, Swatch, Terrain},
+        settlement,
+        world::Edit,
+    };
+    let base = interpret(
+        Arc::new(Source {
+            name: "Slätten".into(),
+            original_size: [48, 48],
+            image: image::RgbaImage::from_pixel(48, 48, image::Rgba([132, 154, 90, 255])),
+        }),
+        vec![Swatch {
+            rgb: [132, 154, 90],
+            terrain: Terrain::Plain,
+        }],
+    );
+    let mut w = World::new(base);
+    for i in 0..48 * 48 {
+        w.set(
+            i,
+            Some(Edit {
+                height: 8,
+                lake: false,
+                biome: Some(Terrain::Granite),
+            }),
+        );
+    }
+    w.set(
+        14 * 48 + 14,
+        Some(Edit {
+            height: 8,
+            lake: false,
+            biome: Some(Terrain::Taiga),
+        }),
+    );
+    w.flush();
+    assert_eq!(VillageStyle::Auto.resolve(&w, 14, 14), VillageStyle::Nordic);
+    assert!(settlement::suggest(&w)
+        .iter()
+        .any(|s| s.kind == settlement::SettlementKind::Mining));
 }
 
 #[test]

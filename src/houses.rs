@@ -370,6 +370,21 @@ impl World {
         }
         let mut plan = Plan::new();
         let mut destination = Vec::new();
+        let roof_templates = (old.slate != slate).then(|| {
+            [old.slate, slate].map(|variant| {
+                let mut stamp = Plan::new();
+                building::house_with_kind(
+                    &mut stamp,
+                    self,
+                    old.center(),
+                    old.turn,
+                    variant,
+                    old.kind,
+                    old.style,
+                );
+                stamp
+            })
+        });
         for p in old.cells() {
             let Some(mut c) = self.build.get(0, p).filter(|c| c.owner == id) else {
                 continue;
@@ -389,15 +404,12 @@ impl World {
                 c.floor = (i32::from(c.floor) + i32::from(next.floor) - i32::from(old.floor))
                     .clamp(0, i32::from(MAX_HEIGHT) * 16) as u16;
             }
-            if old.slate != slate
-                && matches!(c.cap, Material::Tile | Material::Slate)
-                && c.floor != FOLLOW
-            {
-                c.cap = if slate {
-                    Material::Slate
-                } else {
-                    Material::Tile
-                };
+            if let Some([before, after]) = &roof_templates {
+                if let (Some(Some(from)), Some(Some(to))) = (before.get(&p), after.get(&p)) {
+                    if c.floor != FOLLOW && c.cap == from.cap {
+                        c.cap = to.cap;
+                    }
+                }
             }
             plan.insert(p, old.background(p));
             destination.push((q, Some(c)));

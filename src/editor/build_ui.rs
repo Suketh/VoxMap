@@ -193,9 +193,13 @@ impl Editor {
                     for (dye, label) in Dye::ALL {
                         ui.selectable_value(&mut s.dye, dye, label);
                     }
-                } else if s.brush != Brush::Library {
-                    ui.selectable_value(&mut s.slate, false, "Tegeltak");
-                    ui.selectable_value(&mut s.slate, true, "Skiffertak");
+                } else if s.brush == Brush::Village
+                    || (s.brush == Brush::House && s.style.has_roof_options(s.house_kind))
+                {
+                    ui.label("Takmaterial");
+                    for (alternate, (_, label)) in [false, true].into_iter().zip(s.style.roofs()) {
+                        ui.selectable_value(&mut s.slate, alternate, label);
+                    }
                 }
             });
             if matches!(s.brush, Brush::House | Brush::Village) {
