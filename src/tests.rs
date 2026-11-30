@@ -7,6 +7,435 @@ use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::sync::Arc;
 
 #[test]
+fn overview_materials_follow_imported_and_painted_area_coverage() {
+    use crate::{
+        import::{interpret, Source, Swatch, Terrain},
+        world::Edit,
+    };
+    let rgb = [52, 97, 74];
+    let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([52, 97, 74, 255]));
+    let base = interpret(
+        Arc::new(Source {
+            name: "Lillskogen".into(),
+            original_size: [8, 8],
+            image,
+        }),
+        vec![Swatch {
+            rgb,
+            terrain: Terrain::Forest,
+        }],
+    );
+    let mut world = World::new(base);
+    let at = |world: &World| world.levels[1].get(1, 1).biome;
+    assert_eq!(at(&world), Some(Terrain::Forest));
+
+    let cells = [18, 19, 26];
+    for (&i, expected) in cells
+        .iter()
+        .zip([Some(Terrain::Forest), None, Some(Terrain::Granite)])
+    {
+        let mut edit = Edit::from(world.base.level.cells[i]);
+        edit.biome = Some(Terrain::Granite);
+        world.set(i, Some(edit));
+        world.flush();
+        assert_eq!(at(&world), expected);
+    }
+    for i in cells {
+        world.set(i, None);
+    }
+    world.flush();
+    assert_eq!(at(&world), Some(Terrain::Forest));
+    assert_eq!(world.painted_cells, 0);
+}
+
+#[test]
+fn atlas_upgrades_a_legacy_map_and_preserves_names_and_borders_through_history() {
+    use crate::atlas::{Region, RegionKind};
+    let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Provkarta.voxmap");
+    let (mut world, camera) = project::load(&old, Base::bellaria()).unwrap();
+    let original = world.villages[0].clone();
+    let pos = [original.x, original.y];
+    let edits = world.edits.clone();
+    assert!(!original.city && world.name.is_none());
+    let rename = world.edit_settlement(0, "  Åby  ", false).unwrap().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spelvärld.voxmap");
+    project::save(&path, &world, camera).unwrap();
+    let contents =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(contents()["version"], 6);
+    let city = world.edit_settlement(0, "Åby", true).unwrap().unwrap();
+    assert!(world.edit_settlement(0, "Åby", true).unwrap().is_none());
+    assert!(world.edit_settlement(0, "   ", true).is_err());
+    let title = world.rename("Västanvind").unwrap().unwrap();
+    let region = Region {
+        name: "Kustlandet".into(),
+        kind: RegionKind::Country,
+        border: vec![[10, 10], [50, 10], [50, 50], [30, 28], [10, 50]],
+    };
+    let polygon = world.edit_region(None, region.clone()).unwrap().unwrap();
+    let new_name = world
+        .edit_region(
+            Some(0),
+            Region {
+                name: "Södra kusten".into(),
+                kind: RegionKind::Landscape,
+                ..region.clone()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    project::save(&path, &world, camera).unwrap();
+    let json = contents();
+    assert_eq!(json["version"], 10);
+    let (restored, _) = project::load(&path, world.base.clone()).unwrap();
+    assert_eq!(restored.name.as_deref(), Some("Västanvind"));
+    assert_eq!(restored.regions, world.regions);
+    assert_eq!(restored.villages, world.villages);
+    assert_eq!(restored.edits, edits);
+    for change in [&new_name, &polygon, &title, &city, &rename] {
+        world.replay(change, false);
+    }
+    assert!(world.regions.is_empty() && world.name.is_none());
+    assert_eq!(world.villages[0], original);
+    for change in [&rename, &city, &title, &polygon, &new_name] {
+        world.replay(change, true);
+    }
+    assert_eq!(world.regions, restored.regions);
+    assert_eq!([world.villages[0].x, world.villages[0].y], pos);
+    let mut bad = json.clone();
+    bad["version"] = 9.into();
+    std::fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    assert!(project::load(&path, world.base.clone()).is_err());
+    bad = json;
+    bad["regions"][0]["border"] = serde_json::json!([[0, 0], [10, 10], [0, 10], [10, 0]]);
+    std::fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    assert!(project::load(&path, world.base.clone()).is_err());
+}
+
+#[test]
+fn atlas_regions_reject_broken_borders_and_label_concave_shapes_inside() {
+    use crate::atlas::{Region, RegionKind};
+    let mut world = World::new(island());
+    let region = Region {
+        name: "Östra dalen".into(),
+        kind: RegionKind::District,
+        border: vec![
+            [1, 1],
+            [14, 1],
+            [14, 13],
+            [11, 13],
+            [11, 3],
+            [3, 3],
+            [3, 13],
+            [1, 13],
+        ],
+    };
+    world.edit_region(None, region.clone()).unwrap();
+    let [x, y] = region.label_point();
+    assert!(region.contains(x, y) && !region.contains(8., 8.));
+    for border in [
+        vec![[0, 0], [10, 10], [0, 10], [10, 0]],
+        vec![[0, 0], [0, 0], [7, 1]],
+        vec![[0, 0], [10, 0], [6, 0]],
+        vec![[0, 0], [6, 2], [99999, 1]],
+    ] {
+        assert!(world
+            .edit_region(
+                Some(0),
+                Region {
+                    border,
+                    ..region.clone()
+                }
+            )
+            .is_err());
+        assert_eq!(world.regions, vec![region.clone()]);
+    }
+}
+
+#[test]
+fn local_biomes_change_a_single_grove_and_restore_vegetation_after_reopen() {
+    use crate::{
+        import::{self, Terrain},
+        sculpt::{Brush, Operation},
+        terrain,
+    };
+    let base = import::interpret(
+        Arc::new(import::Source {
+            name: "Två lundar".into(),
+            original_size: [32, 24],
+            image: image::RgbaImage::from_pixel(32, 24, image::Rgba([36, 100, 42, 255])),
+        }),
+        vec![import::Swatch {
+            rgb: [36, 100, 42],
+            terrain: Terrain::Forest,
+        }],
+    );
+    let cam = Camera {
+        scale: 120.,
+        voxel: true,
+        ..Default::default()
+    };
+    let mut world = World::new(base.clone());
+    let point = pos2(10.5, 10.5);
+    let height = |w: &World, p: Pos2| terrain::height(cam, p, w);
+    let before = height(&world, point);
+    let other = height(&world, pos2(20.5, 10.5));
+    let brush = Brush {
+        radius: 1.,
+        hardness: 1.,
+        ..Default::default()
+    };
+    let mut stroke = Stroke::default();
+    world.dab(
+        &mut stroke,
+        [point.x, point.y],
+        brush,
+        Operation::Biome(Some(Terrain::Plain)),
+    );
+    let undo = world.finish(stroke).unwrap();
+    world.flush();
+    assert!(height(&world, point) + 0.2 < before);
+    assert_eq!(height(&world, pos2(20.5, 10.5)), other);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Glänta.voxmap");
+    project::save(&path, &world, cam).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(json["version"], 9);
+    let (mut copy, _) = project::load(&path, island()).unwrap();
+    assert_eq!(copy.cell(10, 10).rgb, world.cell(10, 10).rgb);
+    assert_eq!(height(&copy, point), height(&world, point));
+    copy.replay(&undo, false);
+    copy.flush();
+    assert_eq!(copy.painted_cells, 0);
+    assert_eq!(height(&copy, point), before);
+    copy.replay(&undo, true);
+    copy.dab(
+        &mut Stroke::default(),
+        [point.x, point.y],
+        brush,
+        Operation::Biome(None),
+    );
+    copy.flush();
+    assert!(copy.edits.is_empty());
+    assert_eq!(height(&copy, point), before);
+    json["version"] = 8.into();
+    std::fs::write(&path, json.to_string()).unwrap();
+    assert!(project::load(&path, base).is_err());
+}
+
+#[test]
+fn sculpt_modes_preserve_a_stroke_baseline_and_keep_water_out_of_land_brushes() {
+    use crate::{
+        import::Terrain,
+        sculpt::{Brush, Mode, Operation},
+    };
+    let mut world = World::new(island());
+    let mut brush = Brush {
+        radius: 2.,
+        square: true,
+        hardness: 1.,
+        strength: 13,
+        target: 23,
+        step: 6,
+    };
+    let apply = |w: &mut World, mode: Mode, brush: Brush| {
+        let mut stroke = Stroke::default();
+        for _ in 0..3 {
+            w.dab(&mut stroke, [10.5, 10.5], brush, Operation::Shape(mode));
+        }
+        w.finish(stroke).unwrap()
+    };
+    let _ = apply(&mut world, Mode::Flatten, brush);
+    assert_eq!(world.cell(12, 12).height, 23);
+    let terrace = apply(&mut world, Mode::Terrace, brush);
+    assert_eq!(world.cell(10, 10).height, 24);
+    world.replay(&terrace, false);
+    let lower = apply(&mut world, Mode::Lower, brush);
+    assert_eq!(world.cell(10, 10).height, 10);
+    world.replay(&lower, false);
+    brush.radius = 1.;
+    brush.square = false;
+    brush.strength = 18;
+    let _ = apply(&mut world, Mode::Raise, brush);
+    let peak = world.cell(10, 10).height;
+    let smooth = apply(&mut world, Mode::Smooth, brush);
+    assert!(world.cell(10, 10).height < peak);
+    world.replay(&smooth, false);
+    assert_eq!(world.cell(10, 10).height, peak);
+    world.dab(&mut Stroke::default(), [10.5, 10.5], brush, Operation::Lake);
+    world.dab(
+        &mut Stroke::default(),
+        [10.5, 10.5],
+        brush,
+        Operation::Biome(Some(Terrain::Desert)),
+    );
+    assert!(world.cell(10, 10).lake && world.cell(10, 10).biome.is_none());
+    world.dab(
+        &mut Stroke::default(),
+        [0.5, 0.5],
+        brush,
+        Operation::Biome(Some(Terrain::Taiga)),
+    );
+    assert!(!world.cell(0, 0).land() && world.cell(0, 0).biome.is_none());
+}
+
+#[test]
+fn borgfors_uses_editable_assets_across_both_riverbanks() {
+    use crate::{building, example::Scene, presets::Preset};
+    let (mut world, cam) = Scene::Borgfors.build();
+    assert_eq!(world.bookmarks.len(), 4);
+    let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Borgfors.voxmap");
+    let (sample, camera) = project::load(&packaged, world.base.clone()).unwrap();
+    assert_eq!(sample.edits, world.edits);
+    assert_eq!(sample.build.cells(), world.build.cells());
+    assert_eq!(sample.houses, world.houses);
+    assert_eq!(sample.villages, world.villages);
+    assert_eq!(sample.bookmarks, world.bookmarks);
+    assert_eq!(camera, cam);
+    for preset in [
+        Preset::Keep,
+        Preset::ArchBridge,
+        Preset::TimberHall,
+        Preset::Smithy,
+        Preset::WattleFence,
+        Preset::ReedBed,
+    ] {
+        let obj = world
+            .houses
+            .values()
+            .find(|h| h.preset == Some(preset))
+            .unwrap()
+            .clone();
+        if preset == Preset::ArchBridge {
+            assert!(obj.cells().any(|p| !building::dry(&world, p)
+                && world
+                    .build
+                    .get(0, p)
+                    .is_some_and(|c| c.owner == obj.id && c.bottom > 0)));
+            assert!(building::dry(&world, obj.center()));
+            assert!(building::dry(
+                &world,
+                building::offset(obj.center(), 0, obj.half_depth(), obj.turn)
+            ));
+        }
+        let original = world.build.cells().clone();
+        let cmd = world
+            .edit_house(obj.id, (540 * 16, 390 * 16), 1, false)
+            .unwrap()
+            .unwrap();
+        world.replay(&cmd, false);
+        assert_eq!(&original, world.build.cells());
+        world.replay(&cmd, true);
+        world.replay(&cmd, false);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Borgfors.voxmap");
+    project::save(&path, &world, cam).unwrap();
+    let (copy, view) = project::load(&path, island()).unwrap();
+    assert_eq!(cam, view);
+    assert_eq!(copy.edits, world.edits);
+    assert_eq!(copy.bookmarks, world.bookmarks);
+    assert_eq!(copy.houses, world.houses);
+    assert_eq!(copy.build.cells(), world.build.cells());
+}
+
+#[test]
+fn polar_continents_keep_both_shelves_ocean_and_the_saved_generator() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Polarhav.voxmap");
+    for seed in [0, 84219, u32::MAX] {
+        let base = Base::generated(seed);
+        let classic = Base::from_seed(seed, false);
+        let level = &base.level;
+        for x in (0..level.w as i32).step_by(17) {
+            assert!(level.get(x, 0).land() && level.get(x, 767).land());
+            assert!(!level.get(x, 75).land() && !level.get(x, 692).land());
+        }
+        assert!(level.get(512, 384).land());
+        for (source, other) in [
+            (base.clone(), classic.clone()),
+            (classic.clone(), base.clone()),
+        ] {
+            let world = World::new(source.clone());
+            project::save(&path, &world, Camera::default()).unwrap();
+            let (copy, _) = project::load(&path, other).unwrap();
+            assert_eq!(copy.base.polar, source.polar);
+            assert!(copy
+                .base
+                .level
+                .cells
+                .iter()
+                .zip(&source.level.cells)
+                .all(|(a, b)| (a.coverage, a.height, a.rgb) == (b.coverage, b.height, b.rgb)));
+        }
+    }
+}
+
+#[test]
+fn coastal_library_places_rotates_and_reopens_all_objects() {
+    use crate::building::{self, Brush, Settings};
+    let (mut world, cam) = crate::example::Scene::Harbor.build();
+    let pier = world
+        .houses
+        .values()
+        .find(|h| h.preset == Some(crate::presets::Preset::Pier))
+        .unwrap();
+    let offshore = pier
+        .cells()
+        .find(|&p| {
+            world.build.get(0, p).is_some_and(|c| c.owner == pier.id) && !building::dry(&world, p)
+        })
+        .unwrap();
+    let block = Settings {
+        brush: Brush::Block,
+        width: 1,
+        material: building::Material::DockPlank,
+        ..Default::default()
+    };
+    let deck = building::design(&world, &block, offshore, None).unwrap();
+    assert_eq!(deck[&offshore].unwrap().owner, pier.id);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Kusthamn.voxmap");
+    project::save(&path, &world, cam).unwrap();
+    let (copy, _) = project::load(&path, island()).unwrap();
+    assert_eq!(copy.build.cells(), world.build.cells());
+    assert_eq!(copy.houses, world.houses);
+    let dest = (512 * 16, 384 * 16);
+    for (_, group) in crate::presets::Preset::GROUPS {
+        for &preset in group {
+            if preset.project_version() != 8 {
+                continue; // Kusthamn contains the original set of coastal objects.
+            }
+            let obj = world
+                .houses
+                .values()
+                .find(|h| h.preset == Some(preset))
+                .unwrap()
+                .clone();
+            let settings = Settings {
+                brush: Brush::Library,
+                preset,
+                ..Default::default()
+            };
+            let stamp = building::design(&world, &settings, dest, None).unwrap();
+            assert!(!stamp.is_empty() && stamp.values().flatten().all(|c| c.valid()));
+            assert!(building::design(&world, &settings, (0, 75 * 16), None).is_err());
+            let cmd = world
+                .edit_house(obj.id, dest, obj.turn + 1, false)
+                .unwrap()
+                .unwrap();
+            let moved = &world.houses[&obj.id];
+            assert_eq!(moved.center(), dest);
+            assert!(moved.live(&world));
+            world.replay(&cmd, false);
+            assert_eq!(world.build.cells(), copy.build.cells());
+        }
+    }
+}
+
+#[test]
 fn bellaria_river_bend_forest_and_rock_faces_match_the_painted_source() {
     use crate::import::{self, Terrain::*};
     let source = import::read(std::path::Path::new("assets/Bellaria-sammansatt.png")).unwrap();
@@ -57,6 +486,7 @@ fn oblique_banks_keep_the_water_level_and_respect_terrain_edits() {
     world.set(
         i,
         Some(crate::world::Edit {
+            biome: None,
             height: 18,
             lake: false,
         }),
@@ -294,7 +724,6 @@ fn imported_map_separates_connected_water_and_builds_hills_trees_and_crops() {
         Rect::from_min_size(Pos2::ZERO, vec2(420., 280.)),
         cam,
         &world,
-        &crate::drape::Mapping::plain(),
     );
     assert!(!mesh.is_empty() && mesh.is_valid());
 }
@@ -324,6 +753,7 @@ fn png_and_jpeg_import_save_without_the_source_and_keep_color_corrections() {
         );
         let mut w = World::new(base);
         w.add_village(Village {
+            city: false,
             name: "Udden".into(),
             x: 64,
             y: 20,
@@ -332,6 +762,7 @@ fn png_and_jpeg_import_save_without_the_source_and_keep_color_corrections() {
         w.set(
             20 * 80 + 63,
             Some(crate::world::Edit {
+                biome: None,
                 height: 22,
                 lake: false,
             }),
@@ -431,6 +862,7 @@ fn island() -> Arc<Base> {
             } else {
                 Cell {
                     rgb: [90, 145, 78],
+                    biome: None,
                     coverage: 255,
                     height: 7,
                     lake: false,
@@ -440,6 +872,7 @@ fn island() -> Arc<Base> {
         .collect();
     Arc::new(Base {
         seed: None,
+        polar: false,
         imported: None,
         level: Level { w, h, cells },
         bounds: Area {
@@ -456,12 +889,30 @@ fn brush_is_independent_of_frame_count_and_history_recovers_both_layers() {
     let mut w = World::new(island());
     let mut brush = Stroke::default();
     for _ in 0..6 {
-        w.dab(&mut brush, [12.5, 9.5], 5., true, 24);
+        w.dab(
+            &mut brush,
+            [12.5, 9.5],
+            crate::sculpt::Brush {
+                radius: 5.,
+                strength: 24,
+                ..Default::default()
+            },
+            crate::sculpt::Operation::Shape(crate::sculpt::Mode::Raise),
+        );
     }
     let ridge = w.finish(brush).unwrap();
     assert_eq!(w.cell(12, 9).height, 31);
     let mut brush = Stroke::default();
-    w.dab(&mut brush, [12.5, 9.5], 3., false, 1);
+    w.dab(
+        &mut brush,
+        [12.5, 9.5],
+        crate::sculpt::Brush {
+            radius: 3.,
+            strength: 1,
+            ..Default::default()
+        },
+        crate::sculpt::Operation::Lake,
+    );
     let lake = w.finish(brush).unwrap();
     assert!(w.cell(12, 9).lake);
     w.replay(&lake, false);
@@ -489,14 +940,33 @@ fn save_over_existing_file_reopens_camera_edits_and_villages() {
     };
     project::save(&path, &world, Camera::default()).unwrap();
     let v = Village {
+        city: false,
         name: "Björkudden".into(),
         x: 10,
         y: 9,
     };
     world.add_village(v.clone()).unwrap();
     let mut stroke = Stroke::default();
-    world.dab(&mut stroke, [9.5, 9.5], 4., false, 1);
-    world.dab(&mut stroke, [31.5, 27.5], 4., true, 33);
+    world.dab(
+        &mut stroke,
+        [9.5, 9.5],
+        crate::sculpt::Brush {
+            radius: 4.,
+            strength: 1,
+            ..Default::default()
+        },
+        crate::sculpt::Operation::Lake,
+    );
+    world.dab(
+        &mut stroke,
+        [31.5, 27.5],
+        crate::sculpt::Brush {
+            radius: 4.,
+            strength: 33,
+            ..Default::default()
+        },
+        crate::sculpt::Operation::Shape(crate::sculpt::Mode::Raise),
+    );
     world.flush();
     assert!(!world.cell(10, 9).lake);
     project::save(&path, &world, cam).unwrap();
@@ -537,6 +1007,7 @@ fn both_views_pin_the_same_terrain_and_hit_visible_voxel_faces() {
     world.set(
         i,
         Some(crate::world::Edit {
+            biome: None,
             height: 45,
             lake: false,
         }),
@@ -612,12 +1083,12 @@ fn embedded_bellaria_supports_both_overview_and_closeup_geometry() {
         ..Default::default()
     };
     cam.fit(r, w.base.bounds);
-    let overview = crate::view::voxel_mesh(r, cam, &w, &crate::drape::Mapping::plain());
+    let overview = crate::view::voxel_mesh(r, cam, &w);
     assert!(overview.is_valid() && overview.indices.len() > 1000);
     cam.center = [700., 630.];
     cam.scale = 8.;
     assert_eq!(crate::terrain::lod(cam), 4);
-    let closeup = crate::view::voxel_mesh(r, cam, &w, &crate::drape::Mapping::plain());
+    let closeup = crate::view::voxel_mesh(r, cam, &w);
     assert!(closeup.is_valid() && closeup.indices.len() > 1000);
 }
 
@@ -696,7 +1167,7 @@ fn sample_settlement_roundtrips_with_scene_and_materials_across_map_sources() {
     let (w, cam) = crate::example::village();
     assert!(w.build.cells().len() > 2000);
     let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
-    let mesh = crate::terrain::mesh(r, cam, &w, &crate::drape::Mapping::plain());
+    let mesh = crate::terrain::mesh(r, cam, &w);
     assert!(mesh.is_valid() && mesh.vertices.len() > 10000);
     let folder = tempfile::tempdir().unwrap();
     let p = folder.path().join("Lindeby.voxmap");
@@ -711,6 +1182,106 @@ fn sample_settlement_roundtrips_with_scene_and_materials_across_map_sources() {
     let coarse = Camera { scale: 0.4, ..cam };
     assert!(crate::terrain::lod(coarse) > 4);
     assert_eq!(crate::terrain::lod(cam), 0);
+}
+
+#[test]
+fn market_stall_keeps_its_stripes_goods_and_underlying_road_when_edited() {
+    use crate::building::{self, Brush, Dye, Material, Settings};
+    let mut world = World::new(island());
+    let center = (160, 160);
+    let road = Settings {
+        brush: Brush::Road,
+        width: 9,
+        ..Settings::default()
+    };
+    world
+        .build
+        .apply(building::design(&world, &road, (180, 160), Some((140, 160))).unwrap());
+    let street = world.build.cells().clone();
+    let settings = Settings {
+        brush: Brush::MarketStall,
+        ..Settings::default()
+    };
+    let plan = building::design(&world, &settings, center, None).unwrap();
+    let placed = world.place_stamp(&settings, center, plan, None);
+    let stall = world.houses.values().next().unwrap().clone();
+    assert!(building::design(&world, &settings, center, None).is_err());
+    assert!(building::design(&world, &settings, (2, 2), None).is_err());
+    let original = world.build.cells().clone();
+    let dye = world.dye_canopy(stall.id, Dye::Indigo).unwrap();
+    assert!(world.dye_canopy(stall.id, Dye::Indigo).is_none());
+    assert_eq!(
+        world.build.get(0, (153, 160)).unwrap().cap,
+        Material::IndigoLinen
+    );
+    assert_eq!(world.build.get(0, (156, 160)).unwrap().cap, Material::Linen);
+    assert_eq!(
+        world.build.get(0, (155, 164)).unwrap().cap,
+        Material::Apples
+    );
+    assert_eq!(world.build.get(0, (160, 164)).unwrap().cap, Material::Crop);
+    world.replay(&dye, false);
+    assert_eq!(world.build.cells(), &original);
+    world.replay(&dye, true);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Marknadsgatan.voxmap");
+    project::save(&path, &world, Camera::default()).unwrap();
+    let (mut reopened, _) = project::load(&path, island()).unwrap();
+    reopened
+        .edit_house(stall.id, (235, 180), 1, false)
+        .unwrap()
+        .unwrap();
+    let turned = world
+        .edit_house(stall.id, (235, 180), 1, false)
+        .unwrap()
+        .unwrap();
+    for p in stall.cells() {
+        assert_eq!(world.build.get(0, p), street.get(&p).copied());
+    }
+    assert_eq!(reopened.build.cells(), world.build.cells());
+    world.replay(&turned, false);
+    world.replay(&dye, false);
+    world.replay(&placed, false);
+    assert_eq!(world.build.cells(), &street);
+    assert!(world.houses.is_empty());
+}
+
+#[test]
+fn market_files_reopen_with_their_original_image_interpretation() {
+    use crate::building::{self, Brush, Settings};
+    use crate::import::{interpret_with, ImportRules, Source};
+    let source = Arc::new(Source {
+        name: "Torget".into(),
+        original_size: [32, 32],
+        image: image::RgbaImage::from_pixel(32, 32, image::Rgba([229, 185, 111, 255])),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Torget.voxmap");
+    for rules in [
+        ImportRules::Classic,
+        ImportRules::Biomes,
+        ImportRules::Landscape,
+    ] {
+        let mut world = World::new(interpret_with(source.clone(), vec![], rules));
+        let settings = Settings {
+            brush: Brush::MarketStall,
+            ..Settings::default()
+        };
+        // The front edge is a grid vertex on the edge of the map.
+        let center = (160, 32 * building::SUB - 6);
+        let plan = building::design(&world, &settings, center, None).unwrap();
+        world.place_stamp(&settings, center, plan, None);
+        project::save(&path, &world, Camera::default()).unwrap();
+        let (mut copy, _) = project::load(&path, island()).unwrap();
+        assert_eq!(copy.base.imported.as_ref().unwrap().rules, rules);
+        assert_eq!(copy.build.cells(), world.build.cells());
+        assert_eq!(copy.houses, world.houses);
+        let stall = copy.houses.values().next().unwrap().clone();
+        copy.edit_house(stall.id, (240, 200), 3, false)
+            .unwrap()
+            .unwrap();
+        assert!(stall.cells().all(|p| copy.build.get(0, p).is_none()));
+    }
 }
 
 #[test]
@@ -831,7 +1402,8 @@ fn version_two_recognizes_rotated_templates_and_rejects_broken_version_three_ref
 #[test]
 fn lindeby_demo_cottage_has_clearance_for_all_four_turns() {
     let (mut w, _) = crate::example::village();
-    assert_eq!(w.houses.len(), 6);
+    assert_eq!(w.houses.values().filter(|h| h.canopy.is_none()).count(), 6);
+    assert_eq!(w.houses.values().filter(|h| h.canopy.is_some()).count(), 2);
     let h = w.houses.last_key_value().unwrap().1.clone();
     let original = w.build.cells().clone();
     for t in 1..=4 {
@@ -865,7 +1437,7 @@ fn first_version_files_keep_their_edits_and_can_be_extended() {
 fn distant_construction_does_not_increase_geometry_in_the_editing_view() {
     let (mut w, cam) = crate::example::village();
     let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
-    let before = crate::terrain::mesh(r, cam, &w, &crate::drape::Mapping::plain());
+    let before = crate::terrain::mesh(r, cam, &w);
     let initial = w.build.cells().len();
     let s = crate::building::Settings {
         brush: crate::building::Brush::Forest,
@@ -878,7 +1450,7 @@ fn distant_construction_does_not_increase_geometry_in_the_editing_view() {
         w.build.apply(plan);
     }
     assert!(w.build.cells().len() > initial + 10000);
-    let after = crate::terrain::mesh(r, cam, &w, &crate::drape::Mapping::plain());
+    let after = crate::terrain::mesh(r, cam, &w);
     assert_eq!(before.vertices.len(), after.vertices.len());
     assert_eq!(before.indices.len(), after.indices.len());
 }
@@ -986,7 +1558,7 @@ fn every_heading_and_tilt_picks_ground_and_roofs_where_they_are_drawn() {
                 }
             }
             if let (Some(dir), true) = (&preview, blend == 1.) {
-                let mesh = crate::view::voxel_mesh(r, cam, &w, &crate::drape::Mapping::plain());
+                let mesh = crate::view::voxel_mesh(r, cam, &w);
                 rasterise(&mesh, r, [25, 47, 58])
                     .save(std::path::Path::new(dir).join(format!("vrid-{turn}.png")))
                     .unwrap();
@@ -1012,7 +1584,7 @@ fn mesh_timing() {
                 ..Camera::default()
             };
             let t = std::time::Instant::now();
-            let m = crate::view::voxel_mesh(r, cam, &w, &crate::drape::Mapping::plain());
+            let m = crate::view::voxel_mesh(r, cam, &w);
             eprintln!(
                 "skala {scale:5} tippning {blend}: {:6.1} ms, {} trianglar",
                 t.elapsed().as_secs_f64() * 1e3,
@@ -1046,8 +1618,8 @@ fn drape_preview() {
                 ..Default::default()
             };
             let _ = ctx.run(input, |ctx| drape.ensure(ctx, &w, cam, r, 0));
-            let mapping = drape.mapping();
-            let mesh = crate::view::voxel_mesh(r, cam, &w, &mapping);
+            let _mapping = drape.mapping();
+            let mesh = crate::view::voxel_mesh(r, cam, &w);
             let region = drape.region().unwrap();
             let window = drape.compose(&w, region);
             let material = crate::materials::image();
@@ -1087,6 +1659,7 @@ fn micro_coastline_rounds_hard_convex_and_concave_corners() {
         Some(crate::world::Edit {
             height: 0,
             lake: true,
+            biome: None,
         }),
     );
     bay.flush();
@@ -1244,18 +1817,21 @@ fn natural_road_network_routes_around_lakes_and_connects_villages() {
                 Some(crate::world::Edit {
                     height: 3,
                     lake: true,
+                    biome: None,
                 }),
             );
         }
     }
     w.flush();
     w.add_village(Village {
+        city: false,
         name: "Västby".into(),
         x: 6,
         y: 14,
     })
     .unwrap();
     w.add_village(Village {
+        city: false,
         name: "Östby".into(),
         x: 26,
         y: 14,
@@ -1356,12 +1932,14 @@ fn painted_water_matches_connected_water_color() {
     let mut level = orig.level.clone();
     level.cells[10 * w_len + 10] = Cell {
         rgb: [20, 200, 180],
+        biome: None,
         coverage: 255,
         height: 4,
         lake: true,
     };
     let mut w = World::new(Arc::new(Base {
         seed: orig.seed,
+        polar: orig.polar,
         imported: None,
         level,
         bounds: orig.bounds,
@@ -1371,6 +1949,7 @@ fn painted_water_matches_connected_water_color() {
         Some(crate::world::Edit {
             height: 4,
             lake: true,
+            biome: None,
         }),
     );
     w.flush();
@@ -1390,6 +1969,7 @@ fn settlement_suggestions_find_candidates_and_avoid_existing_villages() {
     assert!(!initial.is_empty(), "Bellaria should have settlement suggestions");
     let first = &initial[0];
     w.add_village(Village {
+        city: false,
         name: first.name.clone(),
         x: first.x,
         y: first.y,

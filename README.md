@@ -2,7 +2,42 @@
 
 VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in en ritad karta som PNG eller JPG, kontrollera hur landskapet tolkas och öppna det som en redigerbar voxelvärld. Kartvyn och voxelvyn använder samma terräng.
 
-**[Hämta VoxMap 0.3.3 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/VoxMap.exe)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Hämta provbilden Biomön](https://github.com/Suketh/VoxMap/releases/download/v0.3.2/Biomon.png)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
+**[Hämta VoxMap 0.3.5 med texturuppdateringen för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.5-texturer/VoxMap.exe)** · **[Hämta Borgfors som redigerbar värld](https://github.com/Suketh/VoxMap/releases/download/v0.3.5-texturer/Borgfors.voxmap)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Roadmap](ROADMAP.md)**
+
+## Från kontinent till byggzoom
+
+På avstånd visar kartan och voxelvyn skogar, åkrar, berg och vatten som sammanhängande ytor. När du zoomar in framträder gläntor, grödrader och stenskikt på samma platser. I byggzoom syns skiffrets överlapp, halmens riktning och fogarna mellan murstenarna. Välj **Ny värld → Borgfors**, öppna **Vyer → Gårdsgatan** och rulla ut över byn. **Tab** visar samma plats från den andra projektionen.
+
+![Samma plats i Borgfors i kartvy och voxelvy vid fyra skalor](assets/Borgfors-materialskalor.jpg)
+
+## Namnge din värld
+
+Öppna **Atlas** i sidopanelen eller tryck **6**. Välj en by eller stad, skriv dess nya namn och välj **Spara ändring**. Du kan också ändra ortens typ. Under **Rita område** kan du ge ett landskap, ett land eller ett annat område en egen gräns och ett namn. **Ändra världens namn** gäller hela kartan. Spara projektet med **Ctrl+S**. [Atlasguiden](USER_GUIDE.md#namnge-världen-orter-och-områden)
+
+## Bygg en floddal i Borgfors
+
+Välj **Ny värld → Borgfors** och sedan **Vyer → Floddalen**. Tre bergsryggar ramar in borgen, floden och byn. Prova att slå av och på **Dis i fjärran** i voxelvyn och följ hur den bortre kammen framträder. Under **Vyer → Gårdsgatan** kommer du nära korsvirkesgården och smedjan. Exempelfilen använder projektformat 11. [Öppna det redigerbara Borgfors](assets/Borgfors.voxmap)
+
+![Tre bergsryggar och ett skogspass bakom tornborgen och floden i editorns PNG-export](assets/Borgfors-floddalen.png)
+
+![Gårdsgatan i VoxMaps PNG-export med halmtak, smedja och marknadsstånd](assets/Borgfors-gardsgatan.png)
+
+- Dra med **Forma mark → Bergsrygg** för att skapa din egen kam med toppar och sadlar. Radie, styrka och branthet styr formen. **Måla biom** ändrar mark och vegetation lokalt, även på en importerad karta. **Sjö** kan dras som ett sammanhängande vattendrag.
+- Under **Bygg → Objektbibliotek** kan du söka bland femton förlagor. Välj exempelvis **Bysmedja**, vrid med **R** och se modellen i biblioteket före placering. **Flätgärde** ramar in en odling och **Vassrugge** går att sätta på land vid stranden. **By / stad** kan sätta ut enbart ortnamnet på ett samhälle du har byggt själv.
+- Med **Vyer → Exportera vy som PNG** får du ett utsnitt i världsvyns pixelstorlek. Här finns ytterligare två exporter från projektet. [Bron och byn](assets/Borgfors-byn.png) · [Skogsbrynet](assets/Borgfors-skogen.png)
+
+För att bygga scenen själv, följ [användarguiden](USER_GUIDE.md). För utveckling finns [arkitektur och projektformat](ARCHITECTURE.md), [riktlinjer för objekt och material](ASSET_GUIDELINES.md), [teknisk granskning och referensanalys](AUDIT.md), [prestandamätningar](PERFORMANCE.md), [utvecklingsplan](ROADMAP.md) och [ändringshistorik](CHANGELOG.md).
+
+## Bygg en kusthamn
+
+Öppna **Ny värld → Kusthamn** för att utforska en redigerbar hamn med sjöbodar, en fyr och en brygga. Prova **Solljus** längst upp i voxelvyn för att växla mellan grundljuset och varmare högdagrar, svalare skuggor och en svag glöd. Effekten använder ett renderingspass på grafikkort som stöder GLSL 1.40 eller OpenGL ES 3.0.
+
+![Kusthamn med sjöbodar, fyr och träbrygga i voxelvyn](assets/Kusthamn.jpg)
+
+- Under **Bygg → Objektbibliotek** finns kustfyr, sjöbod, silverbjörk, vindpinad en, mossigt flyttblock, stenröse, tunngrupp, lastlådor och träbrygga. Välj en förlaga och klicka för att placera den. Fäst bryggan på stranden och vrid den ut över vattnet med **R**.
+- Välj **Markera** för att flytta eller rotera ett placerat objekt. **Ctrl+Z** ångrar ändringen.
+- Under **Bygg → Byggblock → Material** finns tio nya material, bland annat kalkstensmur, ärgad koppar, vasshalm, björknäver, havsis och bärnstensglas. Nio texturer kommer från det nya texturarket. [Visa kustmaterialen](assets/kustmaterial.png)
+- **Ny värld → Skapa landskap** ger en kontinent omgiven av hav, med en iskalott i norr och en i söder. Samma världsfrö ger samma kustlinje och poler. Äldre sparade världar använder sin ursprungliga generator. [Se en genererad kontinent i kartvyn](assets/Polarkontinent.jpg)
 
 ## Från kartbild till voxelvärld
 
@@ -41,6 +76,14 @@ De två nya texturarken är framtagna med ImageGen och ingår i Windows-programm
 
 ## Prova Lindeby på Windows
 
+### Marknaden i Lindeby
+
+Öppna **Ny värld → Byggexempel**. Vid grusvägen i södra Lindeby finns ett krapprött och ett indigoblått marknadsstånd med äpplen och spannmål på diskarna. Klicka på ett stånd med **Markera**, byt tygfärg och tryck **Tab** för att se samma plats uppifrån. Dra ståndet åt sidan för att frilägga vägen under det.
+
+![Lindeby med två randiga marknadsstånd längs grusvägen](assets/Lindeby-marknad.png)
+
+### Stugan i version 0.3.3
+
 ![Lindeby i voxelvyn. Stugan längst fram har skiffertak och en guldpunkt vid dörren.](assets/Lindeby-stuga-voxel.png)
 
 1. Hämta och starta **VoxMap.exe**. Programmet öppnar Bellarias kontinentkarta. Kartunderlag och material ingår i programfilen.
@@ -59,6 +102,7 @@ Välj **Bygg** i sidopanelen. Från kontinentvyn klickar du på platsen du vill 
 | --- | --- |
 | Väg och mur | Klicka på startpunkten och på nästa punkt. Fortsätt för att lägga fler sammanhängande sträckor. Esc avslutar. Bredden styrs i byggceller. |
 | Hus och by | Välj stuga eller långhus, välj takmaterial och tryck R för att vrida förhandsvisningen. Klicka där tröskeln ska stå. Byverktyget anlägger fem markerbara hus och en bygata som kan redigeras ruta för ruta. |
+| Marknadsstånd | Välj tygfärg och klicka där diskens framkant ska stå. Med **Markera** kan du flytta ståndet, vrida det runt disken och färga om de vävda ränderna. |
 | Träd och skog | Placera lövträd eller granar. Skogspenselns radie och trädavstånd styr utbredning och täthet. |
 | Byggblock och sudd | Forma egna detaljer med vald bredd, höjd, underkant och material. Sudd tar bort byggceller. Ett penseldrag motsvarar ett ångrasteg. |
 
@@ -94,6 +138,8 @@ Bellarias originalbild är 8 192 × 7 832 pixlar. Terrängen har 2 048 × 1 958 
 Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efter zoom och bygger geometrin för kartutsnittet på skärmen. Bygglagret använder minne för placerade detaljer och deras översiktsnivåer. Kartvyn visar samma bygglager ovanpå kartunderlaget.
 
 En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
+
+Texturuppdateringen av VoxMap 0.3.5 öppnar projektformat 1–11. Korsvirkesgården, bysmedjan, de nya landskapsobjekten och pilflätning använder format 11. Ett eget världsnamn, en stad eller ett namngivet område kräver format 10. Ett namnbyte på en vanlig by fungerar med tidigare format. Lokal biommålning, namngivna vyer, tornborg och valvbro kräver minst format 9. En kontinent med poler eller de äldre kustobjekten använder minst format 8. Kartor där marknadsstånd är det senaste tillägget använder format 7. **Spara som** bevarar den tidigare projektfilen.
 
 ## Bygga från källkod
 

@@ -11,6 +11,22 @@ pub type Plan = BTreeMap<Spot, Option<Column>>;
 pub type Changes = Vec<(Spot, Option<Column>, Option<Column>)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Dye {
+    Madder,
+    Indigo,
+}
+impl Dye {
+    pub fn material(self) -> Material {
+        match self {
+            Self::Madder => Material::MadderLinen,
+            Self::Indigo => Material::IndigoLinen,
+        }
+    }
+    pub const ALL: [(Self, &'static str); 2] =
+        [(Self::Madder, "Krappröd"), (Self::Indigo, "Indigo")];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Material {
     Earth,
     Gravel,
@@ -37,8 +53,41 @@ pub enum Material {
     Coal,
     Lava,
     Flame,
+    Linen,
+    MadderLinen,
+    IndigoLinen,
+    Apples,
+    Limestone,
+    DockPlank,
+    Verdigris,
+    MossRock,
+    BirchBark,
+    Juniper,
+    Thatch,
+    BarrelStave,
+    SeaIce,
+    AmberGlass,
+    Wicker,
 }
 impl Material {
+    pub fn coastal(self) -> bool {
+        matches!(
+            self,
+            Self::Limestone
+                | Self::DockPlank
+                | Self::Verdigris
+                | Self::MossRock
+                | Self::BirchBark
+                | Self::Juniper
+                | Self::Thatch
+                | Self::BarrelStave
+                | Self::SeaIce
+                | Self::AmberGlass
+        )
+    }
+    pub fn is_linen(self) -> bool {
+        matches!(self, Self::Linen | Self::MadderLinen | Self::IndigoLinen)
+    }
     pub fn rgb(self) -> [u8; 3] {
         match self {
             Self::Earth => [149, 127, 87],
@@ -48,6 +97,7 @@ impl Material {
             Self::Timber => [96, 67, 46],
             Self::Plaster => [222, 201, 158],
             Self::Glass => [69, 113, 128],
+            Self::AmberGlass => [243, 192, 104],
             Self::Door => [89, 55, 36],
             Self::Tile => [160, 77, 52],
             Self::Slate => [82, 98, 112],
@@ -66,6 +116,20 @@ impl Material {
             Self::Coal => [50, 52, 57],
             Self::Lava => [235, 79, 21],
             Self::Flame => [254, 163, 42],
+            Self::Linen => [234, 215, 167],
+            Self::MadderLinen => [172, 55, 47],
+            Self::IndigoLinen => [55, 92, 133],
+            Self::Apples => [182, 66, 44],
+            Self::Limestone => [176, 166, 141],
+            Self::DockPlank => [143, 122, 98],
+            Self::Verdigris => [77, 139, 129],
+            Self::MossRock => [112, 125, 87],
+            Self::BirchBark => [207, 204, 180],
+            Self::Juniper => [85, 121, 102],
+            Self::Thatch => [187, 151, 88],
+            Self::BarrelStave => [135, 94, 63],
+            Self::SeaIce => [160, 210, 225],
+            Self::Wicker => [157, 114, 68],
         }
     }
 }
@@ -315,17 +379,19 @@ impl Construction {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Brush {
+    Library,
     Road,
     Wall,
     House,
     Village,
+    MarketStall,
     Tree,
     Forest,
     Block,
     Erase,
 }
 impl Brush {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Road,
         Self::Wall,
         Self::House,
@@ -334,6 +400,8 @@ impl Brush {
         Self::Forest,
         Self::Block,
         Self::Erase,
+        Self::MarketStall,
+        Self::Library,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -341,6 +409,8 @@ impl Brush {
             Self::Wall => "Mur",
             Self::House => "Hus",
             Self::Village => "By",
+            Self::MarketStall => "Marknadsstånd",
+            Self::Library => "Objektbibliotek",
             Self::Tree => "Träd",
             Self::Forest => "Skog",
             Self::Block => "Byggblock",
@@ -356,6 +426,7 @@ impl Brush {
 }
 #[derive(Clone)]
 pub struct Settings {
+    pub preset: crate::presets::Preset,
     pub brush: Brush,
     pub turn: i32,
     pub width: i32,
@@ -366,17 +437,20 @@ pub struct Settings {
     pub spacing: i32,
     pub snap: i32,
     pub slate: bool,
+    pub dye: Dye,
     pub pine: bool,
     pub style: VillageStyle,
     pub house_kind: HouseKind,
     pub village_size: VillageSize,
     pub enclosure: bool,
+    pub plain_village: bool,
     pub material: Material,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             brush: Brush::House,
+            preset: crate::presets::Preset::Beacon,
             turn: 0,
             width: 5,
             radius: 18,
@@ -386,11 +460,13 @@ impl Default for Settings {
             spacing: 13,
             snap: 1,
             slate: false,
+            dye: Dye::Madder,
             pine: false,
             style: VillageStyle::Medieval,
             house_kind: HouseKind::Cottage,
             village_size: VillageSize::Small,
             enclosure: true,
+            plain_village: false,
             material: Material::Stone,
         }
     }
@@ -417,12 +493,65 @@ pub(crate) fn offset(p: Spot, x: i32, y: i32, turn: i32) -> Spot {
     (p.0 + a, p.1 + b)
 }
 pub(crate) fn dry(w: &World, p: Spot) -> bool {
+    if w.base.polar || w.painted_water > 0 {
+        let (x, y) = center(p);
+        if let Some(bank) = w.bank(x, y) {
+            return bank.distance > 0.;
+        }
+    }
     let c = w.cell(p.0.div_euclid(SUB), p.1.div_euclid(SUB));
     c.land() && !c.lake
 }
 fn datum(w: &World, p: Spot) -> u16 {
     let (x, y) = center(p);
     (w.surface(x, y).0 * 16.).round() as u16
+}
+
+pub(crate) fn plain_house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool) {
+    let cap = if slate {
+        Material::Slate
+    } else {
+        Material::Tile
+    };
+    let end = if long { 10 } else { 7 };
+    let floor = [(-end, -5), (end, -5), (end, 5), (-end, 5), (0, 0)]
+        .map(|(x, y)| datum(w, offset(p, x, y, turn)))
+        .into_iter()
+        .max()
+        .unwrap();
+    for y in -6i32..=6 {
+        for x in -end - 1..=end + 1 {
+            let overhang = x.abs() == end + 1 || y.abs() == 6;
+            let frame = x.abs() == end || y.abs() == 5;
+            let side = if frame && (x.abs() == end && y.abs() >= 4 || x % 7 == -1) {
+                Material::Timber
+            } else if y == 5 && (0..=1).contains(&x) {
+                Material::Door
+            } else if (y.abs() == 5 && matches!(x, -5 | -4 | 4 | 5))
+                || (x.abs() == end && y.abs() <= 1)
+            {
+                Material::Glass
+            } else {
+                Material::Plaster
+            };
+            let mut c = Column {
+                owner: 0,
+                floor,
+                bottom: if overhang { 41 } else { 0 },
+                eave: 44,
+                top: (48 + (6 - y.abs()) * 5) as u8,
+                side,
+                cap,
+            };
+            if c.bottom == 0 && !overhang && !frame && (4..=5).contains(&x) && (-2..=0).contains(&y)
+            {
+                c.eave = c.top;
+                c.top = 91;
+                c.cap = Material::Stone;
+            }
+            plan.insert(offset(p, x, y, turn), Some(c));
+        }
+    }
 }
 
 pub(crate) fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool) {
@@ -870,6 +999,75 @@ pub(crate) fn house_with_kind(
         }
     }
 }
+fn market_stall(plan: &mut Plan, p: Spot, turn: i32, floor: u16, dye: Dye) {
+    let mut put = |x, y, bottom, eave, top, side, cap| {
+        plan.insert(
+            offset(p, x, y, turn),
+            Some(Column {
+                owner: 0,
+                floor,
+                bottom,
+                eave,
+                top,
+                side,
+                cap,
+            }),
+        );
+    };
+    // Keep the counter forward of the hanging cloth so that both fit the column grid.
+    for x in -7i32..=7 {
+        let stripe = (x + 7) / 3;
+        let cloth = if stripe % 2 == 0 {
+            dye.material()
+        } else {
+            Material::Linen
+        };
+        for y in -5i32..=2 {
+            let top = (42 - (y + 2).abs() * 3) as u8;
+            let post = x.abs() == 6 && matches!(y, -4 | 1);
+            let hem = if y == 2 {
+                6 - ((x + 7) % 3 - 1).unsigned_abs() as u8
+            } else {
+                3
+            };
+            let eave = top - hem;
+            put(
+                x,
+                y,
+                if post { 0 } else { eave },
+                eave,
+                top,
+                Material::Timber,
+                cloth,
+            );
+        }
+    }
+    for x in -7i32..=7 {
+        for y in 3..=5 {
+            let goods = match (x, y) {
+                (-5..=-2, 4) => Some(Material::Apples),
+                (0..=4, 4) => Some(Material::Crop),
+                _ => None,
+            };
+            let leg = x.abs() == 6;
+            let top = if goods.is_some() {
+                18 + (x % 2 == 0) as u8 * 2
+            } else {
+                16
+            };
+            put(
+                x,
+                y,
+                if leg { 0 } else { 11 },
+                15,
+                top,
+                Material::Timber,
+                goods.unwrap_or(Material::Timber),
+            );
+        }
+    }
+}
+
 fn tree(plan: &mut Plan, p: Spot, pine: bool, w: &World) {
     let h = noise(p.0, p.1);
     let radius = if pine { 5 } else { 7 } + (h % 3) as i32;
@@ -1019,19 +1217,30 @@ pub fn design(
             }
             line(&mut plan, a, p, s.width, s.brush == Brush::Wall, s.height);
         }
-        Brush::House | Brush::Village => {
+        Brush::House | Brush::Village | Brush::MarketStall | Brush::Library => {
             let style = s.style.resolve(w, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
             if s.brush == Brush::Village {
-                plan = village_roads_sized(p, s.turn, s.village_size);
-                village_props(&mut plan, p, s.turn, style);
-                town_greenery(&mut plan, w, p, s.turn, style, s.village_size);
-                if s.enclosure || s.village_size.is_castle() {
-                    village_enclosure(&mut plan, w, p, s.turn, style, s.village_size);
+                plan = village_roads_sized(p, s.turn, if s.plain_village { VillageSize::Small } else { s.village_size });
+                if !s.plain_village {
+                    village_props(&mut plan, p, s.turn, style);
+                    town_greenery(&mut plan, w, p, s.turn, style, s.village_size);
+                    if s.enclosure || s.village_size.is_castle() {
+                        village_enclosure(&mut plan, w, p, s.turn, style, s.village_size);
+                    }
                 }
             }
             for h in crate::houses::layout(s, p) {
                 let center = h.center();
-                house_with_kind(&mut plan, w, center, h.turn, h.slate, h.kind, style);
+                if let Some(preset) = h.preset {
+                    h.check_ground(w)?;
+                    preset.stamp(&mut plan, center, h.turn, h.ground_floor(w));
+                } else if let Some(dye) = h.canopy {
+                    market_stall(&mut plan, center, h.turn, h.ground_floor(w), dye);
+                } else if s.plain_village {
+                    plain_house(&mut plan, w, center, h.turn, h.slate, h.long);
+                } else {
+                    house_with_kind(&mut plan, w, center, h.turn, h.slate, h.kind, style);
+                }
             }
             if plan
                 .keys()
@@ -1058,10 +1267,11 @@ pub fn design(
                         if crown.keys().all(|&cell| {
                             dry(w, cell)
                                 && w.build.get(0, cell).is_none_or(|v| {
-                                    matches!(
-                                        v.cap,
-                                        Material::Leaf | Material::Birch | Material::Pine
-                                    )
+                                    v.owner == 0
+                                        && matches!(
+                                            v.cap,
+                                            Material::Leaf | Material::Birch | Material::Pine
+                                        )
                                 })
                         }) {
                             plan.extend(crown);
@@ -1117,7 +1327,16 @@ pub fn design(
     {
         return Err("Placeringen går in i ett hus.");
     }
-    if !matches!(s.brush, Brush::Erase | Brush::Forest) && plan.keys().any(|&q| !dry(w, q)) {
+    if !matches!(s.brush, Brush::Erase | Brush::Forest | Brush::Library)
+        && plan.keys().any(|&q| {
+            !dry(w, q)
+                && !(s.brush == Brush::Block
+                    && w.build
+                        .get(0, q)
+                        .and_then(|c| w.houses.get(&c.owner))
+                        .is_some_and(|h| h.preset.is_some_and(|p| p.spans_water())))
+        })
+    {
         return Err("Hela placeringen behöver ligga på torr mark.");
     }
     if s.brush == Brush::Village {
@@ -1782,6 +2001,7 @@ impl Column {
 }
 pub fn village_name(w: &World, p: Spot, name: &str) -> Village {
     Village {
+        city: false,
         x: p.0.div_euclid(SUB) as u32,
         y: p.1.div_euclid(SUB) as u32,
         name: if name.trim().is_empty() {

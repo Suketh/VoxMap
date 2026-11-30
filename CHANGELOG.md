@@ -2,6 +2,15 @@
 
 Alla ändringar i denna fork (`bjornkindstrom/VoxMap`) utöver uppströms `Suketh/VoxMap`.
 
+## [0.3.5-fork] - 2026-11-30
+
+### Tillagt & Ändrat
+- Slog ihop uppströms `v0.3.5` och `v0.3.5-texturer` (`Texturer från kontinent till byggzoom`, `Atlas och geografiska namn`, `Borgfors`, `Kustvärldar` m.m.) med forkens funktioner:
+  - Regionala materialfamiljer och mikrotexturer från kontinentvy till byggzoom, bergsryggar (`Forma mark → Bergsrygg`), solljus, dis i fjärran och snabbare panorering i byggzoom (`PanCache`).
+  - Sökbar `Atlas` för namn på värld, orter och geografiska områden samt utökat objektbibliotek (15 förlagor med roterbar miniatyr, marknadsstånd med tygtak, pilflätning).
+  - Behöll forkens egna funktioner: Google Maps-liknande zoom/panorering, sömlös kameravinkling, vridbar voxelvy (`Q`/`E` och `Snett`), `Gubbe` med förstapersonsvy, bystilar/byggnadstyper/borgstorlekar (`Ringborg`, `Citadell` med borgflaggor & hamnbryggor), byförslag, landsvägar mellan byar, rörligt djurliv, inbyggda exempelkartor (`assets/maps/`) och skogsröjning i byar/vid vägbygge.
+- Versionsnumret i `Cargo.toml`, fönstertiteln och verktygsraden uppdaterat till `0.3.5-fork`.
+
 ## [0.3.3-fork] - 2026-11-29
 
 ### Tillagt

@@ -239,6 +239,7 @@ pub fn populate(w: &mut World, limit: usize) -> usize {
     let mut built = 0;
     for (idx, s) in list.into_iter().take(limit).enumerate() {
         let village = crate::world::Village {
+            city: false,
             name: s.name.clone(),
             x: s.x,
             y: s.y,

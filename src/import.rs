@@ -1,3 +1,6 @@
+mod woodland;
+pub(crate) use woodland::stand;
+
 use crate::world::{Area, Base, Cell, Level};
 use image::{imageops::FilterType, ImageFormat, ImageReader, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -34,6 +37,9 @@ pub enum Terrain {
 }
 use Terrain::*;
 impl Terrain {
+    pub const PALETTE: [Self; 10] = [
+        Plain, Forest, Taiga, Jungle, Crops, Desert, Soil, Granite, Basalt, Sandstone,
+    ];
     pub const LEGEND: [Self; 22] = [
         Sea, Lake, River, Beach, Plain, Hill, Mountain, Tree, Forest, Taiga, Jungle, Crops, Desert,
         Soil, Granite, Basalt, Sandstone, IronOre, CopperOre, Coal, Lava, Fire,
@@ -130,6 +136,20 @@ impl Imported {
     }
 }
 
+fn plant_offset(seed: u32) -> (f32, f32) {
+    let jitter = |v: u32| 0.4 + (v % 101) as f32 / 500.;
+    (jitter(seed), jitter(seed >> 8))
+}
+
+pub fn trunk_cell(gx: i32, gy: i32) -> crate::building::Spot {
+    use crate::building::{noise, SUB};
+    let (x, y) = plant_offset(noise(gx, gy));
+    (
+        gx * SUB + (x * SUB as f32) as i32,
+        gy * SUB + (y * SUB as f32) as i32,
+    )
+}
+
 // Synthesize only the visible detail. Its position is anchored to the terrain grid at every zoom.
 pub fn vegetation(kind: Terrain, x: f32, y: f32, step: f32) -> Option<crate::building::Column> {
     use crate::building::{noise, Column, Material, FOLLOW};
@@ -137,71 +157,13 @@ pub fn vegetation(kind: Terrain, x: f32, y: f32, step: f32) -> Option<crate::bui
         return None;
     }
     let seed = noise(x.floor() as i32, y.floor() as i32);
-    let jitter = |v: u32| (v % 101) as f32 / 500. - 0.1;
-    let dx = x.fract() - 0.5 - jitter(seed);
-    let dy = y.fract() - 0.5 - jitter(seed >> 8);
+    let (ox, oy) = plant_offset(seed);
+    let dx = x.fract() - ox;
+    let dy = y.fract() - oy;
     let radius2 = dx * dx + dy * dy;
     let (bottom, eave, top, side, cap) = match kind {
-        Forest | Tree => {
-            let grove = noise(
-                (x.floor() as i32 + y.floor() as i32).div_euclid(5),
-                (y.floor() as i32).div_euclid(4),
-            );
-            let undergrowth = kind == Forest && seed % 17 < (grove % 6) + 2;
-            let dx = dx - jitter(seed >> 14) * 0.85;
-            let dy = dy - jitter(seed >> 19) * 0.85;
-            let radius = if undergrowth { 0.20 } else { 0.25 } + (seed % 19) as f32 * 0.010;
-            let angle = (seed % 27) as f32 * 0.23;
-            let (sin, cos) = angle.sin_cos();
-            let (u, v) = (
-                (dx * cos + dy * sin) / radius,
-                (-dx * sin + dy * cos) / radius,
-            );
-            // Three offset lobes share a trunk. Their silhouette and highlights
-            // stay anchored as the editor switches between voxel sizes.
-            let d = (u * u + v * v)
-                .min(((u - 0.38).powi(2) + (v + 0.17).powi(2)) * 1.8)
-                .min(((u + 0.30).powi(2) + (v - 0.33).powi(2)) * 1.9);
-            if d > 1. {
-                return None;
-            }
-            let tall = if undergrowth {
-                7
-            } else {
-                14 + ((seed >> 9) % 23) as u8
-            };
-            let trunk = u * u + v * v < 0.10;
-            let shape = (1. - d).sqrt();
-            let crown = if undergrowth { 12. } else { 17. + radius * 24. };
-            let top = tall + (shape * crown) as u8;
-            (
-                if trunk { 0 } else { tall - 6 },
-                if trunk { tall - 5 } else { tall - 6 },
-                top,
-                Material::Timber,
-                if seed.is_multiple_of(7) {
-                    Material::Pine
-                } else if seed.is_multiple_of(4) {
-                    Material::Birch
-                } else {
-                    Material::Leaf
-                },
-            )
-        }
-        Taiga => {
-            let d = radius2.sqrt() / (0.33 + (seed % 7) as f32 * 0.009);
-            if d >= 1. {
-                return None;
-            }
-            let top = 20 + ((1. - d) * 44.) as u8 + (seed % 10) as u8;
-            let trunk = d < 0.20;
-            (
-                if trunk { 0 } else { 12 },
-                if trunk { 19 } else { 12 },
-                top,
-                Material::Timber,
-                Material::Pine,
-            )
+        Forest | Tree | Taiga => {
+            return woodland::tree(kind, x.floor() as i32, y.floor() as i32, dx, dy, seed);
         }
         Jungle => {
             let palm = seed.is_multiple_of(3);
@@ -732,6 +694,7 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
             }
             Cell {
                 rgb,
+                biome: None,
                 height: height.round() as u8,
                 coverage: if kind == Sea { 0 } else { 255 },
                 lake: kind.wet() && kind != Sea,
@@ -796,6 +759,7 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
             banks,
         }),
         seed: None,
+        polar: false,
         level: Level { w, h, cells },
         bounds,
     })

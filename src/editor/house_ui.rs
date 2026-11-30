@@ -27,6 +27,9 @@ impl Editor {
             }
         }
         for h in self.world.houses.values() {
+            if h.preset.is_some_and(|p| !p.is_building()) {
+                continue;
+            }
             let (x, y) = building::center(h.center());
             let at = self.camera.project(r, x, y, 0.);
             if !r.contains(at) || occupied.contains(&bin(at)) || !h.live(&self.world) {
@@ -60,7 +63,7 @@ impl Editor {
         if !fresh {
             let (x, y) = building::center(h.center());
             let depth = if h.turn % 2 == 0 {
-                13
+                2 * h.half_depth() + 1
             } else {
                 2 * h.half_width() + 1
             };
@@ -76,9 +79,8 @@ impl Editor {
                 ..Camera::default()
             };
             camera.pin(rect, rect.center(), pos2(x, y), h.floor as f32 / 16. + 2.2);
-            let mapping = crate::drape::Mapping::plain();
             let mut mesh = if voxel {
-                crate::terrain::mesh(rect, camera, &self.world, &mapping)
+                crate::terrain::mesh(rect, camera, &self.world)
             } else {
                 crate::terrain::map_mesh(rect, camera, &self.world)
             };
@@ -137,15 +139,32 @@ impl Editor {
     }
     pub(super) fn house_panel(&mut self, ui: &mut Ui) {
         let Some(h) = self.selection().cloned() else {
-            heading(ui, "Markera hus");
-            ui.label("Klicka på ett tak i kartvyn eller på ett hus i voxelvyn.");
+            heading(ui, "Markera objekt");
+            ui.label("Klicka på ett hus, ett stånd eller ett biblioteksobjekt.");
             return;
         };
-        heading(ui, h.kind.label());
+        let stall = h.canopy.is_some();
+        heading(
+            ui,
+            if let Some(preset) = h.preset {
+                preset.label()
+            } else if stall {
+                "Marknadsstånd"
+            } else {
+                h.kind.label()
+            },
+        );
         self.preview_house(ui, &h);
         ui.label(
             RichText::new(format!(
-                "Tröskel   {:.4}  ·  {:.4}",
+                "{}   {:.4}  ·  {:.4}",
+                if h.preset.is_some() {
+                    "Fästpunkt"
+                } else if stall {
+                    "Diskens framkant"
+                } else {
+                    "Tröskel"
+                },
                 h.door.0 as f32 / 16.,
                 h.door.1 as f32 / 16.
             ))
@@ -153,12 +172,30 @@ impl Editor {
         );
         ui.horizontal(|ui| {
             if ui
-                .selectable_label(self.moving_house, "Flytta tröskeln")
+                .selectable_label(
+                    self.moving_house,
+                    if h.preset.is_some() {
+                        "Flytta objekt"
+                    } else if stall {
+                        "Flytta ståndet"
+                    } else {
+                        "Flytta tröskeln"
+                    },
+                )
                 .clicked()
             {
                 self.moving_house = !self.moving_house;
             }
-            if ui.button("Visa huset").clicked() {
+            if ui
+                .button(if h.preset.is_some() {
+                    "Visa objekt"
+                } else if stall {
+                    "Visa ståndet"
+                } else {
+                    "Visa huset"
+                })
+                .clicked()
+            {
                 self.focus_house();
             }
         });
@@ -168,34 +205,52 @@ impl Editor {
             }
             ui.label(format!("{}°", h.turn * 90));
         });
-        ui.label("Takmaterial");
-        ui.horizontal(|ui| {
-            for (slate, label) in [(false, "Tegel"), (true, "Skiffer")] {
-                if ui.selectable_label(h.slate == slate, label).clicked() {
-                    self.commit_house(h.door, h.turn, slate);
-                }
-            }
-        });
-        ui.label("Byggnadsstil");
-        ui.horizontal_wrapped(|ui| {
-            for style in building::VillageStyle::CONCRETE {
-                if ui
-                    .selectable_label(h.style == style, style.label())
-                    .clicked()
-                {
-                    match self.world.restyle_house(h.id, style) {
-                        Ok(Some(cmd)) => {
+        if let Some(current) = h.canopy {
+            ui.label("Tygtak");
+            ui.horizontal(|ui| {
+                for (dye, label) in building::Dye::ALL {
+                    if ui.selectable_label(current == dye, label).clicked() {
+                        if let Some(cmd) = self.world.dye_canopy(h.id, dye) {
                             self.record(cmd);
-                            self.status = format!("Ändrade stil till {}.", style.label());
+                            self.mesh = None;
                         }
-                        Ok(None) => {}
-                        Err(e) => self.status = e.into(),
                     }
                 }
-            }
-        });
+            });
+        } else if h.preset.is_none() {
+            ui.label("Takmaterial");
+            ui.horizontal(|ui| {
+                for (slate, label) in [(false, "Tegel"), (true, "Skiffer")] {
+                    if ui.selectable_label(h.slate == slate, label).clicked() {
+                        self.commit_house(h.door, h.turn, slate);
+                    }
+                }
+            });
+            ui.label("Byggnadsstil");
+            ui.horizontal_wrapped(|ui| {
+                for style in building::VillageStyle::CONCRETE {
+                    if ui
+                        .selectable_label(h.style == style, style.label())
+                        .clicked()
+                    {
+                        match self.world.restyle_house(h.id, style) {
+                            Ok(Some(cmd)) => {
+                                self.record(cmd);
+                                self.status = format!("Ändrade stil till {}.", style.label());
+                            }
+                            Ok(None) => {}
+                            Err(e) => self.status = e.into(),
+                        }
+                    }
+                }
+            });
+        }
         let hint = if self.moving_house {
-            "Klicka där tröskeln ska stå. Esc avbryter."
+            "Klicka på den nya platsen. Esc avbryter."
+        } else if h.preset.is_some() {
+            "Dra objektet eller finjustera med piltangenterna."
+        } else if stall {
+            "Dra ståndet för att flytta det. Guldpunkten visar var diskens framkant hamnar."
         } else {
             "Dra huset för att flytta det. Piltangenterna flyttar en byggcell. Guldpunkten visar tröskeln."
         };
@@ -211,7 +266,7 @@ impl Editor {
                     self.record(cmd);
                     self.mesh = None;
                 }
-                self.status = "Huset uppdaterades.".into();
+                self.status = "Byggnaden uppdaterades.".into();
                 true
             }
             Err(msg) => {

@@ -1,6 +1,15 @@
+#[cfg(test)]
+mod atlas_tests;
+mod atlas_ui;
 mod build_ui;
 mod house_ui;
 mod import_ui;
+#[cfg(test)]
+mod pan_tests;
+mod terrain_ui;
+mod views_ui;
+#[cfg(all(test, windows))]
+mod visual_tests;
 use crate::{
     building::{self, Brush, Settings, Spot},
     firstperson::{self, Walker},
@@ -22,23 +31,27 @@ const GOLD: Color32 = Color32::from_rgb(248, 198, 111);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Pan,
-    Mountain,
+    Sculpt,
+    Biome,
     Lake,
     Village,
     Figure,
     Build,
     Select,
+    Atlas,
 }
 impl Tool {
     fn label(self) -> &'static str {
         match self {
             Self::Pan => "Panorera",
-            Self::Mountain => "Berg",
+            Self::Sculpt => "Forma mark",
+            Self::Biome => "Måla biom",
             Self::Lake => "Sjö",
-            Self::Village => "By",
+            Self::Village => "By / stad",
             Self::Figure => "Gubbe",
             Self::Build => "Bygg",
-            Self::Select => "Markera hus",
+            Self::Select => "Markera objekt",
+            Self::Atlas => "Atlas",
         }
     }
 }
@@ -46,6 +59,7 @@ struct Gesture {
     stroke: BrushStroke,
     last: Option<Pos2>,
     screen: Option<Pos2>,
+    ridge_plane: Option<f32>,
 }
 /// Camera motion between map and voxel view, or between voxel headings.
 #[derive(Clone, Copy)]
@@ -75,6 +89,13 @@ struct Entry {
 }
 
 pub struct Editor {
+    pub sunlight: Option<Arc<std::sync::Mutex<crate::sunlight::Sunlight>>>,
+    sun_enabled: bool,
+    atmosphere_enabled: bool,
+    air: crate::sunlight::Air,
+    bookmark_name: String,
+    export_path: Option<PathBuf>,
+    capture_started: Option<std::time::Instant>,
     emitters: Vec<crate::ambient::Emitter>,
     import_dialog: Option<import_ui::ImportDialog>,
     show_original: bool,
@@ -91,6 +112,9 @@ pub struct Editor {
     show_suggestions: bool,
     show_wildlife: bool,
     suggestions: Vec<crate::settlement::Suggestion>,
+    show_regions: bool,
+    export_names: bool,
+    gazetteer: atlas_ui::Gazetteer,
     line_start: Option<Spot>,
     build_drag: Option<BuildDrag>,
     new_seed: Option<u32>,
@@ -102,9 +126,14 @@ pub struct Editor {
     fit: bool,
     canvas: Rect,
     tool: Tool,
-    radius: f32,
-    strength: u8,
+    land_brush: crate::sculpt::Brush,
+    sculpt_mode: crate::sculpt::Mode,
+    biome: Option<crate::import::Terrain>,
     village_name: String,
+    village_buildings: bool,
+    village_is_city: bool,
+    asset_search: String,
+    asset_preview: Option<build_ui::AssetPreview>,
     gesture: Option<Gesture>,
     undo: Vec<Entry>,
     redo: Vec<Entry>,
@@ -116,11 +145,18 @@ pub struct Editor {
     hovered: Option<Pos2>,
     close_ok: bool,
     show_changelog: bool,
-    mesh: Option<(Rect, Camera, u64, Arc<egui::Mesh>)>,
+    mesh: Option<CachedMesh>,
     walker: Option<Walker>,
     first_person: bool,
     view_image: Option<(Walker, [usize; 2], u64, egui::TextureHandle)>,
     motion: Option<Motion>,
+}
+struct CachedMesh {
+    rect: Rect,
+    camera: Camera,
+    generation: u64,
+    geometry: Arc<egui::Mesh>,
+    pan: Option<crate::terrain::pan::PanCache>,
 }
 #[derive(Default)]
 struct BuildDrag {
@@ -140,20 +176,26 @@ impl Editor {
         style.spacing.button_padding = vec2(10., 6.);
         style.spacing.item_spacing = vec2(7., 8.);
         ctx.set_style(style);
-        let example = initial.as_deref() == Some(std::path::Path::new("--byggexempel"));
+        use crate::example::Scene;
+        let example = match initial.as_deref().and_then(|p| p.to_str()) {
+            Some("--byggexempel") => Some(Scene::Village),
+            Some("--kusthamn") => Some(Scene::Harbor),
+            Some("--borgfors") => Some(Scene::Borgfors),
+            _ => None,
+        };
         let import_dialog = initial
             .as_ref()
             .filter(|p| crate::import::is_image(p))
             .map(|p| import_ui::ImportDialog::open(ctx, p.clone()));
-        let base = if example {
+        let base = if example.is_some() {
             None
         } else {
             Some(Base::bellaria())
         };
         let mut status = String::from("Bellaria är redo.");
-        let loaded = if example {
-            status = "Lindeby · byggexempel".into();
-            Some(crate::example::village())
+        let loaded = if let Some(scene) = example {
+            status = scene.title().into();
+            Some(scene.build())
         } else if import_dialog.is_some() {
             None
         } else {
@@ -178,10 +220,17 @@ impl Editor {
         let suggestions = crate::settlement::suggest(&world);
         Self {
             import_dialog,
+            sunlight: None,
+            sun_enabled: true,
+            atmosphere_enabled: true,
+            air: Default::default(),
+            bookmark_name: String::new(),
+            export_path: None,
+            capture_started: None,
             emitters: Vec::new(),
             show_original: false,
             house_preview: None,
-            selected_house: if example {
+            selected_house: if example == Some(Scene::Village) {
                 world.houses.last_key_value().map(|(&id, _)| id)
             } else {
                 None
@@ -200,6 +249,9 @@ impl Editor {
             show_suggestions: true,
             show_wildlife: true,
             suggestions,
+            show_regions: true,
+            export_names: false,
+            gazetteer: Default::default(),
             line_start: None,
             build_drag: None,
             new_seed: None,
@@ -210,17 +262,30 @@ impl Editor {
             camera,
             fit,
             canvas: Rect::NOTHING,
-            tool: if example { Tool::Select } else { Tool::Pan },
-            radius: 14.,
-            strength: 18,
+            tool: if example == Some(Scene::Village) {
+                Tool::Select
+            } else {
+                Tool::Pan
+            },
+            land_brush: Default::default(),
+            sculpt_mode: crate::sculpt::Mode::Raise,
+            biome: Some(crate::import::Terrain::Forest),
             village_name: String::new(),
+            village_buildings: true,
+            village_is_city: false,
+            asset_search: String::new(),
+            asset_preview: None,
             gesture: None,
             undo: vec![],
             redo: vec![],
             revision: 0,
             saved: 0,
             serial: 0,
-            path: if fit || example { None } else { initial },
+            path: if fit || example.is_some() {
+                None
+            } else {
+                initial
+            },
             status,
             hovered: None,
             close_ok: false,
@@ -247,12 +312,19 @@ impl Editor {
         if let Some(g) = self.gesture.take() {
             if let Some(cmd) = self.world.finish(g.stroke) {
                 self.record(cmd);
-                self.status = if self.tool == Tool::Lake {
-                    "Sjön målades."
-                } else {
-                    "Terrängen höjdes."
-                }
-                .into();
+                self.status = match self.terrain_operation() {
+                    Some(crate::sculpt::Operation::Lake) => "Sjön målades.".into(),
+                    Some(crate::sculpt::Operation::Biome(Some(kind))) => {
+                        format!("{} målades.", kind.label())
+                    }
+                    Some(crate::sculpt::Operation::Biome(None)) => {
+                        "Grundbiomen återställdes.".into()
+                    }
+                    Some(crate::sculpt::Operation::Shape(crate::sculpt::Mode::Ridge)) => {
+                        "Bergsryggen formades.".into()
+                    }
+                    _ => "Terrängens höjd ändrades.".into(),
+                };
             } else {
                 self.status = "Inga rutor ändrades.".into();
             }
@@ -280,6 +352,7 @@ impl Editor {
         };
         if let Some(e) = entry {
             self.world.replay(&e.cmd, forward);
+            self.gazetteer = Default::default();
             if self.selected_house.is_some() && self.selection().is_none() {
                 self.selected_house = None;
             }
@@ -404,6 +477,9 @@ impl Editor {
         self.suggestions = crate::settlement::suggest(&self.world);
         self.walker = None;
         self.first_person = false;
+        self.air.clear();
+        self.gazetteer = Default::default();
+        self.village_is_city = false;
         self.show_original = false;
         self.house_preview = None;
         self.selected_house = None;
@@ -412,6 +488,7 @@ impl Editor {
         self.camera = cam;
         self.fit = false;
         self.path = path;
+        self.bookmark_name.clear();
         self.mesh = None;
         self.revision = 0;
         self.saved = 0;
@@ -423,6 +500,9 @@ impl Editor {
     fn change_tool(&mut self, t: Tool) {
         self.finish();
         self.first_person = false;
+        if self.tool != t {
+            self.gazetteer = Default::default();
+        }
         self.moving_house = false;
         self.house_drag = None;
         self.line_start = None;
@@ -434,6 +514,9 @@ impl Editor {
             self.toggle();
         }
         self.tool = t;
+        if self.terrain_operation().is_some() {
+            self.show_original = false;
+        }
     }
     /// Tips between map and voxel view. The view animates; the point at the centre stays.
     fn toggle(&mut self) {
@@ -593,10 +676,12 @@ impl Editor {
         }
         for (k, t) in [
             (Key::Num1, Tool::Pan),
-            (Key::Num2, Tool::Mountain),
+            (Key::Num2, Tool::Sculpt),
             (Key::Num3, Tool::Lake),
             (Key::Num4, Tool::Village),
-            (Key::Num5, Tool::Figure),
+            (Key::Num5, Tool::Biome),
+            (Key::Num6, Tool::Atlas),
+            (Key::Num7, Tool::Figure),
         ] {
             if key(k) {
                 self.change_tool(t);
@@ -709,22 +794,13 @@ impl Editor {
                     }
                     ui.separator();
                     ui.add_space(5.);
-                    let name = self
-                        .path
-                        .as_ref()
-                        .and_then(|p| p.file_stem())
-                        .and_then(|n| n.to_str())
-                        .unwrap_or(if let Some(imported) = &self.world.base.imported {
-                            &imported.source.name
-                        } else if self.world.base.seed.is_some() {
-                            self.world
-                                .villages
-                                .first()
-                                .map_or("Nytt landskap", |v| v.name.as_str())
-                        } else {
-                            "Bellaria"
-                        });
-                    ui.label(RichText::new(name).size(16.));
+                    let title = self.map_title();
+                    let width = (ui.available_width() - 425.).clamp(50., 195.);
+                    ui.add_sized(
+                        [width, 25.],
+                        egui::Label::new(RichText::new(title).size(16.)).truncate(),
+                    )
+                    .on_hover_text(title);
                     if self.revision != self.saved || self.gesture.is_some() {
                         ui.label(RichText::new("•").color(GOLD))
                             .on_hover_text("Osparade ändringar");
@@ -851,29 +927,24 @@ impl Editor {
                     }
                 });
                 ui.add_space(4.);ui.separator();
-                ui.horizontal(|ui|{
-                    if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select),"Terräng").clicked(){self.change_tool(Tool::Pan);}
+                ui.horizontal_wrapped(|ui|{
+                    if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select|Tool::Atlas),"Terräng").clicked(){self.change_tool(Tool::Pan);}
                     if ui.selectable_label(self.tool==Tool::Build,"Bygg").on_hover_text("Byggläge (B)").clicked(){self.change_tool(Tool::Build);}
-                    if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera hus (V)").clicked(){self.change_tool(Tool::Select);}
+                    if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera byggnader och objekt (V)").clicked(){self.change_tool(Tool::Select);}
+                    if ui.selectable_label(self.tool==Tool::Atlas,"Atlas").on_hover_text("Namn på världen, orter och områden (6)").clicked(){self.change_tool(Tool::Atlas);}
                 });
-                if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
-                for (tool,k) in [(Tool::Pan,"1"),(Tool::Mountain,"2"),(Tool::Lake,"3"),(Tool::Village,"4"),(Tool::Figure,"5")] {
+                if self.tool==Tool::Atlas{self.atlas_panel(ui);}else if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
+                for (tool,k) in [(Tool::Pan,"1"),(Tool::Sculpt,"2"),(Tool::Lake,"3"),(Tool::Village,"4"),(Tool::Biome,"5"),(Tool::Figure,"7")] {
                     if tool_button(ui,tool,k,self.tool==tool) { self.change_tool(tool); }
                 }
                 ui.add_space(4.);ui.separator();
                 match self.tool {
-                    Tool::Mountain|Tool::Lake=>{
-                        heading(ui,"Pensel");
-                        ui.label("Radie i rutor");
-                        ui.add(egui::Slider::new(&mut self.radius,1.0..=120.).logarithmic(true).max_decimals(0));
-                        if self.tool==Tool::Mountain {
-                            ui.label("Höjd per drag");
-                            ui.add(egui::Slider::new(&mut self.strength,1..=48));
-                        }
-                    }
+                    Tool::Sculpt|Tool::Lake|Tool::Biome=> self.terrain_panel(ui),
                     Tool::Village=>{
-                        heading(ui,"Bynamn");
-                        ui.add(egui::TextEdit::singleline(&mut self.village_name).char_limit(64).hint_text(format!("By {}",self.world.villages.len()+1)));
+                        heading(ui,"Ny ort");
+                        atlas_ui::settlement_type(ui, &mut self.village_is_city);
+                        ui.add(egui::TextEdit::singleline(&mut self.village_name).char_limit(64).hint_text("Ortnamn"));
+                        ui.checkbox(&mut self.village_buildings, "Placera byhus");
                         ui.label("Bystorlek");
                         ui.horizontal_wrapped(|ui| {
                             for size in building::VillageSize::ALL {
@@ -887,7 +958,7 @@ impl Editor {
                                 ui.selectable_value(&mut self.build_settings.style, style, style.label());
                             }
                         });
-                        ui.small("Klicka på torr mark (eller på ett byförslag) för att placera byn.");
+                        ui.small("Klicka på torr mark (eller på ett byförslag) för att placera orten.");
                         if !self.suggestions.is_empty()
                             && ui
                                 .button(format!("Bygg alla förslag ({})", self.suggestions.len()))
@@ -901,7 +972,7 @@ impl Editor {
                         heading(ui,"Gubbe");
                         ui.label(RichText::new("Klicka där gubben ska stå. Vyn växlar till förstapersonsvy och gubben tittar åt samma håll som kartan.").color(MUTED));
                     }
-                    Tool::Build|Tool::Select=>{}
+                    Tool::Build|Tool::Select|Tool::Atlas=>{}
                 }
                 }
                 if self.walker.is_some() {
@@ -918,8 +989,8 @@ impl Editor {
                         self.build_all_suggestions();
                     }
                 }
-                if !self.world.villages.is_empty() {
-                    ui.add_space(4.);ui.separator();heading(ui,"Byar");
+                if self.tool != Tool::Atlas && !self.world.villages.is_empty() {
+                    ui.add_space(4.);ui.separator();heading(ui,"Orter");
                     if self.world.villages.len() >= 2
                         && ui
                             .button("Bygg vägar mellan byar")
@@ -936,7 +1007,7 @@ impl Editor {
                     }
                     let mut go=None;
                     for v in &self.world.villages {
-                        if ui.selectable_label(false,&v.name).on_hover_text("Visa byn i närbild").clicked() { go=Some(pos2(v.x as f32+0.5,v.y as f32+0.5)); }
+                        if ui.selectable_label(false,&v.name).on_hover_text("Visa orten i närbild").clicked() { go=Some(pos2(v.x as f32+0.5,v.y as f32+0.5)); }
                     }
                     if let Some(pt)=go { self.camera.scale=if self.tool==Tool::Build{building::BUILD_ZOOM}else{8.};self.camera.pin(self.canvas,self.canvas.center(),pt,self.camera.display_height(pt,&self.world)); }
                 }
@@ -944,6 +1015,9 @@ impl Editor {
         });
     }
     fn paint_to(&mut self, point: Pos2, screen: Pos2) {
+        let Some(operation) = self.terrain_operation() else {
+            return;
+        };
         let Some(g) = self.gesture.as_mut() else {
             return;
         };
@@ -951,23 +1025,33 @@ impl Editor {
             return;
         }
         let prev = g.last.unwrap_or(point);
-        let steps = (prev.distance(point) / (self.radius * 0.4).max(0.5))
-            .ceil()
-            .max(1.) as usize;
-        for n in 1..=steps {
-            let c = prev.lerp(point, n as f32 / steps as f32);
-            self.world.dab(
-                &mut g.stroke,
-                [c.x, c.y],
-                self.radius,
-                self.tool == Tool::Mountain,
-                self.strength,
-            );
+        if matches!(
+            operation,
+            crate::sculpt::Operation::Shape(crate::sculpt::Mode::Ridge)
+        ) {
+            self.world
+                .ridge_segment(&mut g.stroke, prev, point, self.land_brush);
+        } else {
+            let steps = (prev.distance(point) / (self.land_brush.radius * 0.4).max(0.5))
+                .ceil()
+                .max(1.) as usize;
+            for n in 1..=steps {
+                let c = prev.lerp(point, n as f32 / steps as f32);
+                self.world
+                    .dab(&mut g.stroke, [c.x, c.y], self.land_brush, operation);
+            }
         }
         g.last = Some(point);
         g.screen = Some(screen);
     }
-    fn brush_events(&mut self, rect: Rect, events: &[egui::Event]) {
+    fn terrain_brush_point(&self, rect: Rect, screen: Pos2) -> Pos2 {
+        if let Some(z) = self.gesture.as_ref().and_then(|g| g.ridge_plane) {
+            self.camera.plane(rect, screen, z)
+        } else {
+            crate::terrain::pick_ground(self.camera, rect, screen, &self.world)
+        }
+    }
+    fn brush_events(&mut self, rect: Rect, events: &[egui::Event], exposed: impl Fn(Pos2) -> bool) {
         use egui::{Event, PointerButton};
         for event in events {
             let (pos, start, end) = match *event {
@@ -984,20 +1068,34 @@ impl Editor {
                 }
                 _ => continue,
             };
-            if start && rect.contains(pos) {
+            let on_ground = rect.contains(pos) && exposed(pos);
+            if start && on_ground {
                 self.finish();
                 self.gesture = Some(Gesture {
                     stroke: BrushStroke::default(),
                     last: None,
                     screen: None,
+                    ridge_plane: None,
                 });
             }
-            if self.gesture.is_some() && rect.contains(pos) {
-                let (point, _) = self.camera.pick(rect, pos, &self.world);
+            if self.gesture.is_some() && on_ground {
+                let point = self.terrain_brush_point(rect, pos);
+                if self.camera.voxel
+                    && self.tool == Tool::Sculpt
+                    && self.sculpt_mode == crate::sculpt::Mode::Ridge
+                {
+                    // Keep the crest under a steady hand while the rock rises beneath it.
+                    self.gesture
+                        .as_mut()
+                        .unwrap()
+                        .ridge_plane
+                        .get_or_insert_with(|| self.world.surface(point.x, point.y).0);
+                }
                 self.paint_to(point, pos);
             } else if let Some(g) = self.gesture.as_mut() {
                 g.last = None;
                 g.screen = None;
+                g.ridge_plane = None;
             }
             if end {
                 self.finish();
@@ -1006,6 +1104,7 @@ impl Editor {
     }
     fn sync(&mut self) {
         if let Some(a) = self.world.flush() {
+            self.air.clear();
             self.atlas.update(&self.world, a);
             self.detail.update(&self.world, a);
             self.mesh = None;
@@ -1017,8 +1116,9 @@ impl Editor {
             return;
         }
         self.first_person = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_space(9.);
+            self.views_menu(ui);
             for (voxel, label) in [(false, "Kartvy"), (true, "Voxelvy")] {
                 if ui
                     .selectable_label(self.camera.voxel == voxel, RichText::new(label).strong())
@@ -1043,6 +1143,7 @@ impl Editor {
                 if ui.checkbox(&mut self.show_wildlife, "Djurliv").changed() {
                     self.mesh = None;
                 }
+                ui.checkbox(&mut self.show_regions, "Områden");
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
                 let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
@@ -1070,6 +1171,18 @@ impl Editor {
                     let square = base - skew;
                     self.turn_view(if slanted { square + view::SKEW } else { square });
                 }
+                ui.add_enabled(
+                    self.sunlight.is_some(),
+                    egui::Checkbox::new(&mut self.sun_enabled, "Solljus"),
+                )
+                .on_hover_text(
+                    "Varmare högdagrar, svalare skuggor och mjukt ljus runt ljusa ytor.",
+                );
+                ui.add_enabled(
+                    self.sunlight.is_some(),
+                    egui::Checkbox::new(&mut self.atmosphere_enabled, "Dis i fjärran"),
+                )
+                .on_hover_text("Ljusare berg och dalar på avstånd. Diset avtar när du zoomar in för att bygga.");
                 ui.label(
                     RichText::new("Rulla för zoom  ·  Högerdra för panorering  ·  Q/E vrider")
                         .color(MUTED)
@@ -1086,9 +1199,10 @@ impl Editor {
             self.fit = false;
         }
         let ctx = ui.ctx();
-        let point = ctx
-            .input(|i| i.pointer.hover_pos())
-            .filter(|p| r.contains(*p) && self.new_seed.is_none() && self.import_dialog.is_none());
+        let exposed = |p| ctx.layer_id_at(p) == Some(ui.layer_id());
+        let point = ctx.input(|i| i.pointer.hover_pos()).filter(|p| {
+            r.contains(*p) && exposed(*p) && self.new_seed.is_none() && self.import_dialog.is_none()
+        });
         let (primary, right, middle, delta, origin, scroll, pinch, space) = ctx.input(|i| {
             (
                 i.pointer.primary_down(),
@@ -1101,7 +1215,9 @@ impl Editor {
                 i.key_down(egui::Key::Space),
             )
         });
-        let began_here = self.import_dialog.is_none() && origin.is_some_and(|p| r.contains(p));
+        let began_here = self.new_seed.is_none()
+            && self.import_dialog.is_none()
+            && origin.is_some_and(|p| r.contains(p) && exposed(p));
         let translating = right || middle || (primary && (space || self.tool == Tool::Pan));
         if translating && began_here {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -1180,12 +1296,19 @@ impl Editor {
                 } else {
                     self.status = "Ställ gubben inom kartan.".into();
                 }
+            } else if self.tool == Tool::Atlas && !space && !translating && response.clicked() {
+                self.atlas_click(r, screen);
             } else if !translating && self.tool == Tool::Village && response.clicked() {
                 let name = self.village_name.trim();
                 if hit.x >= 0. && hit.y >= 0. {
                     let village = Village {
+                        city: self.village_is_city,
                         name: if name.is_empty() {
-                            format!("By {}", self.world.villages.len() + 1)
+                            format!(
+                                "{} {}",
+                                if self.village_is_city { "Stad" } else { "By" },
+                                self.world.villages.len() + 1
+                            )
                         } else {
                             name.into()
                         },
@@ -1193,6 +1316,11 @@ impl Editor {
                         y: hit.y.floor() as u32,
                     };
                     match self.world.add_village(village.clone()) {
+                        Ok(marker) if !self.village_buildings => {
+                            self.record(marker);
+                            self.status = format!("{} fick en ortmarkör.", village.name);
+                            self.village_name.clear();
+                        }
                         Ok(marker) => {
                             let spot = building::snapped(hit.x, hit.y, 1);
                             let s = Settings {
@@ -1207,11 +1335,11 @@ impl Editor {
                                     let cmd = self.world.place_stamp(&s, spot, plan, Some(village));
                                     self.mesh = None;
                                     self.record(cmd);
-                                    self.status = "Byn placerades.".into();
+                                    self.status = "Orten och husen placerades.".into();
                                 }
                                 Err(_) => {
                                     self.record(marker);
-                                    self.status="Byn markerades. Placera hus på den torra marken i byggläget.".into();
+                                    self.status="Orten markerades. Placera hus på den torra marken i byggläget.".into();
                                 }
                             }
                             self.village_name.clear();
@@ -1219,7 +1347,7 @@ impl Editor {
                         Err(msg) => self.status = msg.into(),
                     }
                 } else {
-                    self.status = "Placera byn på torr mark.".into();
+                    self.status = "Placera orten på torr mark.".into();
                 }
             }
         } else {
@@ -1235,99 +1363,30 @@ impl Editor {
         {
             self.house_input(r, &response);
         }
-        if matches!(self.tool, Tool::Mountain | Tool::Lake)
+        if self.terrain_operation().is_some()
+            && (self.camera.voxel || !self.show_original)
             && !translating
             && !space
             && self.new_seed.is_none()
             && self.import_dialog.is_none()
         {
-            ctx.input(|i| self.brush_events(r, &i.events));
+            // Query layer ownership outside the input lock.
+            let events = ctx.input(|i| i.events.clone());
+            self.brush_events(r, &events, exposed);
         }
         if !primary {
             self.finish();
         }
         self.sync();
         let p = ui.painter_at(r);
-        p.rect_filled(r, 0., view::SEA);
-        if self.show_grid {
-            view::grid(&p, r, self.camera);
-        }
-        if !self.camera.voxel {
-            view::map(&p, r, self.camera, &self.world, &self.atlas);
-            if self.show_original {
-                if let Some(texture) = &self.atlas.original {
-                    let (w, h) = (self.world.base.level.w, self.world.base.level.h);
-                    let at = self.camera.project(r, 0., 0., 0.);
-                    p.image(
-                        texture.id(),
-                        Rect::from_min_size(at, vec2(w as f32, h as f32) * self.camera.scale),
-                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                        Color32::WHITE,
-                    );
-                }
-            }
-            if self.world.base.is_bellaria() {
-                self.detail
-                    .paint(&p, r, self.camera, &self.world, self.show_grid);
-            }
-            let from = self.camera.project(r, 0., 0., 0.);
-            let l = &self.world.levels[1];
-            let bounds = Rect::from_min_size(
-                from,
-                vec2(l.w as f32, l.h as f32) * (2. * self.camera.scale),
-            );
-            let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
-            let fade = (2.5 / self.camera.scale).min(1.);
-            let margin = crate::cartography::SHORE_MARGIN as f32 * 2. * self.camera.scale;
-            for (visible, layer, bounds) in [
-                (self.show_coast, &self.atlas.coast, bounds.expand(margin)),
-                (self.show_relief, &self.atlas.relief, bounds),
-            ] {
-                if visible && !self.show_original && fade > 0.03 {
-                    p.image(
-                        layer.id(),
-                        bounds,
-                        uv,
-                        Color32::from_white_alpha((255. * fade) as u8),
-                    );
-                }
-            }
-        }
-        let fresh = self
-            .mesh
-            .as_ref()
-            .is_some_and(|(rect, c, generation, _)| {
-                *rect == r
-                    && c.voxel == self.camera.voxel
-                    && c.center == self.camera.center
-                    && c.scale == self.camera.scale
-                    && c.turn == self.camera.turn
-                    && c.blend == self.camera.blend
-                    && *generation == self.world.build.generation
-            });
-        if !fresh {
-            let mapping = crate::drape::Mapping::plain();
-            self.emitters =
-                crate::ambient::visible_with_wildlife(r, self.camera, &self.world, self.show_wildlife);
-            let mut geometry = if self.camera.voxel {
-                view::voxel_mesh(r, self.camera, &self.world, &mapping)
-            } else {
-                crate::terrain::map_mesh(r, self.camera, &self.world)
-            };
-            geometry.texture_id = self.materials.id();
-            self.mesh = Some((
-                r,
-                self.camera,
-                self.world.build.generation,
-                Arc::new(geometry),
-            ));
-        }
-        if self.camera.voxel || !self.show_original {
-            p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
-        }
-        crate::ambient::paint(&p, &self.emitters, ctx.input(|i| i.time));
-        if self.camera.voxel || self.show_places {
-            self.markers(&p, r);
+        self.paint_world(&p, r, ctx, false);
+        let occupied = if self.show_regions || self.tool == Tool::Atlas {
+            self.region_layer(&p, r, false)
+        } else {
+            Vec::new()
+        };
+        if self.camera.voxel || self.show_places || self.tool == Tool::Atlas {
+            self.markers(&p, r, false, occupied);
         }
         self.figure_marker(&p, r);
         if self.tool == Tool::Select {
@@ -1337,29 +1396,53 @@ impl Editor {
             if self.tool == Tool::Build && !translating {
                 self.build_cursor(&p, r, screen);
             }
-            if matches!(self.tool, Tool::Mountain | Tool::Lake) && !translating {
-                let (hit, z) = self.camera.pick(r, screen, &self.world);
-                let tint = if self.tool == Tool::Mountain {
-                    GOLD
-                } else {
-                    Color32::from_rgb(133, 227, 245)
+            if self.terrain_operation().is_some()
+                && (self.camera.voxel || !self.show_original)
+                && !translating
+            {
+                let hit = self.terrain_brush_point(r, screen);
+                let z = self.world.surface(hit.x, hit.y).0;
+                let tint = match self.tool {
+                    Tool::Biome => ACCENT,
+                    Tool::Lake => Color32::from_rgb(133, 227, 245),
+                    _ => GOLD,
                 };
-                let ring: Vec<_> = (0..48)
+                let radius = self.land_brush.radius;
+                let ridge =
+                    self.tool == Tool::Sculpt && self.sculpt_mode == crate::sculpt::Mode::Ridge;
+                let corners = self.land_brush.square && !ridge;
+                let count = if corners { 4 } else { 48 };
+                let ring = (0..count)
                     .map(|i| {
-                        let a = i as f32 * std::f32::consts::TAU / 48.;
-                        self.camera.project(
-                            r,
-                            hit.x + self.radius * a.cos(),
-                            hit.y + self.radius * a.sin(),
-                            z,
-                        )
+                        let (dx, dy) = if corners {
+                            [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)][i]
+                        } else {
+                            let (dy, dx) =
+                                (i as f32 * std::f32::consts::TAU / count as f32).sin_cos();
+                            (dx, dy)
+                        };
+                        self.camera
+                            .project(r, hit.x + radius * dx, hit.y + radius * dy, z)
                     })
-                    .collect();
+                    .collect::<Vec<_>>();
                 p.add(egui::Shape::closed_line(
                     ring.clone(),
                     Stroke::new(3_f32, Color32::from_black_alpha(150)),
                 ));
                 p.add(egui::Shape::closed_line(ring, Stroke::new(1.3_f32, tint)));
+                if ridge && self.camera.voxel && self.gesture.is_none() {
+                    if let Some((point, peak)) = self.world.ridge_tip(hit, self.land_brush) {
+                        let tip = self.camera.project(r, point.x, point.y, peak);
+                        let base = self.camera.project(
+                            r,
+                            point.x,
+                            point.y,
+                            self.world.surface(point.x, point.y).0,
+                        );
+                        p.line_segment([base, tip], Stroke::new(1.3_f32, GOLD));
+                        p.circle_filled(tip, 3., GOLD);
+                    }
+                }
                 p.circle_filled(screen, 1.6, tint);
             }
             ctx.set_cursor_icon(if translating {
@@ -1523,11 +1606,119 @@ impl Editor {
         }
         self.hovered = None;
     }
-    fn markers(&self, p: &Painter, r: Rect) {
+    fn paint_world(&mut self, p: &Painter, r: Rect, ctx: &egui::Context, exporting: bool) {
+        p.rect_filled(r, 0., view::SEA);
+        if self.show_grid {
+            view::grid(p, r, self.camera);
+        }
+        if !self.camera.voxel {
+            if let Some(texture) = self.atlas.original.as_ref().filter(|_| self.show_original) {
+                let (w, h) = (self.world.base.level.w, self.world.base.level.h);
+                let at = self.camera.project(r, 0., 0., 0.);
+                p.image(
+                    texture.id(),
+                    Rect::from_min_size(at, vec2(w as f32, h as f32) * self.camera.scale),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            } else {
+                view::map(p, r, self.camera, &self.world, &self.atlas);
+            }
+            if self.world.base.is_bellaria() {
+                self.detail.paint(
+                    p,
+                    r,
+                    self.camera,
+                    &self.world,
+                    self.show_grid,
+                    if exporting { usize::MAX } else { 2 },
+                );
+            }
+            let from = self.camera.project(r, 0., 0., 0.);
+            let l = &self.world.levels[1];
+            let bounds = Rect::from_min_size(
+                from,
+                vec2(l.w as f32, l.h as f32) * (2. * self.camera.scale),
+            );
+            let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
+            let fade = (2.5 / self.camera.scale).min(1.);
+            let margin = crate::cartography::SHORE_MARGIN as f32 * 2. * self.camera.scale;
+            let overlays = p.with_clip_rect(if self.world.base.polar {
+                bounds.intersect(r)
+            } else {
+                r
+            });
+            for (visible, layer, bounds) in [
+                (self.show_coast, &self.atlas.coast, bounds.expand(margin)),
+                (self.show_relief, &self.atlas.relief, bounds),
+            ] {
+                if visible && !self.show_original && fade > 0.03 {
+                    overlays.image(
+                        layer.id(),
+                        bounds,
+                        uv,
+                        Color32::from_white_alpha((255. * fade) as u8),
+                    );
+                }
+            }
+        }
+        let generation = self.world.build.generation;
+        let fresh = self
+            .mesh
+            .as_ref()
+            .is_some_and(|m| m.rect == r && m.camera == self.camera && m.generation == generation);
+        if !fresh {
+            self.emitters = crate::ambient::visible(r, self.camera, &self.world);
+            let mut pan = if self.camera.voxel && crate::terrain::lod(self.camera) == 0 {
+                let previous = self.mesh.take().filter(|m| m.generation == generation);
+                Some(previous.and_then(|m| m.pan).unwrap_or_default())
+            } else {
+                None
+            };
+            let mut geometry = if let Some(cache) = &mut pan {
+                cache.mesh(r, self.camera, &self.world)
+            } else if self.camera.voxel {
+                view::voxel_mesh(r, self.camera, &self.world)
+            } else {
+                crate::terrain::map_mesh(r, self.camera, &self.world)
+            };
+            geometry.texture_id = self.materials.id();
+            self.mesh = Some(CachedMesh {
+                rect: r,
+                camera: self.camera,
+                generation,
+                geometry: Arc::new(geometry),
+                pan,
+            });
+        }
+        if self.camera.voxel || !self.show_original {
+            p.add(egui::Shape::Mesh(
+                self.mesh.as_ref().unwrap().geometry.clone(),
+            ));
+            crate::ambient::paint(p, &self.emitters, ctx.input(|i| i.time));
+        }
+        if self.camera.voxel {
+            if let Some(pass) = &self.sunlight {
+                let air = (self.atmosphere_enabled || self.sun_enabled)
+                    .then(|| self.air.view(&self.world, r, self.camera))
+                    .flatten();
+                if self.sun_enabled || air.is_some() {
+                    crate::sunlight::Sunlight::paint(
+                        pass,
+                        p,
+                        r,
+                        self.sun_enabled,
+                        self.atmosphere_enabled,
+                        air,
+                    );
+                }
+            }
+        }
+    }
+    fn markers(&self, p: &Painter, r: Rect, exporting: bool, mut occupied: Vec<Rect>) {
         if !self.camera.voxel && self.camera.scale < 12. {
             self.homesteads(p, r);
         }
-        let mut occupied = Vec::<Rect>::new();
         let ivory = Color32::from_rgb(255, 235, 191);
         let ink = Color32::from_rgb(43, 48, 48);
         for v in &self.world.villages {
@@ -1538,7 +1729,8 @@ impl Editor {
             if !r.expand(8.).contains(at) {
                 continue;
             }
-            if matches!(self.tool, Tool::Build | Tool::Select)
+            if !exporting
+                && matches!(self.tool, Tool::Build | Tool::Select)
                 && self.camera.scale >= 32.
                 && !p
                     .ctx()
@@ -1554,6 +1746,9 @@ impl Editor {
                 Stroke::NONE,
             ));
             p.circle(center, 7.2, ink, Stroke::new(1.4_f32, ivory));
+            if v.city {
+                p.circle_stroke(center, 9.6, Stroke::new(1.5_f32, GOLD));
+            }
             p.add(egui::Shape::convex_polygon(
                 vec![
                     center + vec2(-4.8, -0.3),
@@ -1628,6 +1823,7 @@ impl Editor {
     }
     fn found_suggested_village(&mut self, s: &crate::settlement::Suggestion) {
         let village = Village {
+            city: false,
             name: s.name.clone(),
             x: s.x,
             y: s.y,
@@ -1684,6 +1880,11 @@ impl Editor {
 }
 
 impl eframe::App for Editor {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let (Some(pass), Some(gl)) = (self.sunlight.take(), gl) {
+            pass.lock().unwrap().destroy(gl);
+        }
+    }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.close_ok {
             if self.may_leave() {
@@ -1691,6 +1892,10 @@ impl eframe::App for Editor {
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
+        }
+        self.receive_export(ctx);
+        if self.export_frame(ctx) {
+            return;
         }
         self.shortcuts(ctx);
         self.top(ctx);
@@ -1702,15 +1907,20 @@ impl eframe::App for Editor {
                     ui.label(RichText::new(&self.status).color(MUTED).size(12.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(pt) = self.hovered {
-                            if let Some(kind) = self
-                                .world
-                                .base
-                                .imported
-                                .as_ref()
-                                .and_then(|m| m.at(pt.x.floor() as i32, pt.y.floor() as i32))
-                            {
-                                ui.label(kind.label())
-                                    .on_hover_text("Terrängtyp i bildimporten");
+                            let (x, y) = (pt.x.floor() as i32, pt.y.floor() as i32);
+                            let cell = self.world.cell(x, y);
+                            let kind = if cell.lake && !self.world.base.level.get(x, y).lake {
+                                Some(crate::import::Terrain::Lake)
+                            } else {
+                                cell.biome.or_else(|| {
+                                    self.world.base.imported.as_ref().and_then(|m| m.at(x, y))
+                                })
+                            };
+                            if let Some(kind) = kind {
+                                ui.label(kind.label());
+                            }
+                            if self.terrain_operation().is_some() {
+                                ui.label(format!("Höjd {}", cell.height));
                             }
                             if self.tool == Tool::Build {
                                 let q = building::snapped(pt.x, pt.y, self.build_settings.snap);
@@ -1762,7 +1972,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
         ))
     };
     match tool {
-        Tool::Mountain => {
+        Tool::Sculpt => {
             path(&[
                 (-8., 5.),
                 (-2., -5.),
@@ -1771,6 +1981,18 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
                 (9., 5.),
                 (-8., 5.),
             ]);
+        }
+        Tool::Biome => {
+            path(&[
+                (-7., 5.),
+                (-6., -1.),
+                (1., -7.),
+                (8., -7.),
+                (7., 0.),
+                (2., 5.),
+                (-7., 5.),
+            ]);
+            path(&[(-8., 7.), (4., -3.)]);
         }
         Tool::Lake => {
             for y in [-2., 3.] {
@@ -1781,7 +2003,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
             path(&[(-8., 0.), (0., -7.), (8., 0.)]);
             path(&[(-5., -1.), (-5., 6.), (5., 6.), (5., -1.)]);
         }
-        Tool::Build | Tool::Select => {}
+        Tool::Build | Tool::Select | Tool::Atlas => {}
         Tool::Figure => {
             p.circle_stroke(icon + vec2(0., -6.), 2.6, line);
             path(&[(0., -3.), (0., 3.)]);
@@ -2219,6 +2441,82 @@ mod tests {
     }
 
     #[test]
+    fn biome_brush_and_place_name_respect_the_canvas_and_history() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, Some("--borgfors".into()));
+        ed.camera = Camera {
+            center: [530.5, 380.5],
+            scale: 22.,
+            voxel: false,
+            ..Camera::default()
+        };
+        ed.tool = Tool::Biome;
+        ed.biome = Some(crate::import::Terrain::Desert);
+        ed.land_brush.radius = 1.;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(950., 680.));
+        let frame = |ed: &mut Editor, events, cover: bool| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| ed.canvas(ui));
+                    if cover {
+                        egui::Area::new(egui::Id::new("cover"))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(screen.center() - vec2(90., 80.))
+                            .show(ctx, |ui| {
+                                ui.allocate_exact_size(vec2(180., 160.), Sense::click());
+                            });
+                    }
+                },
+            );
+        };
+        frame(&mut ed, vec![], false);
+        let at = ed.canvas.center();
+        let click = |ed: &mut Editor, cover: bool| {
+            for pressed in [true, false] {
+                frame(
+                    ed,
+                    vec![
+                        egui::Event::PointerMoved(at),
+                        egui::Event::PointerButton {
+                            pos: at,
+                            pressed,
+                            button: egui::PointerButton::Primary,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    cover,
+                );
+            }
+        };
+        let original = ed.world.edits.clone();
+        frame(&mut ed, vec![], true);
+        frame(&mut ed, vec![], true);
+        click(&mut ed, true);
+        assert_eq!(ed.world.edits, original);
+        frame(&mut ed, vec![], false);
+        frame(&mut ed, vec![], false);
+        click(&mut ed, false);
+        assert_eq!(ed.world.cell(530, 380).biome, ed.biome);
+        ed.history(false);
+        assert_eq!(ed.world.edits, original);
+        ed.history(true);
+        ed.change_tool(Tool::Village);
+        ed.village_buildings = false;
+        ed.village_name = "Lunden".into();
+        let before = ed.world.build.cells().clone();
+        click(&mut ed, false);
+        assert_eq!(ed.world.villages.last().unwrap().name, "Lunden");
+        assert_eq!(ed.world.build.cells(), &before);
+        ed.history(false);
+        assert!(ed.world.villages.iter().all(|v| v.name != "Lunden"));
+    }
+
+    #[test]
     fn fast_drag_between_two_frames_keeps_entire_path_as_one_undo_step() {
         let ctx = egui::Context::default();
         let mut editor = Editor::new(&ctx, None);
@@ -2228,8 +2526,8 @@ mod tests {
             voxel: false,
             ..Camera::default()
         };
-        editor.tool = Tool::Mountain;
-        editor.radius = 2.;
+        editor.tool = Tool::Sculpt;
+        editor.land_brush.radius = 2.;
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(900., 650.));
         let points = [(690, 630), (703, 634), (718, 633)];
         let [start, turn, end] = points.map(|(x, y)| {
@@ -2250,6 +2548,7 @@ mod tests {
                 egui::Event::PointerMoved(turn),
                 button(end, false),
             ],
+            |_| true,
         );
         assert_eq!(editor.undo.len(), 1);
         for (x, y) in points {

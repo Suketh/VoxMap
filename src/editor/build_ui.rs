@@ -1,6 +1,44 @@
 use super::*;
-use crate::building::{Material, Plan};
+use crate::building::{Dye, Material, Plan};
 use egui::{Event, PointerButton};
+
+pub(super) struct AssetPreview {
+    preset: crate::presets::Preset,
+    turn: i32,
+    rect: Rect,
+    mesh: Arc<egui::Mesh>,
+}
+
+impl AssetPreview {
+    fn show(cached: &mut Option<Self>, ui: &mut Ui, settings: &Settings, texture: egui::TextureId) {
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 108.), egui::Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        ui.painter()
+            .rect_filled(rect, 4., Color32::from_rgb(36, 49, 52));
+        if !cached.as_ref().is_some_and(|c| {
+            c.preset == settings.preset && c.turn == settings.turn && c.rect.size() == rect.size()
+        }) {
+            let mut mesh =
+                crate::terrain::preview::mesh(settings.preset, settings.turn, rect.shrink(7.));
+            mesh.texture_id = texture;
+            *cached = Some(Self {
+                preset: settings.preset,
+                turn: settings.turn,
+                rect,
+                mesh: Arc::new(mesh),
+            });
+        }
+        let preview = cached.as_mut().unwrap();
+        if preview.rect.min != rect.min {
+            Arc::make_mut(&mut preview.mesh).translate(rect.min - preview.rect.min);
+            preview.rect = rect;
+        }
+        ui.painter().add(egui::Shape::Mesh(preview.mesh.clone()));
+    }
+}
 
 impl Editor {
     pub(super) fn building_panel(&mut self, ui: &mut Ui) {
@@ -43,6 +81,17 @@ impl Editor {
                 (Material::Coal, "Kol"),
                 (Material::Lava, "Lava"),
                 (Material::Flame, "Eld"),
+                (Material::Limestone, "Kalkstensmur"),
+                (Material::DockPlank, "Bryggplank"),
+                (Material::Verdigris, "Ärgad koppar"),
+                (Material::AmberGlass, "Bärnstensglas"),
+                (Material::MossRock, "Mossig granit"),
+                (Material::BirchBark, "Björknäver"),
+                (Material::Juniper, "Enris"),
+                (Material::Thatch, "Vasshalm"),
+                (Material::BarrelStave, "Laggek"),
+                (Material::SeaIce, "Havsis"),
+                (Material::Wicker, "Pilflätning"),
             ];
             egui::ComboBox::from_label("Material")
                 .selected_text(
@@ -66,7 +115,49 @@ impl Editor {
                     }
                 });
         }
-        if matches!(s.brush, Brush::House | Brush::Village) {
+        if s.brush == Brush::Library {
+            egui::ComboBox::from_label("Förlaga")
+                .selected_text(s.preset.label())
+                .show_ui(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.asset_search)
+                            .hint_text("Sök namn eller kategori")
+                            .desired_width(168.),
+                    );
+                    let query = self.asset_search.trim().to_lowercase();
+                    let mut found = false;
+                    for (category, presets) in crate::presets::Preset::GROUPS {
+                        let mut matches = presets
+                            .iter()
+                            .filter(|p| {
+                                category.to_lowercase().contains(&query)
+                                    || p.label().to_lowercase().contains(&query)
+                            })
+                            .peekable();
+                        if matches.peek().is_none() {
+                            continue;
+                        }
+                        found = true;
+                        ui.weak(category);
+                        for &preset in matches {
+                            if ui
+                                .selectable_value(&mut s.preset, preset, preset.label())
+                                .clicked()
+                            {
+                                ui.close_menu();
+                            }
+                        }
+                    }
+                    if !found {
+                        ui.weak("Inga förlagor matchar sökningen.");
+                    }
+                });
+            AssetPreview::show(&mut self.asset_preview, ui, s, self.materials.id());
+        }
+        if matches!(
+            s.brush,
+            Brush::House | Brush::Village | Brush::MarketStall | Brush::Library
+        ) {
             if s.brush == Brush::House {
                 ui.label("Byggnadstyp");
                 ui.horizontal_wrapped(|ui| {
@@ -96,8 +187,14 @@ impl Editor {
                 ui.label(format!("{}°", s.turn * 90));
             });
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut s.slate, false, "Tegeltak");
-                ui.selectable_value(&mut s.slate, true, "Skiffertak");
+                if s.brush == Brush::MarketStall {
+                    for (dye, label) in Dye::ALL {
+                        ui.selectable_value(&mut s.dye, dye, label);
+                    }
+                } else if s.brush != Brush::Library {
+                    ui.selectable_value(&mut s.slate, false, "Tegeltak");
+                    ui.selectable_value(&mut s.slate, true, "Skiffertak");
+                }
             });
             ui.label("Stil");
             ui.horizontal_wrapped(|ui| {
@@ -151,7 +248,11 @@ impl Editor {
     }
 
     pub(super) fn snap_at(&self, rect: Rect, pos: Pos2) -> Spot {
-        if self.build_settings.brush == Brush::House {
+        if self.build_settings.brush == Brush::Library {
+            let p = crate::terrain::pick_ground(self.camera, rect, pos, &self.world);
+            return building::snapped(p.x, p.y, self.build_settings.snap);
+        }
+        if matches!(self.build_settings.brush, Brush::House | Brush::MarketStall) {
             let p = crate::terrain::pick_ground(self.camera, rect, pos, &self.world);
             let step = self.build_settings.snap;
             let snap = |v: f32| (v * 16. / step as f32).round() as i32 * step;
@@ -276,39 +377,38 @@ impl Editor {
             }
             return;
         }
-        ctx.input(|input| {
-            for e in &input.events {
-                let (pos, start, end) = match *e {
-                    Event::PointerMoved(pos) => (pos, false, false),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        ..
-                    } => (pos, pressed, !pressed),
-                    Event::PointerGone => {
-                        self.finish();
-                        continue;
-                    }
-                    _ => continue,
-                };
-                if r.contains(pos) {
-                    if start {
-                        self.finish();
-                        self.build_drag = Some(BuildDrag::default());
-                    }
-                    if self.build_drag.is_some() {
-                        let spot = self.snap_at(r, pos);
-                        self.build_dab(spot);
-                    }
-                } else if let Some(d) = &mut self.build_drag {
-                    d.last = None;
-                }
-                if end {
+        let events = ctx.input(|input| input.events.clone());
+        for event in events {
+            let (pos, start, end) = match event {
+                Event::PointerMoved(pos) => (pos, false, false),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    ..
+                } => (pos, pressed, !pressed),
+                Event::PointerGone => {
                     self.finish();
+                    continue;
                 }
+                _ => continue,
+            };
+            if r.contains(pos) && ctx.layer_id_at(pos) == Some(resp.layer_id) {
+                if start {
+                    self.finish();
+                    self.build_drag = Some(BuildDrag::default());
+                }
+                if self.build_drag.is_some() {
+                    let spot = self.snap_at(r, pos);
+                    self.build_dab(spot);
+                }
+            } else if let Some(d) = &mut self.build_drag {
+                d.last = None;
             }
-        });
+            if end {
+                self.finish();
+            }
+        }
     }
     pub(super) fn build_zoom(&mut self, r: Rect, pos: Pos2) {
         let (hit, _) = self.camera.pick(r, pos, &self.world);
@@ -347,7 +447,7 @@ impl Editor {
         match result {
             Ok(plan) => {
                 crate::terrain::ghost(p, r, self.camera, &self.world, &plan);
-                if self.build_settings.brush == Brush::House {
+                if matches!(self.build_settings.brush, Brush::House | Brush::MarketStall) {
                     let h = crate::houses::layout(&self.build_settings, spot)
                         .pop()
                         .unwrap();
@@ -373,7 +473,8 @@ impl Editor {
             return;
         };
         let mut choice = None;
-        let mut example = false;
+        use crate::example::Scene;
+        let mut example = None;
         let mut cancel = false;
         let mut import = false;
         let mut bundled: Option<(&'static str, &'static [u8])> = None;
@@ -419,6 +520,7 @@ impl Editor {
                 ui.label("Världsfrö");
                 ui.add(egui::DragValue::new(&mut seed));
             });
+            ui.label("Nya landskap har en kontinent omgiven av hav och is vid båda polerna.");
             ui.horizontal(|ui| {
                 if ui.button("Skapa landskap").clicked() {
                     choice = Some(true);
@@ -426,12 +528,20 @@ impl Editor {
                 if ui.button("Bellaria").clicked() {
                     choice = Some(false);
                 }
-                if ui.button("Byggexempel").clicked() {
-                    choice = Some(true);
-                    example = true;
-                }
                 if ui.button("Avbryt").clicked() {
                     cancel = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                for (label, scene) in [
+                    ("Byggexempel", Scene::Village),
+                    ("Kusthamn", Scene::Harbor),
+                    ("Borgfors", Scene::Borgfors),
+                ] {
+                    if ui.button(label).clicked() {
+                        choice = Some(true);
+                        example = Some(scene);
+                    }
                 }
             });
         });
@@ -455,8 +565,8 @@ impl Editor {
             if !self.may_leave() {
                 return;
             }
-            let (world, cam) = if example {
-                crate::example::village()
+            let (world, cam) = if let Some(scene) = example {
+                scene.build()
             } else {
                 let base = if generate {
                     Base::generated(seed)
@@ -472,13 +582,17 @@ impl Editor {
                 (w, Camera::default())
             };
             self.replace_world(ctx, world, cam, None);
-            self.selected_house = if example {
+            self.selected_house = if example == Some(Scene::Village) {
                 self.world.houses.last_key_value().map(|(&id, _)| id)
             } else {
                 None
             };
-            self.fit = !example;
-            self.tool = if example { Tool::Select } else { Tool::Pan };
+            self.fit = example.is_none();
+            self.tool = if example == Some(Scene::Village) {
+                Tool::Select
+            } else {
+                Tool::Pan
+            };
             self.revision = if generate {
                 self.serial += 1;
                 self.serial
@@ -486,8 +600,8 @@ impl Editor {
                 0
             };
             self.saved = 0;
-            self.status = if example {
-                "Lindeby · byggexempel".into()
+            self.status = if let Some(scene) = example {
+                scene.title().into()
             } else if generate {
                 format!("Nytt landskap · frö {seed}")
             } else {

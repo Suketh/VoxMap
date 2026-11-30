@@ -1,6 +1,6 @@
 [package]
 name = "voxmap"
-version = "0.3.3-fork"
+version = "0.3.5-fork"
 edition = "2021"
 description = "Lokal kart- och voxeleditor för Bellaria"
 
@@ -15,6 +15,9 @@ tempfile = "3"
 
 [build-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+winit = { version = "=0.30.13", default-features = false }
 
 [profile.dev.package.png]
 opt-level = 2

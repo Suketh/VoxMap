@@ -16,13 +16,20 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const SOURCE: &str = "Bellaria-sammansatt/4/v1";
+const LATEST_VERSION: u32 = 11;
 
 #[derive(Serialize, Deserialize)]
 struct Project {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<crate::atlas::Region>,
     source: String,
     size: [usize; 2],
     camera: Camera,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    views: Vec<crate::view::Bookmark>,
     edits: BTreeMap<usize, Edit>,
     villages: Vec<Village>,
     #[serde(default)]
@@ -92,6 +99,20 @@ struct Packed {
     runs: Vec<(i32, i32, i32, usize)>,
 }
 impl Packed {
+    fn material_version(&self) -> u32 {
+        let mut version = 5;
+        for c in &self.palette {
+            if c.cap == crate::building::Material::Wicker
+                || c.side == crate::building::Material::Wicker
+            {
+                return 11;
+            }
+            if c.cap.coastal() || c.side.coastal() {
+                version = 8;
+            }
+        }
+        version
+    }
     fn encode(layer: &Construction) -> Self {
         let mut packed = Self::default();
         let mut entries: Vec<_> = layer.cells().iter().collect();
@@ -137,23 +158,51 @@ impl Packed {
     }
 }
 pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
+    let houses: Vec<_> = world
+        .houses
+        .values()
+        .filter(|h| h.live(world))
+        .cloned()
+        .collect();
+    let construction = Packed::encode(&world.build);
+    let version = if world.name.is_some()
+        || !world.regions.is_empty()
+        || world.villages.iter().any(|v| v.city)
+    {
+        10
+    } else if world.painted_cells > 0 || !world.bookmarks.is_empty() {
+        9
+    } else if world.base.polar {
+        8
+    } else if houses.iter().any(|h| h.canopy.is_some()) {
+        7
+    } else if world
+        .base
+        .imported
+        .as_ref()
+        .is_some_and(|m| m.rules == crate::import::ImportRules::Landscape)
+    {
+        6
+    } else {
+        5
+    };
+    let version = houses
+        .iter()
+        .filter_map(|h| h.preset)
+        .map(|preset| preset.project_version())
+        .fold(version.max(construction.material_version()), u32::max);
     let data = Project {
-        version: if world
-            .base
-            .imported
-            .as_ref()
-            .is_some_and(|m| m.rules == crate::import::ImportRules::Landscape)
-        {
-            6
-        } else {
-            5
-        },
+        version,
+        name: world.name.clone(),
+        regions: world.regions.clone(),
         source: if let Some(m) = &world.base.imported {
             match m.rules {
                 crate::import::ImportRules::Classic => "kartbild/v1",
                 crate::import::ImportRules::Biomes => "kartbild/v2",
                 crate::import::ImportRules::Landscape => "kartbild/v3",
             }
+        } else if world.base.polar {
+            "landskap/v2"
         } else if world.base.seed.is_some() {
             "landskap/v1"
         } else {
@@ -162,6 +211,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .into(),
         size: [world.base.level.w, world.base.level.h],
         camera,
+        views: world.bookmarks.clone(),
         edits: world.edits.clone(),
         villages: world.villages.clone(),
         seed: world.base.seed,
@@ -171,13 +221,8 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
             .as_ref()
             .map(EmbeddedImage::encode)
             .transpose()?,
-        construction: Packed::encode(&world.build),
-        houses: world
-            .houses
-            .values()
-            .filter(|h| h.live(world))
-            .cloned()
-            .collect(),
+        construction,
+        houses,
     };
     let parent = path
         .parent()
@@ -195,49 +240,80 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
 }
 pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    if !(1..=6).contains(&data.version) {
+    if !(1..=LATEST_VERSION).contains(&data.version) {
         return Err("Okänd projektversion.".into());
     }
-    let base =
-        match (data.source.as_str(), data.seed) {
-            ("kartbild/v1", None) if data.version >= 4 => data
-                .image
+    if data.version < 11 && data.construction.material_version() == 11 {
+        return Err("Flätverk kräver projektformat 11.".into());
+    }
+    if data.version < 10
+        && (data.name.is_some() || !data.regions.is_empty() || data.villages.iter().any(|v| v.city))
+    {
+        return Err("Atlasuppgifterna kräver projektformat 10.".into());
+    }
+    let base = match (data.source.as_str(), data.seed) {
+        ("kartbild/v1", None) if data.version >= 4 => {
+            data.image
                 .ok_or("Bildunderlaget saknas.")?
-                .into_base(data.size, crate::import::ImportRules::Classic)?,
-            ("kartbild/v3", None) if data.version == 6 => data
-                .image
-                .ok_or("Projektet saknar sin kartbild.")?
-                .into_base(data.size, crate::import::ImportRules::Landscape)?,
-            ("kartbild/v2", None) if data.version == 5 => data
-                .image
-                .ok_or("Bildunderlaget saknas.")?
-                .into_base(data.size, crate::import::ImportRules::Biomes)?,
-            (SOURCE, None) if base.is_bellaria() => base,
-            (SOURCE, None) => Base::bellaria(),
-            ("landskap/v1", Some(seed)) if data.version >= 2 => {
-                if base.seed == Some(seed) {
-                    base
-                } else {
-                    Base::generated(seed)
-                }
+                .into_base(data.size, crate::import::ImportRules::Classic)?
+        }
+        ("kartbild/v3", None) if data.version >= 6 => data
+            .image
+            .ok_or("Projektet saknar sin kartbild.")?
+            .into_base(data.size, crate::import::ImportRules::Landscape)?,
+        ("kartbild/v2", None) if data.version == 5 || data.version >= 7 => data
+            .image
+            .ok_or("Bildunderlaget saknas.")?
+            .into_base(data.size, crate::import::ImportRules::Biomes)?,
+        (SOURCE, None) if base.is_bellaria() => base,
+        (SOURCE, None) => Base::bellaria(),
+        (source @ ("landskap/v1" | "landskap/v2"), Some(seed))
+            if data.version >= 2 && (source == "landskap/v1" || data.version >= 8) =>
+        {
+            let polar = source == "landskap/v2";
+            if base.seed == Some(seed) && base.polar == polar {
+                base
+            } else {
+                Base::from_seed(seed, polar)
             }
-            _ => return Err("Okänt kartunderlag.".into()),
-        };
+        }
+        _ => return Err("Okänt kartunderlag.".into()),
+    };
     let l = &base.level;
     if data.size != [l.w, l.h] {
         return Err("Okänt kartunderlag eller filformat.".into());
     }
     let cam = data.camera;
-    if !cam.scale.is_finite()
-        || !(0.06..=crate::building::MAX_ZOOM).contains(&cam.scale)
-        || !cam.center.into_iter().all(f32::is_finite)
-    {
+    if !cam.valid() {
         return Err("Ogiltigt kameraläge i kartfilen.".into());
     }
     let mut world = World::new(base);
+    if let Some(text) = data.name {
+        world.name = Some(crate::atlas::name(&text)?.to_owned());
+    }
+    for region in data.regions {
+        region.validate(&world)?;
+        world.regions.push(region);
+    }
+    if data.views.len() > 32 || (!data.views.is_empty() && data.version < 9) {
+        return Err("Ogiltiga sparade vyer.".into());
+    }
+    for mut view in data.views {
+        if !view.camera.valid()
+            || view.name.trim().is_empty()
+            || view.name.chars().count() > 48
+            || world.bookmarks.iter().any(|b| b.name == view.name)
+        {
+            return Err("Ogiltig sparad vy.".into());
+        }
+        view.camera.clamp(&world);
+        world.bookmarks.push(view);
+    }
     for (i, e) in data.edits {
         if !world.base.level.cells.get(i).is_some_and(|c| c.land())
             || e.height > MAX_HEIGHT
+            || e.biome
+                .is_some_and(|k| data.version < 9 || !crate::import::Terrain::PALETTE.contains(&k))
             || (data.version == 1 && e.lake && e.height != 3)
         {
             return Err("Ogiltig terräng i kartfilen.".into());
@@ -260,7 +336,12 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         world.base.level.h as i32 * 16,
     )?;
     for h in data.houses {
-        if data.version < 3 || !h.validate(&world) || world.houses.insert(h.id, h).is_some() {
+        if data.version < 3
+            || (data.version < 7 && h.canopy.is_some())
+            || h.preset.is_some_and(|p| data.version < p.project_version())
+            || !h.validate(&world)
+            || world.houses.insert(h.id, h).is_some()
+        {
             return Err("Ogiltiga hus i kartfilen.".into());
         }
     }

@@ -1,6 +1,9 @@
 use crate::world::{Area, Level};
 use eframe::egui::{Color32, ColorImage};
 
+mod regional;
+pub(crate) use regional::{generated_kind, map_texel, regional_rgb};
+
 pub const SHORE_MARGIN: usize = 32;
 pub const RELIEF_RADIUS: usize = 4;
 

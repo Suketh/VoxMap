@@ -1,0 +1,50 @@
+# Bygg och spela i Borgfors
+
+## Namnge världen, orter och områden
+
+- **Byt namn på en ort.** Öppna **Atlas** i sidopanelen eller tryck **6**. Välj orten i listan eller klicka på dess markör i kartan. Skriv namnet, välj **By** eller **Stad** och klicka på **Spara ändring**. En stad har en extra ring runt ortssymbolen. Via **Ny ort** kan du skapa en ny markör på torr mark.
+- **Namnge hela kartan.** Välj **Atlas → Ändra världens namn…**. Världsnamnet visas i verktygsraden och sparas inne i projektet. Använd **Spara som** om även filen ska få ett nytt namn.
+- **Skapa ett landskap eller land.** Välj **Rita område**, ange namn och välj **Landskap**, **Land** eller **Område**. Klicka längs gränsen. Minst tre hörn behövs. **Spara ändring** sluter gränsen. Du kan använda **Ångra hörn** medan du ritar. Gränser för olika områden får överlappa, så att ett landskap kan ligga inuti ett land.
+- **Ändra ett område.** Välj det i atlaslistan för att byta namn, ändra typ, rita om gränsen eller ta bort det. **Visa området** passar in gränsen i kartvyn. Med atlaslistan öppen kan du även klicka inuti området. Där flera områden överlappar väljs det minsta.
+- **Spara och exportera.** **Ctrl+Z** ångrar och **Ctrl+Y** gör om. **Ctrl+S** skriver ändringarna till projektfilen. I **Vyer** kan du kryssa för **Ortnamn och områden i PNG** före export. Kartvyn visar gränser och namn, voxelvyn visar namnen. Text som redan finns i en importerad bild tillhör bildens pixlar.
+
+## Börja i den färdiga världen
+
+1. Starta VoxMap och välj **Ny värld → Borgfors**. Du kan även öppna [Borgfors.voxmap](assets/Borgfors.voxmap) med **Ctrl+O**. Använd **Spara som** för att ge din egen version ett namn.
+2. Öppna **Vyer → Bron och byn**. Välj **Markera**, klicka på ett hus och dra det till en ledig tomt. Piltangenterna finjusterar placeringen. **R** vrider objektet ett kvarts varv. **Ctrl+Z** ångrar och **Ctrl+Y** gör om.
+3. Växla till **Skogsbrynet**. Under **Terräng → Måla biom** väljer du **Öppen mark** och en liten rund pensel. Dra en glänta genom skogen. Marken och trädkronorna ändras tillsammans. **Återställ grundbiom** återtar grundkartans biom där du målar. **Ctrl+Z** tar tillbaka senaste draget, även om platsen redan var handmålad.
+4. **Panorera** eller högerdra för att förflytta dig. Rulla över platsen du vill undersöka. **Tab** växlar projektion på samma plats. **Hela kartan** visar kontinenten, och **Vyer → Floddalen** tar dig till borgen igen.
+
+I **Floddalen** kan du växla **Solljus** och **Dis i fjärran** var för sig i voxelvyn. Med solljus syns bergens skuggor över sluttningarna. Diset gör avlägsna kammar ljusare och svalare. När du zoomar in för att bygga avtar diset helt. Båda valen följer med i bildexporten.
+
+I **Vyer → Gårdsgatan** syns gårdens trappa och odlingslådor samt smedjans städ och öppna arbetsbås. För att prova dem på en egen karta väljer du **Bygg → Objektbibliotek** och söker efter **Korsvirkesgård** eller **Bysmedja**. **Rotera (R)** vrider både miniatyren och förlagan som placeras vid nästa klick. För ett fristående staket väljer du **Flätgärde**. Materialet **Pilflätning** finns även under **Byggblock → Material**.
+
+För en naturlig strand, dra en sjö genom ett gräs- eller skogsområde och zooma in. Fuktig jord, grus, småsten och växtlighet följer strandkanten. Placera en **Vassrugge** på den torra delen för att bestämma exakt var vassen ska stå. En rugge som placeras från biblioteket går att markera och flytta. Träd som uppstår vid biommålning redigeras med biompenseln.
+
+## Bygg en egen dal från ett frö
+
+Följande recept utgår från scenens faktiska ankare och penselvärden. Positionsfältet visas längst ned när du pekar i kartan. Arbeta gärna uppifrån för att lägga ut terrängen och byt till voxelvy när du vill se höjd och proportioner.
+
+| Moment | Gör så här |
+| --- | --- |
+| Grund och byggmark | Välj **Ny värld → Skapa landskap**, ange frö **84219** och gå till **X 512, Y 384** i kontinentens mitt. Med **Forma mark → Plana ut**, rund radie **18**, hårdhet **0,78** och målhöjd **14** får du plats för båda stränderna. |
+| Skog och odling | Måla **Skog** runt mitten med radie **21**. Lägg mörkare **Barrskog** kring **505, 377** och **520, 379**. Måla **Öppen mark** runt **509, 380** och **513, 389** och en fläck **Åker** vid **517, 391** med radie cirka **2,6**. Gör mjuka övergångar med lägre hårdhet. |
+| Bortre bergskammen | Välj **Forma mark → Bergsrygg**, radie **5,9**, styrka **44** och branthet **0,37**. Dra från **504, 370** förbi **507, 368**, **512, 370** och **519, 367** till **524,5, 369**. Ett klick ger en topp. Ett sammanhängande drag skapar toppar och sadlar och kan ångras i ett steg. |
+| Förbergen och passet | Välj styrka **35** och branthet **0,36**. Dra den vänstra ryggen från **496, 378,5** via **500,5, 376** och **503, 377,5** till **505,5, 375**. Använd sedan radie **4,8**, styrka **25** och branthet **0,31** för det högra förberget mellan **524, 379,5** och **529, 374**. Lämna skogen mellan ryggarna för ett öppet pass bakom borgen. |
+| Floden | Välj **Sjö** med radie cirka **1,3**. Börja nära **512, 385,5** och dra ett sammanhängande slingrande stråk ungefär 21 rutor åt vardera hållet. Fortsätt från redan målat vatten för att behålla nivån. I provscenen ligger ytan på **12**. En enda vattennivå gäller per penseldrag. |
+| Bro och vägar | Under **Bygg → Väg**, välj bredd **5**, fäststeg **1/16** och lägg sträckor fram till stränderna. **Esc** avslutar vägdragningen. I **Objektbibliotek** söker du **Valvbro**. För provscenens riktning ligger första landfästet vid **512, 383,375** och det andra fyra rutor längre mot ökande Y. En grön förhandsvisning visar en giltig placering. |
+| Borg och by | Lägg en **Tornborg** kring **509, 380**. Sätt en **Korsvirkesgård** och en **Bysmedja** bredvid varandra söder om bron, ungefär vid **509, 388** och **511, 388**. Lägg fyra små hus, marknadsstånd, sjöbod, tunnor och lådor längs väggrenarna. Bygg ett flätgärde vid åkern och placera en vassrugge på vardera stranden. Under **Terräng → By / stad** anger du ortnamnet och avmarkerar **Placera byhus**. |
+
+Den som behöver exakt samma utgångsläge kan välja **Ny värld → Borgfors**. Då kör editorn det fullständiga receptet med samma terrängpenslar, vägverktyg och placeringskontroller. Kartan kan redigeras direkt. [Scenrecept i koden](src/example.rs)
+
+## Arbeta på en egen ritad karta
+
+Öppna **Ny värld → Importera kartbild…**, välj PNG eller JPEG och kontrollera förhandsvisningen. Färgproven påverkar hela kartans tolkning av liknande färger. När du har skapat världen kan du rätta en enskild åker eller skog med **Måla biom**. I kartvyn behöver **Kartbild** vara avmarkerad för att penseln ska arbeta på terrängen.
+
+Höjdpenseln har lägena **Höj**, **Bergsrygg**, **Sänk**, **Plana ut**, **Jämna till** och **Terrassera**. Bergsryggen bevarar vattendrag och tar hänsyn till basalt och sandsten i underlaget. Biompenseln erbjuder öppen mark, skog, barrskog, djungel, åker, öken, bar jord, granit, basalt och sandsten. Använd hård fyrkantspensel för ett fält eller en byggtomt. Rund pensel med mjuk kant ger oregelbundna skogsbryn. **Höj** tar upp ny mark ur en målad sjö. Havet och de ursprungliga kontinentgränserna styrs av grundkartan.
+
+## Spara vyer och dela en bild
+
+Under **Vyer** anger du ett unikt namn och väljer **Spara kameraläge**. Både kartvy och voxelvy kan sparas. Klicka på namnet för att återvända. **Ctrl+S** skriver kameror och värld till projektfilen. Upp till 32 vyer kan följa med varje projekt.
+
+Välj en vy, justera fönstret till önskad storlek och välj **Vyer → Exportera vy som PNG…**. Bilden innehåller världsvyn med dess aktuella material och ljus i den synliga ytans pixelupplösning. Ortnamn och geografiska områden är ett tillval. Menyer, penselmarkör och skalstock utelämnas. Dagens export saknar separata behörigheter för spelare och spelledare. [Exempel från exportsystemet](assets/Borgfors-byn.png)

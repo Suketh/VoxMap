@@ -1,11 +1,13 @@
-use crate::world::{Area, Cell, Level, World, MAX_HEIGHT, OCEAN};
+use crate::world::{Area, World, MAX_HEIGHT, OCEAN};
 use eframe::egui::{
     self, epaint::Mesh, pos2, vec2, Color32, ColorImage, Painter, Pos2, Rect, Stroke,
     TextureHandle, TextureOptions, Vec2,
 };
 use serde::{Deserialize, Serialize};
 
-const TILT: f32 = 0.68;
+pub(crate) const CS: f32 = 0.9063078;
+pub(crate) const SN: f32 = 0.4226183;
+pub(crate) const TILT: f32 = 0.68;
 /// The voxel view's original heading: turned 25° so two house walls show.
 pub const SKEW: f32 = 25.;
 fn default_turn() -> f32 {
@@ -16,7 +18,7 @@ fn one() -> f32 {
 }
 pub const SEA: Color32 = Color32::from_rgb(OCEAN[0], OCEAN[1], OCEAN[2]);
 
-#[derive(Clone, Copy, Serialize, Deserialize, Debug)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Camera {
     pub center: [f32; 2],
     pub scale: f32,
@@ -27,6 +29,11 @@ pub struct Camera {
     /// How far the voxel view has tipped from the flat map: 0 = map, 1 = voxel view.
     #[serde(skip, default = "one")]
     pub blend: f32,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Bookmark {
+    pub name: String,
+    pub camera: Camera,
 }
 impl Default for Camera {
     fn default() -> Self {
@@ -40,6 +47,10 @@ impl Default for Camera {
     }
 }
 impl Camera {
+    pub fn valid(self) -> bool {
+        self.center.into_iter().all(f32::is_finite)
+            && (0.06..=crate::building::MAX_ZOOM).contains(&self.scale)
+    }
     pub(crate) fn relief(self) -> f32 {
         (0.86 / self.scale.max(1.).powf(0.34)).max(0.25) * self.blend
     }
@@ -149,23 +160,57 @@ pub fn looking(cam: Camera) -> f32 {
         -std::f32::consts::FRAC_PI_2
     }
 }
-fn color(c: Cell) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.rgb[0], c.rgb[1], c.rgb[2], c.coverage)
-}
-fn image_area(level: &Level, area: Area) -> ColorImage {
-    let mut pixels = Vec::with_capacity((area.x1 - area.x0) * (area.y1 - area.y0));
-    for y in area.y0..area.y1 {
-        pixels.extend(
-            level.cells[y * level.w + area.x0..y * level.w + area.x1]
-                .iter()
-                .map(|&c| color(c)),
-        );
+// Make the minimap from the same premultiplied texels as the main map.
+// Align dirty rectangles to complete 4x4 blocks, including odd-sized imports.
+fn map_images(world: &World, area: Area) -> ([usize; 2], ColorImage, ColorImage) {
+    let level = &world.levels[0];
+    let (x0, y0) = (area.x0 / 4 * 4, area.y0 / 4 * 4);
+    let (x1, y1) = (
+        area.x1.next_multiple_of(4).min(level.w),
+        area.y1.next_multiple_of(4).min(level.h),
+    );
+    let size = [x1 - x0, y1 - y0];
+    let mut full = ColorImage {
+        size,
+        pixels: Vec::with_capacity(size[0] * size[1]),
+    };
+    for y in y0..y1 {
+        for x in x0..x1 {
+            full.pixels.push(crate::cartography::map_texel(
+                world,
+                level.cells[y * level.w + x],
+                x,
+                y,
+            ));
+        }
     }
-    ColorImage {
-        size: [area.x1 - area.x0, area.y1 - area.y0],
-        pixels,
+    let small_size = size.map(|n| n.div_ceil(4));
+    let mut small = ColorImage {
+        size: small_size,
+        pixels: Vec::with_capacity(small_size[0] * small_size[1]),
+    };
+    for y in (0..size[1]).step_by(4) {
+        for x in (0..size[0]).step_by(4) {
+            let mut sums = [0u16; 4];
+            let end = [(x + 4).min(size[0]), (y + 4).min(size[1])];
+            for row in y..end[1] {
+                for p in &full.pixels[row * size[0] + x..row * size[0] + end[0]] {
+                    for (sum, v) in sums.iter_mut().zip(p.to_array()) {
+                        *sum += u16::from(v);
+                    }
+                }
+            }
+            let count = ((end[0] - x) * (end[1] - y)) as u16;
+            let [r, g, b, a] = sums.map(|sum| ((sum + count / 2) / count) as u8);
+            small
+                .pixels
+                .push(Color32::from_rgba_premultiplied(r, g, b, a));
+        }
     }
+    ([x0, y0], full, small)
 }
+const MAP_FILTER: TextureOptions =
+    TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
 pub struct Atlas {
     pub original: Option<TextureHandle>,
     pub full: TextureHandle,
@@ -175,22 +220,15 @@ pub struct Atlas {
 }
 impl Atlas {
     pub fn new(ctx: &egui::Context, world: &World) -> Self {
-        let load = |n: usize, name: &str| {
-            let l = &world.levels[n];
-            ctx.load_texture(
-                name,
-                image_area(
-                    l,
-                    Area {
-                        x0: 0,
-                        y0: 0,
-                        x1: l.w,
-                        y1: l.h,
-                    },
-                ),
-                TextureOptions::LINEAR,
-            )
-        };
+        let (_, full, small) = map_images(
+            world,
+            Area {
+                x0: 0,
+                y0: 0,
+                x1: world.base.level.w,
+                y1: world.base.level.h,
+            },
+        );
         let l = &world.levels[1];
         let all = Area {
             x0: 0,
@@ -210,8 +248,8 @@ impl Atlas {
                     TextureOptions::LINEAR,
                 )
             }),
-            full: load(0, "Bellaria"),
-            small: load(2, "Översikt"),
+            full: ctx.load_texture("Terrängkarta", full, MAP_FILTER),
+            small: ctx.load_texture("Översikt", small, MAP_FILTER),
             coast: ctx.load_texture(
                 "Kustvatten",
                 crate::cartography::coastal_water(l),
@@ -238,22 +276,10 @@ impl Atlas {
             crate::cartography::relief(l, area),
             TextureOptions::LINEAR,
         );
-        self.full.set_partial(
-            [a.x0, a.y0],
-            image_area(&world.levels[0], a),
-            TextureOptions::LINEAR,
-        );
-        let b = Area {
-            x0: a.x0 / 4,
-            y0: a.y0 / 4,
-            x1: a.x1.div_ceil(4),
-            y1: a.y1.div_ceil(4),
-        };
-        self.small.set_partial(
-            [b.x0, b.y0],
-            image_area(&world.levels[2], b),
-            TextureOptions::LINEAR,
-        );
+        let (origin, full, small) = map_images(world, a);
+        self.full.set_partial(origin, full, MAP_FILTER);
+        self.small
+            .set_partial(origin.map(|n| n / 4), small, MAP_FILTER);
         self.coast
             .set(crate::cartography::coastal_water(l), TextureOptions::LINEAR);
     }
@@ -268,14 +294,10 @@ pub fn map(p: &Painter, rect: Rect, camera: Camera, world: &World, atlas: &Atlas
         Color32::WHITE,
     );
 }
-pub fn voxel_mesh(
-    rect: Rect,
-    camera: Camera,
-    world: &World,
-    paint: &crate::drape::Mapping,
-) -> Mesh {
-    crate::terrain::mesh(rect, camera, world, paint)
+pub fn voxel_mesh(rect: Rect, camera: Camera, world: &World) -> Mesh {
+    crate::terrain::mesh(rect, camera, world)
 }
+
 pub fn grid(p: &Painter, r: Rect, cam: Camera) {
     let unit = 2f32.powf((110. / cam.scale).log2().round());
     let mut b = Rect::NOTHING;
@@ -302,5 +324,88 @@ pub fn grid(p: &Painter, r: Rect, cam: Camera) {
             ],
             ink,
         );
+    }
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+    use crate::{
+        import::{interpret, Source, Swatch, Terrain},
+        sculpt::{Brush, Operation},
+        world::Stroke,
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn map_and_minimap_rebuild_the_same_odd_sized_patches_after_paint_and_undo() {
+        let grass = [136, 159, 98];
+        let source = Arc::new(Source {
+            name: "Skogsgräns".into(),
+            original_size: [19, 19],
+            image: image::RgbaImage::from_fn(19, 19, |x, _| {
+                image::Rgba([
+                    grass[0],
+                    grass[1],
+                    grass[2],
+                    match x {
+                        0 => 0,
+                        1 => 128,
+                        _ => 255,
+                    },
+                ])
+            }),
+        });
+        let mut world = World::new(interpret(
+            source,
+            vec![Swatch {
+                rgb: grass,
+                terrain: Terrain::Plain,
+            }],
+        ));
+        let all = Area {
+            x0: 0,
+            y0: 0,
+            x1: 19,
+            y1: 19,
+        };
+        let (_, before, before_small) = map_images(&world, all);
+        assert_eq!(before.pixels[0], Color32::TRANSPARENT);
+        assert_eq!(before.pixels[1].a(), 128);
+        assert_eq!(before_small.size, [5, 5]);
+        let mut stroke = Stroke::default();
+        world.dab(
+            &mut stroke,
+            [17., 17.],
+            Brush {
+                radius: 2.,
+                ..Default::default()
+            },
+            Operation::Biome(Some(Terrain::Forest)),
+        );
+        let change = world.finish(stroke).unwrap();
+        let dirty = world.flush().unwrap();
+        let (at, patch, mini_patch) = map_images(&world, dirty);
+        let (_, complete, mini) = map_images(&world, all);
+        assert_ne!(before.pixels, complete.pixels);
+        assert_ne!(before_small.pixels, mini.pixels);
+        assert!(at[0] > 0 && at[1] > 0);
+        for (part, entire, origin) in [
+            (&patch, &complete, at),
+            (&mini_patch, &mini, at.map(|n| n / 4)),
+        ] {
+            for y in 0..part.size[1] {
+                let start = (origin[1] + y) * entire.size[0] + origin[0];
+                assert_eq!(
+                    &part.pixels[y * part.size[0]..(y + 1) * part.size[0]],
+                    &entire.pixels[start..start + part.size[0]]
+                );
+            }
+        }
+        world.replay(&change, false);
+        world.flush();
+        let (_, full, small) = map_images(&world, all);
+        assert_eq!(before.pixels, full.pixels);
+        assert_eq!(before_small.pixels, small.pixels);
     }
 }
