@@ -2,21 +2,25 @@
 
 VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in en ritad karta som PNG eller JPG, kontrollera hur landskapet tolkas och öppna det som en redigerbar voxelvärld. Kartvyn och voxelvyn använder samma terräng.
 
-**[Hämta VoxMap 0.3.3 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/VoxMap.exe)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Hämta provbilden Biomön](https://github.com/Suketh/VoxMap/releases/download/v0.3.2/Biomon.png)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
+**[Hämta VoxMap 0.3.5 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.5/VoxMap.exe)** · **[Hämta Borgfors som redigerbar värld](https://github.com/Suketh/VoxMap/releases/download/v0.3.5/Borgfors.voxmap)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Roadmap](ROADMAP.md)**
 
-## Bygg en floddal i 0.5.0-dev
+## Namnge din värld
+
+Öppna **Atlas** i sidopanelen eller tryck **6**. Välj en by eller stad, skriv dess nya namn och välj **Spara ändring**. Du kan också ändra ortens typ. Under **Rita område** kan du ge ett landskap, ett land eller ett annat område en egen gräns och ett namn. **Ändra världens namn** gäller hela kartan. Spara projektet med **Ctrl+S**. [Atlasguiden](USER_GUIDE.md#namnge-världen-orter-och-områden)
+
+## Bygg en floddal i Borgfors
 
 Starta den lokala Windowsbyggnaden och välj **Ny värld → Borgfors**. Öppna **Vyer** och växla mellan **Floddalen**, **Bron och byn** och **Skogsbrynet**. Alla tre visar samma redigerbara plats på en kontinent med hav och två poler. Du kan också öppna [det sparade projektet](assets/Borgfors.voxmap).
 
 ![VoxMaps egen PNG-export av Borgfors med tornborg, flod, valvbro och marknadsby](assets/Borgfors-floddalen.png)
 
 - **Forma mark** höjer, sänker, planar ut, jämnar till och terrasserar mark. **Måla biom** ändrar mark och vegetation lokalt, även på en importerad karta. **Sjö** kan dras som ett sammanhängande vattendrag.
-- Under **Bygg → Objektbibliotek** kan du söka efter namn eller kategori bland elva förlagor. Tornborgen och valvbron går att placera, flytta och vrida på egna kartor. **By** kan sätta ut enbart ortnamnet på ett samhälle du har byggt själv.
+- Under **Bygg → Objektbibliotek** kan du söka efter namn eller kategori bland elva förlagor. Tornborgen och valvbron går att placera, flytta och vrida på egna kartor. **By / stad** kan sätta ut enbart ortnamnet på ett samhälle du har byggt själv.
 - Med **Vyer → Exportera vy som PNG** får du ett utsnitt i världsvyns pixelstorlek. Här finns ytterligare två exporter från projektet. [Bron och byn](assets/Borgfors-byn.png) · [Skogsbrynet](assets/Borgfors-skogen.png)
 
 För att bygga scenen själv, följ [användarguiden](USER_GUIDE.md). För utveckling finns [arkitektur och projektformat](ARCHITECTURE.md), [riktlinjer för objekt och material](ASSET_GUIDELINES.md), [teknisk granskning och referensanalys](AUDIT.md), [prestandamätningar](PERFORMANCE.md), [utvecklingsplan](ROADMAP.md) och [ändringshistorik](CHANGELOG.md).
 
-## Bygg en kusthamn i 0.4.1-dev
+## Bygg en kusthamn
 
 Öppna **Ny värld → Kusthamn** för att utforska en redigerbar hamn med sjöbodar, en fyr och en brygga. Prova **Solljus** längst upp i voxelvyn för att växla mellan grundljuset och varmare högdagrar, svalare skuggor och en svag glöd. Effekten använder ett renderingspass på grafikkort som stöder GLSL 1.40 eller OpenGL ES 3.0.
 
@@ -64,9 +68,9 @@ De två nya texturarken är framtagna med ImageGen och ingår i Windows-programm
 
 ## Prova Lindeby på Windows
 
-### Marknaden i utvecklingsversionen
+### Marknaden i Lindeby
 
-Öppna **Ny värld → Byggexempel** i utvecklingsversionen 0.4.0-dev. Vid grusvägen i södra Lindeby finns ett krapprött och ett indigoblått marknadsstånd med äpplen och spannmål på diskarna. Klicka på ett stånd med **Markera**, byt tygfärg och tryck **Tab** för att se samma plats uppifrån. Dra ståndet åt sidan för att frilägga vägen under det.
+Öppna **Ny värld → Byggexempel**. Vid grusvägen i södra Lindeby finns ett krapprött och ett indigoblått marknadsstånd med äpplen och spannmål på diskarna. Klicka på ett stånd med **Markera**, byt tygfärg och tryck **Tab** för att se samma plats uppifrån. Dra ståndet åt sidan för att frilägga vägen under det.
 
 ![Lindeby med två randiga marknadsstånd längs grusvägen](assets/Lindeby-marknad.png)
 
@@ -90,7 +94,7 @@ Välj **Bygg** i sidopanelen. Från kontinentvyn klickar du på platsen du vill 
 | --- | --- |
 | Väg och mur | Klicka på startpunkten och på nästa punkt. Fortsätt för att lägga fler sammanhängande sträckor. Esc avslutar. Bredden styrs i byggceller. |
 | Hus och by | Välj stuga eller långhus, välj takmaterial och tryck R för att vrida förhandsvisningen. Klicka där tröskeln ska stå. Byverktyget anlägger fem markerbara hus och en bygata som kan redigeras ruta för ruta. |
-| Marknadsstånd (0.4.0-dev) | Välj tygfärg och klicka där diskens framkant ska stå. Med **Markera** kan du flytta ståndet, vrida det runt disken och färga om de vävda ränderna. |
+| Marknadsstånd | Välj tygfärg och klicka där diskens framkant ska stå. Med **Markera** kan du flytta ståndet, vrida det runt disken och färga om de vävda ränderna. |
 | Träd och skog | Placera lövträd eller granar. Skogspenselns radie och trädavstånd styr utbredning och täthet. |
 | Byggblock och sudd | Forma egna detaljer med vald bredd, höjd, underkant och material. Sudd tar bort byggceller. Ett penseldrag motsvarar ett ångrasteg. |
 
@@ -127,7 +131,7 @@ Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efte
 
 En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
 
-Utvecklingsversionen 0.5.0-dev öppnar formatversion 1–9. Lokal biommålning, namngivna vyer, tornborg och valvbro använder version 9. En kontinent med poler eller de äldre kustobjekten använder minst version 8. Kartor där marknadsstånd är det senaste tillägget använder version 7. **Spara som** bevarar den tidigare projektfilen.
+VoxMap 0.3.5 öppnar projektformat 1–10. Ett eget världsnamn, en stad eller ett namngivet område kräver format 10. Ett namnbyte på en vanlig by fungerar med tidigare format. Lokal biommålning, namngivna vyer, tornborg och valvbro kräver minst version 9. En kontinent med poler eller de äldre kustobjekten använder minst version 8. Kartor där marknadsstånd är det senaste tillägget använder version 7. **Spara som** bevarar den tidigare projektfilen.
 
 ## Bygga från källkod
 

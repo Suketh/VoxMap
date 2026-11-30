@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod atlas_tests;
+mod atlas_ui;
 mod build_ui;
 mod house_ui;
 mod import_ui;
@@ -31,6 +34,7 @@ enum Tool {
     Village,
     Build,
     Select,
+    Atlas,
 }
 impl Tool {
     fn label(self) -> &'static str {
@@ -39,9 +43,10 @@ impl Tool {
             Self::Sculpt => "Forma mark",
             Self::Biome => "Måla biom",
             Self::Lake => "Sjö",
-            Self::Village => "By",
+            Self::Village => "By / stad",
             Self::Build => "Bygg",
             Self::Select => "Markera objekt",
+            Self::Atlas => "Atlas",
         }
     }
 }
@@ -75,6 +80,9 @@ pub struct Editor {
     show_coast: bool,
     show_relief: bool,
     show_places: bool,
+    show_regions: bool,
+    export_names: bool,
+    gazetteer: atlas_ui::Gazetteer,
     line_start: Option<Spot>,
     build_drag: Option<BuildDrag>,
     new_seed: Option<u32>,
@@ -91,6 +99,7 @@ pub struct Editor {
     biome: Option<crate::import::Terrain>,
     village_name: String,
     village_buildings: bool,
+    village_is_city: bool,
     asset_search: String,
     gesture: Option<Gesture>,
     undo: Vec<Entry>,
@@ -186,6 +195,9 @@ impl Editor {
             show_coast: true,
             show_relief: true,
             show_places: true,
+            show_regions: true,
+            export_names: false,
+            gazetteer: Default::default(),
             line_start: None,
             build_drag: None,
             new_seed: None,
@@ -205,6 +217,7 @@ impl Editor {
             biome: Some(crate::import::Terrain::Forest),
             village_name: String::new(),
             village_buildings: true,
+            village_is_city: false,
             asset_search: String::new(),
             gesture: None,
             undo: vec![],
@@ -275,6 +288,7 @@ impl Editor {
         };
         if let Some(e) = entry {
             self.world.replay(&e.cmd, forward);
+            self.gazetteer = Default::default();
             if self.selected_house.is_some() && self.selection().is_none() {
                 self.selected_house = None;
             }
@@ -396,6 +410,8 @@ impl Editor {
         self.atlas = Atlas::new(ctx, &world);
         self.detail = Default::default();
         self.world = world;
+        self.gazetteer = Default::default();
+        self.village_is_city = false;
         self.show_original = false;
         self.house_preview = None;
         self.selected_house = None;
@@ -415,6 +431,9 @@ impl Editor {
     }
     fn change_tool(&mut self, t: Tool) {
         self.finish();
+        if self.tool != t {
+            self.gazetteer = Default::default();
+        }
         self.moving_house = false;
         self.house_drag = None;
         self.line_start = None;
@@ -497,6 +516,7 @@ impl Editor {
             (Key::Num3, Tool::Lake),
             (Key::Num4, Tool::Village),
             (Key::Num5, Tool::Biome),
+            (Key::Num6, Tool::Atlas),
         ] {
             if key(k) {
                 self.change_tool(t);
@@ -580,22 +600,13 @@ impl Editor {
                     );
                     ui.separator();
                     ui.add_space(5.);
-                    let name = self
-                        .path
-                        .as_ref()
-                        .and_then(|p| p.file_stem())
-                        .and_then(|n| n.to_str())
-                        .unwrap_or(if let Some(imported) = &self.world.base.imported {
-                            &imported.source.name
-                        } else if self.world.base.seed.is_some() {
-                            self.world
-                                .villages
-                                .first()
-                                .map_or("Nytt landskap", |v| v.name.as_str())
-                        } else {
-                            "Bellaria"
-                        });
-                    ui.label(RichText::new(name).size(16.));
+                    let title = self.map_title();
+                    let width = (ui.available_width() - 425.).clamp(50., 195.);
+                    ui.add_sized(
+                        [width, 25.],
+                        egui::Label::new(RichText::new(title).size(16.)).truncate(),
+                    )
+                    .on_hover_text(title);
                     if self.revision != self.saved || self.gesture.is_some() {
                         ui.label(RichText::new("•").color(GOLD))
                             .on_hover_text("Osparade ändringar");
@@ -704,12 +715,13 @@ impl Editor {
                     }
                 });
                 ui.add_space(4.);ui.separator();
-                ui.horizontal(|ui|{
-                    if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select),"Terräng").clicked(){self.change_tool(Tool::Pan);}
+                ui.horizontal_wrapped(|ui|{
+                    if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select|Tool::Atlas),"Terräng").clicked(){self.change_tool(Tool::Pan);}
                     if ui.selectable_label(self.tool==Tool::Build,"Bygg").on_hover_text("Byggläge (B)").clicked(){self.change_tool(Tool::Build);}
                     if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera byggnader och objekt (V)").clicked(){self.change_tool(Tool::Select);}
+                    if ui.selectable_label(self.tool==Tool::Atlas,"Atlas").on_hover_text("Namn på världen, orter och områden (6)").clicked(){self.change_tool(Tool::Atlas);}
                 });
-                if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
+                if self.tool==Tool::Atlas{self.atlas_panel(ui);}else if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
                 for (tool,k) in [(Tool::Pan,"1"),(Tool::Sculpt,"2"),(Tool::Lake,"3"),(Tool::Village,"4"),(Tool::Biome,"5")] {
                     if tool_button(ui,tool,k,self.tool==tool) { self.change_tool(tool); }
                 }
@@ -717,20 +729,21 @@ impl Editor {
                 match self.tool {
                     Tool::Sculpt|Tool::Lake|Tool::Biome=> self.terrain_panel(ui),
                     Tool::Village=>{
-                        heading(ui,"Bynamn");
-                        ui.add(egui::TextEdit::singleline(&mut self.village_name).char_limit(64).hint_text(format!("By {}",self.world.villages.len()+1)));
+                        heading(ui,"Ny ort");
+                        atlas_ui::settlement_type(ui, &mut self.village_is_city);
+                        ui.add(egui::TextEdit::singleline(&mut self.village_name).char_limit(64).hint_text("Ortnamn"));
                         ui.checkbox(&mut self.village_buildings, "Placera byhus");
-                        ui.small("Klicka på torr mark för att placera byn.");
+                        ui.small("Klicka på torr mark för att placera orten.");
                     }
                     Tool::Pan=>{ui.label(RichText::new("Dra för att panorera. Dubbelklicka för att utforska en plats i närbild.").color(MUTED));}
-                    Tool::Build|Tool::Select=>{}
+                    Tool::Build|Tool::Select|Tool::Atlas=>{}
                 }
                 }
-                if !self.world.villages.is_empty() {
-                    ui.add_space(4.);ui.separator();heading(ui,"Byar");
+                if self.tool != Tool::Atlas && !self.world.villages.is_empty() {
+                    ui.add_space(4.);ui.separator();heading(ui,"Orter");
                     let mut go=None;
                     for v in &self.world.villages {
-                        if ui.selectable_label(false,&v.name).on_hover_text("Visa byn i närbild").clicked() { go=Some(pos2(v.x as f32+0.5,v.y as f32+0.5)); }
+                        if ui.selectable_label(false,&v.name).on_hover_text("Visa orten i närbild").clicked() { go=Some(pos2(v.x as f32+0.5,v.y as f32+0.5)); }
                     }
                     if let Some(pt)=go { self.camera.scale=if self.tool==Tool::Build{building::BUILD_ZOOM}else{8.};self.camera.pin(self.canvas,self.canvas.center(),pt,self.camera.display_height(pt,&self.world)); }
                 }
@@ -828,6 +841,7 @@ impl Editor {
                 ui.checkbox(&mut self.show_coast, "Kust");
                 ui.checkbox(&mut self.show_relief, "Höjdrelief");
                 ui.checkbox(&mut self.show_places, "Orter");
+                ui.checkbox(&mut self.show_regions, "Områden");
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
                 ui.add_enabled(
@@ -888,12 +902,19 @@ impl Editor {
                 let h = self.camera.display_height(hit, &self.world);
                 self.camera.pin(r, r.center(), hit, h);
                 self.camera.clamp(&self.world);
+            } else if self.tool == Tool::Atlas && !space && !translating && response.clicked() {
+                self.atlas_click(r, screen);
             } else if !translating && self.tool == Tool::Village && response.clicked() {
                 let name = self.village_name.trim();
                 if hit.x >= 0. && hit.y >= 0. {
                     let village = Village {
+                        city: self.village_is_city,
                         name: if name.is_empty() {
-                            format!("By {}", self.world.villages.len() + 1)
+                            format!(
+                                "{} {}",
+                                if self.village_is_city { "Stad" } else { "By" },
+                                self.world.villages.len() + 1
+                            )
                         } else {
                             name.into()
                         },
@@ -917,11 +938,11 @@ impl Editor {
                                     let cmd = self.world.place_stamp(&s, spot, plan, Some(village));
                                     self.mesh = None;
                                     self.record(cmd);
-                                    self.status = "Byn placerades.".into();
+                                    self.status = "Orten och husen placerades.".into();
                                 }
                                 Err(_) => {
                                     self.record(marker);
-                                    self.status="Byn markerades. Placera hus på den torra marken i byggläget.".into();
+                                    self.status="Orten markerades. Placera hus på den torra marken i byggläget.".into();
                                 }
                             }
                             self.village_name.clear();
@@ -929,7 +950,7 @@ impl Editor {
                         Err(msg) => self.status = msg.into(),
                     }
                 } else {
-                    self.status = "Placera byn på torr mark.".into();
+                    self.status = "Placera orten på torr mark.".into();
                 }
             }
         } else {
@@ -962,8 +983,13 @@ impl Editor {
         self.sync();
         let p = ui.painter_at(r);
         self.paint_world(&p, r, ctx, false);
-        if self.camera.voxel || self.show_places {
-            self.markers(&p, r);
+        let occupied = if self.show_regions || self.tool == Tool::Atlas {
+            self.region_layer(&p, r, false)
+        } else {
+            Vec::new()
+        };
+        if self.camera.voxel || self.show_places || self.tool == Tool::Atlas {
+            self.markers(&p, r, false, occupied);
         }
         if self.tool == Tool::Select {
             self.house_overlay(&p, r, point);
@@ -1125,11 +1151,10 @@ impl Editor {
             }
         }
     }
-    fn markers(&self, p: &Painter, r: Rect) {
+    fn markers(&self, p: &Painter, r: Rect, exporting: bool, mut occupied: Vec<Rect>) {
         if !self.camera.voxel && self.camera.scale < 12. {
             self.homesteads(p, r);
         }
-        let mut occupied = Vec::<Rect>::new();
         let ivory = Color32::from_rgb(255, 235, 191);
         let ink = Color32::from_rgb(43, 48, 48);
         for v in &self.world.villages {
@@ -1140,7 +1165,8 @@ impl Editor {
             if !r.expand(8.).contains(at) {
                 continue;
             }
-            if matches!(self.tool, Tool::Build | Tool::Select)
+            if !exporting
+                && matches!(self.tool, Tool::Build | Tool::Select)
                 && self.camera.scale >= 32.
                 && !p
                     .ctx()
@@ -1156,6 +1182,9 @@ impl Editor {
                 Stroke::NONE,
             ));
             p.circle(center, 7.2, ink, Stroke::new(1.4_f32, ivory));
+            if v.city {
+                p.circle_stroke(center, 9.6, Stroke::new(1.5_f32, GOLD));
+            }
             p.add(egui::Shape::convex_polygon(
                 vec![
                     center + vec2(-4.8, -0.3),
@@ -1324,7 +1353,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
             path(&[(-8., 0.), (0., -7.), (8., 0.)]);
             path(&[(-5., -1.), (-5., 6.), (5., 6.), (5., -1.)]);
         }
-        Tool::Build | Tool::Select => {}
+        Tool::Build | Tool::Select | Tool::Atlas => {}
         Tool::Pan => {
             path(&[(-7., 0.), (7., 0.)]);
             path(&[(0., -7.), (0., 7.)]);

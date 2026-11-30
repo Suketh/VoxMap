@@ -20,6 +20,10 @@ const SOURCE: &str = "Bellaria-sammansatt/4/v1";
 #[derive(Serialize, Deserialize)]
 struct Project {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<crate::atlas::Region>,
     source: String,
     size: [usize; 2],
     camera: Camera,
@@ -146,14 +150,20 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .cloned()
         .collect();
     let construction = Packed::encode(&world.build);
-    let version = if world.painted_cells > 0
+    let version = if world.name.is_some()
+        || !world.regions.is_empty()
+        || world.villages.iter().any(|v| v.city)
+    {
+        10
+    } else if world.painted_cells > 0
         || !world.bookmarks.is_empty()
         || houses.iter().any(|h| {
             matches!(
                 h.preset,
                 Some(crate::presets::Preset::Keep | crate::presets::Preset::ArchBridge)
             )
-        }) {
+        })
+    {
         9
     } else if world.base.polar
         || houses.iter().any(|h| h.preset.is_some())
@@ -177,6 +187,8 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
     };
     let data = Project {
         version,
+        name: world.name.clone(),
+        regions: world.regions.clone(),
         source: if let Some(m) = &world.base.imported {
             match m.rules {
                 crate::import::ImportRules::Classic => "kartbild/v1",
@@ -222,8 +234,13 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
 }
 pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    if !(1..=9).contains(&data.version) {
+    if !(1..=10).contains(&data.version) {
         return Err("Okänd projektversion.".into());
+    }
+    if data.version < 10
+        && (data.name.is_some() || !data.regions.is_empty() || data.villages.iter().any(|v| v.city))
+    {
+        return Err("Atlasuppgifterna kräver projektformat 10.".into());
     }
     let base = match (data.source.as_str(), data.seed) {
         ("kartbild/v1", None) if data.version >= 4 => {
@@ -235,7 +252,7 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
             .image
             .ok_or("Projektet saknar sin kartbild.")?
             .into_base(data.size, crate::import::ImportRules::Landscape)?,
-        ("kartbild/v2", None) if matches!(data.version, 5 | 7..=9) => data
+        ("kartbild/v2", None) if matches!(data.version, 5 | 7..=10) => data
             .image
             .ok_or("Bildunderlaget saknas.")?
             .into_base(data.size, crate::import::ImportRules::Biomes)?,
@@ -262,6 +279,13 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         return Err("Ogiltigt kameraläge i kartfilen.".into());
     }
     let mut world = World::new(base);
+    if let Some(text) = data.name {
+        world.name = Some(crate::atlas::name(&text)?.to_owned());
+    }
+    for region in data.regions {
+        region.validate(&world)?;
+        world.regions.push(region);
+    }
     if data.views.len() > 32 || (!data.views.is_empty() && data.version < 9) {
         return Err("Ogiltiga sparade vyer.".into());
     }

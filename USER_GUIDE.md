@@ -1,5 +1,13 @@
 # Bygg och spela i Borgfors
 
+## Namnge världen, orter och områden
+
+- **Byt namn på en ort.** Öppna **Atlas** i sidopanelen eller tryck **6**. Välj orten i listan eller klicka på dess markör i kartan. Skriv namnet, välj **By** eller **Stad** och klicka på **Spara ändring**. En stad har en extra ring runt ortssymbolen. Via **Ny ort** kan du skapa en ny markör på torr mark.
+- **Namnge hela kartan.** Välj **Atlas → Ändra världens namn…**. Världsnamnet visas i verktygsraden och sparas inne i projektet. Använd **Spara som** om även filen ska få ett nytt namn.
+- **Skapa ett landskap eller land.** Välj **Rita område**, ange namn och välj **Landskap**, **Land** eller **Område**. Klicka längs gränsen. Minst tre hörn behövs. **Spara ändring** sluter gränsen. Du kan använda **Ångra hörn** medan du ritar. Gränser för olika områden får överlappa, så att ett landskap kan ligga inuti ett land.
+- **Ändra ett område.** Välj det i atlaslistan för att byta namn, ändra typ, rita om gränsen eller ta bort det. **Visa området** passar in gränsen i kartvyn. Med atlaslistan öppen kan du även klicka inuti området. Där flera områden överlappar väljs det minsta.
+- **Spara och exportera.** **Ctrl+Z** ångrar och **Ctrl+Y** gör om. **Ctrl+S** skriver ändringarna till projektfilen. I **Vyer** kan du kryssa för **Ortnamn och områden i PNG** före export. Kartvyn visar gränser och namn, voxelvyn visar namnen. Text som redan finns i en importerad bild tillhör bildens pixlar.
+
 ## Börja i den färdiga världen
 
 1. Starta VoxMap och välj **Ny värld → Borgfors**. Du kan även öppna [Borgfors.voxmap](assets/Borgfors.voxmap) med **Ctrl+O**. Använd **Spara som** för att ge din egen version ett namn.
@@ -18,7 +26,7 @@ Följande recept utgår från scenens faktiska ankare och penselvärden. Positio
 | Berg | Måla **Granit** vid **505, 375**. Välj **Höj**, styrka **13** och låg hårdhet. Lägg tre överlappande höjder kring **505, 374**, **502, 377** och **508, 373** med radie ungefär **6**, **4** och **4**. **Jämna till** rundar av en kant. **Terrassera** formar trappsteg. |
 | Floden | Välj **Sjö** med radie cirka **1,3**. Börja nära **512, 385,5** och dra ett sammanhängande slingrande stråk ungefär 21 rutor åt vardera hållet. Fortsätt från redan målat vatten för att behålla nivån. I provscenen ligger ytan på **12**. En enda vattennivå gäller per penseldrag. |
 | Bro och vägar | Under **Bygg → Väg**, välj bredd **5**, fäststeg **1/16** och lägg sträckor fram till stränderna. **Esc** avslutar vägdragningen. I **Objektbibliotek** söker du **Valvbro**. För provscenens riktning ligger första landfästet vid **512, 383,375** och det andra fyra rutor längre mot ökande Y. En grön förhandsvisning visar en giltig placering. |
-| Borg och by | Välj **Tornborg** och placera den kring **509, 380**. Söder om bron lägger du fem **Hus** längs väggrenarna. Växla mellan skiffer och tegel och vänd några trösklar mot vägen. Lägg till **Marknadsstånd**, **Sjöbod**, **Tunngrupp** och **Lastlådor**. Under **Terräng → By** anger du ortnamnet och avmarkerar **Placera byhus** för att namnge din egen bebyggelse. |
+| Borg och by | Välj **Tornborg** och placera den kring **509, 380**. Söder om bron lägger du fem **Hus** längs väggrenarna. Växla mellan skiffer och tegel och vänd några trösklar mot vägen. Lägg till **Marknadsstånd**, **Sjöbod**, **Tunngrupp** och **Lastlådor**. Under **Terräng → By / stad** anger du ortnamnet och avmarkerar **Placera byhus** för att namnge din egen bebyggelse. |
 
 Den som behöver exakt samma utgångsläge kan välja **Ny värld → Borgfors**. Då kör editorn det fullständiga receptet med samma terrängpenslar, vägverktyg och placeringskontroller. Kartan kan redigeras direkt. [Scenrecept i koden](src/example.rs)
 
@@ -32,4 +40,4 @@ Höjdpenseln har lägena **Höj**, **Sänk**, **Plana ut**, **Jämna till** och 
 
 Under **Vyer** anger du ett unikt namn och väljer **Spara kameraläge**. Både kartvy och voxelvy kan sparas. Klicka på namnet för att återvända. **Ctrl+S** skriver kameror och värld till projektfilen. Upp till 32 vyer kan följa med varje projekt.
 
-Välj en vy, justera fönstret till önskad storlek och välj **Vyer → Exportera vy som PNG…**. Bilden innehåller världsvyn med dess aktuella material och ljus i den synliga ytans pixelupplösning. Menyer, penselmarkör, skalstock och editorns ortnamn utelämnas. Text som finns målad i ett importerat bildunderlag är fortfarande en del av bilden. Dagens export saknar separata behörigheter för spelare och spelledare. [Exempel från exportsystemet](assets/Borgfors-byn.png)
+Välj en vy, justera fönstret till önskad storlek och välj **Vyer → Exportera vy som PNG…**. Bilden innehåller världsvyn med dess aktuella material och ljus i den synliga ytans pixelupplösning. Ortnamn och geografiska områden är ett tillval. Menyer, penselmarkör och skalstock utelämnas. Dagens export saknar separata behörigheter för spelare och spelledare. [Exempel från exportsystemet](assets/Borgfors-byn.png)

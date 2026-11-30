@@ -7,6 +7,111 @@ use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::sync::Arc;
 
 #[test]
+fn atlas_upgrades_a_legacy_map_and_preserves_names_and_borders_through_history() {
+    use crate::atlas::{Region, RegionKind};
+    let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Provkarta.voxmap");
+    let (mut world, camera) = project::load(&old, Base::bellaria()).unwrap();
+    let original = world.villages[0].clone();
+    let pos = [original.x, original.y];
+    let edits = world.edits.clone();
+    assert!(!original.city && world.name.is_none());
+    let rename = world.edit_settlement(0, "  Åby  ", false).unwrap().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spelvärld.voxmap");
+    project::save(&path, &world, camera).unwrap();
+    let contents =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(contents()["version"], 5);
+    let city = world.edit_settlement(0, "Åby", true).unwrap().unwrap();
+    assert!(world.edit_settlement(0, "Åby", true).unwrap().is_none());
+    assert!(world.edit_settlement(0, "   ", true).is_err());
+    let title = world.rename("Västanvind").unwrap().unwrap();
+    let region = Region {
+        name: "Kustlandet".into(),
+        kind: RegionKind::Country,
+        border: vec![[10, 10], [50, 10], [50, 50], [30, 28], [10, 50]],
+    };
+    let polygon = world.edit_region(None, region.clone()).unwrap().unwrap();
+    let new_name = world
+        .edit_region(
+            Some(0),
+            Region {
+                name: "Södra kusten".into(),
+                kind: RegionKind::Landscape,
+                ..region.clone()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    project::save(&path, &world, camera).unwrap();
+    let json = contents();
+    assert_eq!(json["version"], 10);
+    let (restored, _) = project::load(&path, world.base.clone()).unwrap();
+    assert_eq!(restored.name.as_deref(), Some("Västanvind"));
+    assert_eq!(restored.regions, world.regions);
+    assert_eq!(restored.villages, world.villages);
+    assert_eq!(restored.edits, edits);
+    for change in [&new_name, &polygon, &title, &city, &rename] {
+        world.replay(change, false);
+    }
+    assert!(world.regions.is_empty() && world.name.is_none());
+    assert_eq!(world.villages[0], original);
+    for change in [&rename, &city, &title, &polygon, &new_name] {
+        world.replay(change, true);
+    }
+    assert_eq!(world.regions, restored.regions);
+    assert_eq!([world.villages[0].x, world.villages[0].y], pos);
+    let mut bad = json.clone();
+    bad["version"] = 9.into();
+    std::fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    assert!(project::load(&path, world.base.clone()).is_err());
+    bad = json;
+    bad["regions"][0]["border"] = serde_json::json!([[0, 0], [10, 10], [0, 10], [10, 0]]);
+    std::fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    assert!(project::load(&path, world.base.clone()).is_err());
+}
+
+#[test]
+fn atlas_regions_reject_broken_borders_and_label_concave_shapes_inside() {
+    use crate::atlas::{Region, RegionKind};
+    let mut world = World::new(island());
+    let region = Region {
+        name: "Östra dalen".into(),
+        kind: RegionKind::District,
+        border: vec![
+            [1, 1],
+            [14, 1],
+            [14, 13],
+            [11, 13],
+            [11, 3],
+            [3, 3],
+            [3, 13],
+            [1, 13],
+        ],
+    };
+    world.edit_region(None, region.clone()).unwrap();
+    let [x, y] = region.label_point();
+    assert!(region.contains(x, y) && !region.contains(8., 8.));
+    for border in [
+        vec![[0, 0], [10, 10], [0, 10], [10, 0]],
+        vec![[0, 0], [0, 0], [7, 1]],
+        vec![[0, 0], [10, 0], [6, 0]],
+        vec![[0, 0], [6, 2], [99999, 1]],
+    ] {
+        assert!(world
+            .edit_region(
+                Some(0),
+                Region {
+                    border,
+                    ..region.clone()
+                }
+            )
+            .is_err());
+        assert_eq!(world.regions, vec![region.clone()]);
+    }
+}
+
+#[test]
 fn local_biomes_change_a_single_grove_and_restore_vegetation_after_reopen() {
     use crate::{
         import::{self, Terrain},
@@ -600,6 +705,7 @@ fn png_and_jpeg_import_save_without_the_source_and_keep_color_corrections() {
         );
         let mut w = World::new(base);
         w.add_village(Village {
+            city: false,
             name: "Udden".into(),
             x: 64,
             y: 20,
@@ -784,6 +890,7 @@ fn save_over_existing_file_reopens_camera_edits_and_villages() {
     };
     project::save(&path, &world, Camera::default()).unwrap();
     let v = Village {
+        city: false,
         name: "Björkudden".into(),
         x: 10,
         y: 9,

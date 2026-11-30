@@ -3,10 +3,11 @@ use eframe::{egui::ViewportCommand, glow, App};
 use std::{path::Path, time::Instant};
 use winit::platform::windows::EventLoopBuilderExtWindows;
 
-const SHOTS: [&str; 3] = [
+const SHOTS: [&str; 4] = [
     "Borgfors-floddalen.png",
     "Borgfors-byn.png",
     "Borgfors-skogen.png",
+    "Borgfors-atlas.png",
 ];
 
 struct Probe {
@@ -74,10 +75,42 @@ impl App for Probe {
                     .filter(|&(x, y)| baseline.get_pixel(x, y) != clean.get_pixel(x, y))
                     .count();
                 assert!(changed > 40, "the editor scale survived the clean export");
+                let named = image::open(self.dir.join(SHOTS[3])).unwrap().into_rgb8();
+                assert_eq!(named.dimensions(), clean.dimensions());
+                assert!(
+                    clean
+                        .pixels()
+                        .zip(named.pixels())
+                        .filter(|(a, b)| a != b)
+                        .count()
+                        > 300,
+                    "ort- och områdesnamnen saknas i atlasexporten"
+                );
                 ctx.send_viewport_cmd(ViewportCommand::Close);
                 return;
             }
-            self.editor.camera = self.editor.world.bookmarks[self.capture_index].camera;
+            if self.capture_index == 3 {
+                use crate::atlas::{Region, RegionKind};
+                self.editor
+                    .world
+                    .edit_region(
+                        None,
+                        Region {
+                            name: "Västerlid".into(),
+                            kind: RegionKind::Landscape,
+                            border: vec![[503, 373], [514, 374], [514, 381], [507, 382]],
+                        },
+                    )
+                    .unwrap();
+                self.editor
+                    .world
+                    .edit_settlement(0, "Älvhamn", true)
+                    .unwrap();
+                self.editor.camera = self.editor.world.bookmarks[0].camera;
+                self.editor.export_names = true;
+            } else {
+                self.editor.camera = self.editor.world.bookmarks[self.capture_index].camera;
+            }
             self.editor.export_path = Some(self.dir.join(SHOTS[self.capture_index]));
         }
         self.last = now;
@@ -91,7 +124,7 @@ impl App for Probe {
 }
 
 #[test]
-#[ignore = "Öppnar ett riktigt Windowsfönster och verifierar tre OpenGL-exporter"]
+#[ignore = "Öppnar ett riktigt Windowsfönster och verifierar PNG med och utan kartnamn"]
 fn borgfors_native_exports() {
     use glow::HasContext;
     let dir = tempfile::tempdir().unwrap();
@@ -111,7 +144,7 @@ fn borgfors_native_exports() {
             });
             let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Borgfors.voxmap");
             let editor = crate::create_editor(cc, Some(file));
-            assert!(editor.sunlight.is_some() && editor.world.bookmarks.len() == SHOTS.len());
+            assert!(editor.sunlight.is_some() && editor.world.bookmarks.len() == 3);
             Ok(Box::new(Probe {
                 editor,
                 dir: output,

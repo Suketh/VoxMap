@@ -35,7 +35,7 @@ Jag gick igenom hela katalogen `worldbuilding_reference/`, dess README och de tr
 | `images/forest.png` | Trädgrupper och öppningar längs sluttningen ger djup. En heldragen grön yta skulle dölja övergången till vatten. | I Skogsbrynet blandas lövkronor, mörk barrskog, strandsten och ljusare grunt vatten. Måla en glänta och gå tillbaka till översikten. |
 | `README.md` | Förslaget om en gemensam provscen går att verifiera i den befintliga editorn. Instansierad vegetation, strömning, dockning och autosparande kräver separata arkitektur- och användningsprov. | Borgfors byggs av samma penslar och objekt som användarens kartor. Tre exporter kommer från samma sparade projekt i Windows. |
 
-Ljus och material kommer från den vanliga renderingen med texturatlas, riktad belysning, lokala skuggor och det valbara solljuspasset. Den fasta kameravinkeln och upprepningen i trädkronor och fasader är fortfarande synliga. Vattenfall, dynamiskt ljus, valbara arkitekturstilar och olika årstider återstår. Paketets originalbilder ingår inte i distributionen. [Översikt och exporter](README.md#bygg-en-floddal-i-050-dev)
+Ljus och material kommer från den vanliga renderingen med texturatlas, riktad belysning, lokala skuggor och det valbara solljuspasset. Den fasta kameravinkeln och upprepningen i trädkronor och fasader är fortfarande synliga. Vattenfall, dynamiskt ljus, valbara arkitekturstilar och olika årstider återstår. Paketets originalbilder ingår inte i distributionen. [Översikt och exporter](README.md#bygg-en-floddal-i-borgfors)
 
 ## Prioritering
 

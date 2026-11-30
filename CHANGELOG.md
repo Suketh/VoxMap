@@ -1,5 +1,14 @@
 # Ändringshistorik
 
+## 0.3.5 · Atlas och geografiska namn
+
+- Namnge världen och redigera byar och städer från en sökbar atlas. En ort kan byta namn och typ med sina koordinater och hus bevarade.
+- Rita, namnge och ändra gränser för länder, landskap och andra områden. Ändringarna har stöd för ångra, gör om och återöppning. Kartnamn och gränser kan tas med i PNG-exporten.
+- Projektformat 10 införs för de nya atlasuppgifterna. Versionerna 1–9 kan öppnas. Ett namnbyte på en äldre by kräver i sig ingen uppgradering till format 10.
+- Windowsutgåvan samlar också arbetet från de lokala utvecklingsversionerna nedan, däribland Borgfors, kustbiblioteket och terrängverkstaden. [Användarguide](USER_GUIDE.md)
+
+39 automatiska tester passerade, däribland ett namnbyte på provkartan i format 1 och ett gränssnittstest som ritar ett land, döper om det och återöppnar projektet. Windowsprovet exporterade Borgfors både med och utan atlasnamn. Det separata CPU-provet, formateringskontrollen och Clippy passerade också.
+
 ## 0.5.0-dev · Borgfors och terrängverkstaden
 
 Den första etappen går från en lokal terrängändring till en sparad spelplats och en bild att dela. Borgfors binder ihop borg, bro, by, vägar, åker och skog i ett projekt på 1024 × 768 terrängrutor. Det sparade exemplet innehåller 1 316 förändrade terrängrutor, 12 markerbara objekt och tre vyer.
@@ -19,7 +28,7 @@ Det största kvarvarande redigeringsproblemet är väntan vid ombyggnad av tät 
 
 ## 0.4.1-dev · Kustvärldar
 
-Nio kustförlagor, tio byggmaterial, valbart solljus, ön Kusthamn samt en fröbaserad kontinent med hav och två poler. Projektformat 8 infördes för polarvärldar och kustobjekt. [Arbetsprov och bild](README.md#bygg-en-kusthamn-i-041-dev)
+Nio kustförlagor, tio byggmaterial, valbart solljus, ön Kusthamn samt en fröbaserad kontinent med hav och två poler. Projektformat 8 infördes för polarvärldar och kustobjekt. [Arbetsprov och bild](README.md#bygg-en-kusthamn)
 
 ## 0.4.0-dev och 0.3.3
 

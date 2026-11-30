@@ -751,6 +751,7 @@ impl Column {
 }
 pub fn village_name(w: &World, p: Spot, name: &str) -> Village {
     Village {
+        city: false,
         x: p.0.div_euclid(SUB) as u32,
         y: p.1.div_euclid(SUB) as u32,
         name: if name.trim().is_empty() {

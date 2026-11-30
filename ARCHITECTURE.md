@@ -29,6 +29,7 @@ En `.voxmap` är JSON. `project.rs` bygger en ny värld vid läsning och valider
 | Grund | `source`, `size`, eventuellt `seed` eller `image`. Bildimport bäddar in PNG i arbetsupplösning och färgprov. `landskap/v1` och `landskap/v2` har olika generatorer. |
 | Terräng och bebyggelse | `edits` är en tabell med index `y × bredd + x` och objekt med `height`, `lake` och valfri `biome`. Byggkolumner packas i `construction`. `houses` och `villages` sparar objekt respektive ortnamn. |
 | Kamera | `camera` anger mittpunkt, skala och projektion. `views` är en valfri lista med namn och kameror. Högst 32 unika namn, vardera högst 48 tecken. |
-| Version | Läsning stöder 1–9. Skrivning väljer 5–9 efter innehåll. Nyare bildtolkning kräver minst 6, stånd minst 7, polarvärldar och kustobjekt minst 8. Målade biomer, bokmärken, borg eller valvbro kräver 9. |
+| Atlas | Valfritt världsnamn i `name`, stadstyp i `villages[].city` och namngivna polygoner i `regions`. Varje region har namn, typ och 3–128 hörn i terrängkoordinater. Självkorsande gränser avvisas. Äldre orter läses som byar. |
+| Version | Läsning stöder 1–10. Skrivning väljer 5–10 efter innehåll. Nyare bildtolkning kräver minst 6, stånd minst 7, polarvärldar och kustobjekt minst 8. Målade biomer, bokmärken, borg eller valvbro kräver minst 9. Ett världsnamn, en stad eller en region kräver 10. |
 
 Vid nästa stora formatändring behöver separata världsregioner och objekt få stabila länkar som även kan användas av en framtida encyklopedi. Chunkcachning för rendering kan däremot utvecklas oberoende av lagringsformatet. [Testscener och uppmätta kostnader](PERFORMANCE.md)

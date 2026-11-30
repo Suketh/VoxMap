@@ -116,6 +116,7 @@ impl Editor {
                 ui.close_menu();
             }
             ui.separator();
+            ui.checkbox(&mut self.export_names, "Ortnamn och områden i PNG");
             if ui.button("Exportera vy som PNG…").clicked() {
                 ui.close_menu();
                 self.finish();
@@ -160,7 +161,12 @@ impl Editor {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
-                self.paint_world(&ui.painter_at(r), r, ctx, true);
+                let painter = ui.painter_at(r);
+                self.paint_world(&painter, r, ctx, true);
+                if self.export_names {
+                    let occupied = self.region_layer(&painter, r, true);
+                    self.markers(&painter, r, true, occupied);
+                }
             });
         // Glow reads the framebuffer on a later repaint. Keep drawing the clean scene
         // until the matching screenshot arrives so the editor overlays cannot leak in.

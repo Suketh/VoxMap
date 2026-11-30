@@ -29,7 +29,7 @@ En tät by i full HD överskrider fortfarande en bildbudget på 16,7 ms redan n�
 
 ## Kör om proven
 
-Kör i projektroten med Rust och Windows MSVC-verktyg installerade. Det grafiska provet kräver ett tillgängligt Windows-skrivbord och skriver sina tre resultat i `target/visual-check/`. Kör mätproven var för sig för att undvika konkurrens om processortid.
+Kör i projektroten med Rust och Windows MSVC-verktyg installerade. Det grafiska provet kräver ett tillgängligt Windows-skrivbord och skriver tre rena vyer och en extra export med atlasnamn i `target/visual-check/`. Kör mätproven var för sig för att undvika konkurrens om processortid.
 
 ```powershell
 cargo +stable-x86_64-pc-windows-msvc test --release --locked camera_route_1080p -- --ignored --nocapture

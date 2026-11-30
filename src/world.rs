@@ -102,6 +102,8 @@ impl From<Cell> for Edit {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Village {
     pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub city: bool,
     pub x: u32,
     pub y: u32,
 }
@@ -347,6 +349,13 @@ pub struct Stroke {
 }
 
 pub enum Command {
+    WorldName(Option<String>, String),
+    Settlement(usize, Village, Village),
+    Region(
+        usize,
+        Option<crate::atlas::Region>,
+        Option<crate::atlas::Region>,
+    ),
     Bookmark(usize, crate::view::Bookmark, bool),
     Houses(
         crate::building::Changes,
@@ -359,6 +368,8 @@ pub enum Command {
     Village(Village),
 }
 pub struct World {
+    pub name: Option<String>,
+    pub regions: Vec<crate::atlas::Region>,
     pub bookmarks: Vec<crate::view::Bookmark>,
     pub houses: BTreeMap<u32, crate::houses::House>,
     pub build: crate::building::Construction,
@@ -383,6 +394,8 @@ impl World {
         }
         Self {
             houses: BTreeMap::new(),
+            name: None,
+            regions: Vec::new(),
             bookmarks: vec![],
             build: Default::default(),
             base,
@@ -575,16 +588,41 @@ impl World {
     pub fn add_village(&mut self, v: Village) -> Result<Command, &'static str> {
         let c = self.cell(v.x as i32, v.y as i32);
         if !c.land() || c.lake {
-            return Err("Placera byn på torr mark.");
+            return Err("Placera orten på torr mark.");
         }
         if self.villages.iter().any(|p| (p.x, p.y) == (v.x, v.y)) {
-            return Err("Här finns redan en by.");
+            return Err("Här finns redan en ort.");
         }
         self.villages.push(v.clone());
         Ok(Command::Village(v))
     }
     pub fn replay(&mut self, cmd: &Command, forward: bool) {
         match cmd {
+            Command::WorldName(before, after) => {
+                self.name = if forward {
+                    Some(after.clone())
+                } else {
+                    before.clone()
+                };
+            }
+            Command::Settlement(index, before, after) => {
+                self.villages[*index] = if forward { after } else { before }.clone();
+            }
+            Command::Region(index, before, after) => {
+                let (from, to) = if forward {
+                    (before, after)
+                } else {
+                    (after, before)
+                };
+                match (from, to) {
+                    (Some(_), Some(region)) => self.regions[*index] = region.clone(),
+                    (None, Some(region)) => self.regions.insert(*index, region.clone()),
+                    (Some(_), None) => {
+                        self.regions.remove(*index);
+                    }
+                    (None, None) => {}
+                }
+            }
             Command::Bookmark(i, entry, insert) => {
                 if *insert == forward {
                     self.bookmarks.insert(*i, entry.clone());
