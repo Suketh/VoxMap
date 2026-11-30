@@ -58,7 +58,7 @@ pub fn visible(r: Rect, cam: Camera, w: &World) -> Vec<Emitter> {
             let mut xy = pos2(x as f32 + 0.5, y as f32 + 0.5);
             let seed = building::noise(x, y);
             let cell = w.cell(x, y);
-            let tile = imported.and_then(|m| m.at(x, y));
+            let tile = cell.biome.or_else(|| imported.and_then(|m| m.at(x, y)));
             let effect = if let Some(column) = w.build.get(4, (x, y)) {
                 if !matches!(column.cap, Material::Flame | Material::Lava) {
                     continue;

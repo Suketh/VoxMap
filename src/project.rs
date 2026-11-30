@@ -23,6 +23,8 @@ struct Project {
     source: String,
     size: [usize; 2],
     camera: Camera,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    views: Vec<crate::view::Bookmark>,
     edits: BTreeMap<usize, Edit>,
     villages: Vec<Village>,
     #[serde(default)]
@@ -144,7 +146,16 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .cloned()
         .collect();
     let construction = Packed::encode(&world.build);
-    let version = if world.base.polar
+    let version = if world.painted_cells > 0
+        || !world.bookmarks.is_empty()
+        || houses.iter().any(|h| {
+            matches!(
+                h.preset,
+                Some(crate::presets::Preset::Keep | crate::presets::Preset::ArchBridge)
+            )
+        }) {
+        9
+    } else if world.base.polar
         || houses.iter().any(|h| h.preset.is_some())
         || construction
             .palette
@@ -182,6 +193,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .into(),
         size: [world.base.level.w, world.base.level.h],
         camera,
+        views: world.bookmarks.clone(),
         edits: world.edits.clone(),
         villages: world.villages.clone(),
         seed: world.base.seed,
@@ -210,7 +222,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
 }
 pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    if !(1..=8).contains(&data.version) {
+    if !(1..=9).contains(&data.version) {
         return Err("Okänd projektversion.".into());
     }
     let base = match (data.source.as_str(), data.seed) {
@@ -223,7 +235,7 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
             .image
             .ok_or("Projektet saknar sin kartbild.")?
             .into_base(data.size, crate::import::ImportRules::Landscape)?,
-        ("kartbild/v2", None) if matches!(data.version, 5 | 7 | 8) => data
+        ("kartbild/v2", None) if matches!(data.version, 5 | 7..=9) => data
             .image
             .ok_or("Bildunderlaget saknas.")?
             .into_base(data.size, crate::import::ImportRules::Biomes)?,
@@ -246,16 +258,29 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         return Err("Okänt kartunderlag eller filformat.".into());
     }
     let cam = data.camera;
-    if !cam.scale.is_finite()
-        || !(0.06..=crate::building::MAX_ZOOM).contains(&cam.scale)
-        || !cam.center.into_iter().all(f32::is_finite)
-    {
+    if !cam.valid() {
         return Err("Ogiltigt kameraläge i kartfilen.".into());
     }
     let mut world = World::new(base);
+    if data.views.len() > 32 || (!data.views.is_empty() && data.version < 9) {
+        return Err("Ogiltiga sparade vyer.".into());
+    }
+    for mut view in data.views {
+        if !view.camera.valid()
+            || view.name.trim().is_empty()
+            || view.name.chars().count() > 48
+            || world.bookmarks.iter().any(|b| b.name == view.name)
+        {
+            return Err("Ogiltig sparad vy.".into());
+        }
+        view.camera.clamp(&world);
+        world.bookmarks.push(view);
+    }
     for (i, e) in data.edits {
         if !world.base.level.cells.get(i).is_some_and(|c| c.land())
             || e.height > MAX_HEIGHT
+            || e.biome
+                .is_some_and(|k| data.version < 9 || !crate::import::Terrain::PALETTE.contains(&k))
             || (data.version == 1 && e.lake && e.height != 3)
         {
             return Err("Ogiltig terräng i kartfilen.".into());
@@ -281,6 +306,11 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         if data.version < 3
             || (data.version < 7 && h.canopy.is_some())
             || (data.version < 8 && h.preset.is_some())
+            || (data.version < 9
+                && matches!(
+                    h.preset,
+                    Some(crate::presets::Preset::Keep | crate::presets::Preset::ArchBridge)
+                ))
             || !h.validate(&world)
             || world.houses.insert(h.id, h).is_some()
         {

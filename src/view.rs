@@ -10,11 +10,16 @@ const SN: f32 = 0.4226183;
 const TILT: f32 = 0.68;
 pub const SEA: Color32 = Color32::from_rgb(OCEAN[0], OCEAN[1], OCEAN[2]);
 
-#[derive(Clone, Copy, Serialize, Deserialize, Debug)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Camera {
     pub center: [f32; 2],
     pub scale: f32,
     pub voxel: bool,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Bookmark {
+    pub name: String,
+    pub camera: Camera,
 }
 impl Default for Camera {
     fn default() -> Self {
@@ -26,6 +31,10 @@ impl Default for Camera {
     }
 }
 impl Camera {
+    pub fn valid(self) -> bool {
+        self.center.into_iter().all(f32::is_finite)
+            && (0.06..=crate::building::MAX_ZOOM).contains(&self.scale)
+    }
     pub(crate) fn relief(self) -> f32 {
         (0.86 / self.scale.max(1.).powf(0.34)).max(0.25)
     }

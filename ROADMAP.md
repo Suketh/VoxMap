@@ -1,8 +1,20 @@
 # Roadmap för VoxMap
 
-Målet är att en spelledare ska kunna börja med sin egen ritade karta och följa samma landskap från kontinent till enskild terrängruta. Utvecklingen prioriterar nu att kustlinjer, vattendrag, höjd och markanvändning överlever övergången till voxelvyn.
+Målet är att en spelledare ska kunna börja med en egen karta, bygga en spelplats och knyta människor, berättelser och spelinformation till den. Borgfors utgör första gemensamma arbetsprov för terräng, bebyggelse, kamera och bildexport.
 
-## Utgångsläge i v0.3.3
+## Prioriterade etapper efter 0.5.0-dev
+
+| Ordning och fas | Leverans | Godkännandeprov |
+| --- | --- | --- |
+| Genomförd etapp ur fas 0–3 och 5 | Teknisk granskning, lokal skulptering och biommålning, ny borg och valvbro, sökning i objektbiblioteket, sparade kameror och PNG från världsvyn. | Öppna Borgfors, ändra en strand eller ett hus, ångra, spara och öppna på nytt. Exportera de tre namngivna vyerna. [Granskning](AUDIT.md) · [Mätning](PERFORMANCE.md) |
+| 1. Grund och stabilitet, fas 1 och 6 | Cacha synlig geometri per område och flytta ombyggnad bort från gränssnittstråden. Lägg till lokal automatisk återställning med separat återställningsfil. | Dra samma penseldrag över områdesgränser och jämför geometri, bildtider och minne. Avbryt en sparning i ett provprojekt och öppna senaste kompletta versionen. |
+| 2. Natur och bild, fas 2–3 | Utöka flodverktyget med redigerbar mittlinje, bredd, höjdprofil och sammanflöden. Inför variationsuppsättningar för trädkronor och en ljusprofil per scen. | Bygg en biflod som ansluter på rätt nivå. Skapa två tydligt olika skogsbryn och bedöm samma utsnitt i kartvy, voxelvy och export. |
+| 3. Tillgångar och arkitektur, fas 2 och 4 | Miniatyrer och förhandsvisning per förlaga, egna objektpaket med identitet och version. Flera höjdintervall och lokala interiörer behöver en separat prototyp före formatbyte. | Skapa en ny husvariant, spara i ett bibliotek och använd i två projekt. Placera en väg under ett brospann och redigera nivåerna var för sig. |
+| 4. Regioner och civilisation, fas 4 | Regioner, platser och artiklar får stabila identiteter. En trädvy och inspektör länkar kartan till kulturer, relationer och historia. | Flytta och byt namn på en stad och följ fortfarande länken från samma kulturartikel. Öppna från både världsträd och karta. |
+| 5. Spelbord och export, fas 5 | Behörighetsmärkta anteckningar, spelar- och spelledarvyer, rutnät, valbar upplösning och kalibrerad PDF för utskrift. | Lägg in en hemlig markering och kontrollera exporten pixelvis. Skriv ut en måttsatt provkarta och prova en VTT-bild med angiven rutstorlek. |
+| 6. Presentation och distribution, fas 6 | Kvalitetsprofiler, atmosfär, fler kameror, tangentbordsåtkomst, återställningstester och paketerad Windowsutgåva. Lokal AI kan därefter få ett eget redigerbart förslagsflöde. | Prova samma projekt på integrerad och separat grafik. Mät full bildtid och granska sparning, manövrering och export på båda systemen. |
+
+## Historiskt utgångsläge i v0.3.3
 
 | Område | Går att prova i utgåvan |
 | --- | --- |
@@ -14,7 +26,7 @@ Målet är att en spelledare ska kunna börja med sin egen ritade karta och föl
 
 En byggcell rymmer i dag en stapel med underkant och två materialskikt. Det påverkar vilka konstruktioner som går att beskriva, exempelvis ett gångbart brospann ovanför en separat byggd yta. [README och provkarta](README.md) · [Byggmodell](src/building.rs)
 
-## Föreslagen utvecklingsordning
+## Tidigare förslag från v0.3.3
 
 | Prioritet | Vad användaren ska kunna göra | Så kan en medutvecklare visa att det fungerar |
 | --- | --- | --- |

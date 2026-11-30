@@ -1,0 +1,39 @@
+# Prestanda och provscener
+
+Mätningarna nedan gjordes lokalt på Windows 11 Home, bygge 26300, med Intel Core Ultra 9 285K, 63,4 GiB systemminne rapporterat av Windows och GeForce RTX 4090. OpenGL rapporterade NVIDIA GeForce RTX 4090/PCIe/SSE2. Rustprogrammet byggdes i releaseprofil med den låsta beroendefilen och MSVC för x86-64.
+
+## Ombyggnad vid panorering i 1 920 × 1 080
+
+Provet flyttar kameran tio skärmpunkter per steg i en världsvy på 1 920 × 1 080. Efter tre uppvärmningssteg mäts 32 kompletta anrop till `terrain::mesh`. Tabellen anger CPU-tid samt genomsnittligt antal trianglar som skickas vidare per vy. Fönsterhantering, ljuspass, uppladdning och skärmens synkronisering ligger utanför det här provet.
+
+| Scen | Median före → efter | P95 före → efter | Trianglar före → efter |
+| --- | ---: | ---: | ---: |
+| Kusthamn, tät närbild | 36,85 → 30,53 ms | 37,64 → 31,28 ms | 258 593 → 185 375 |
+| Lindeby, tät bebyggelse | 74,70 → 61,16 ms | 76,63 → 62,63 ms | 420 760 → 294 013 |
+| Bellaria, hela kontinenten | 2,61 → 2,67 ms | 3,18 → 2,78 ms | 52 322 → 52 322 |
+
+Baslinjen är commit `6574223` med samma mätkod. Den lägre triangelsumman i byggvyerna erhålls genom att avgränsa geometri nedanför fönstret även när tak och trädkronor kan skjuta upp över marken. Takprofilen använder redan inlästa grannceller. Bellarias översikt har oförändrat triangelantal. Tid varierar mellan körningar, särskilt P95. I en tidigare körning under utvecklingen fick Kusthamn och Lindeby 43,80 respektive 94,50 ms i P95.
+
+## Borgfors i Windowsfönstret
+
+Ett separat prov öppnar [det sparade projektet](assets/Borgfors.voxmap) i den vanliga OpenGL-editorn med solljuset på. Det flyttar kameran genom Floddalen, återgår till den sparade kameran och exporterar alla tre vyer. Testet läser PNG-filerna och jämför också området för skalstocken med en vanlig redigeringsbild.
+
+| Prov | Observation |
+| --- | --- |
+| 32 intervall mellan uppdateringar under kontinuerlig panorering | 61,5 uppdateringar/s i medeltal, median 16,36 ms och P95 16,80 ms. Världsvy 1 068 × 700 pixlar, skärmskala 100 %. |
+| OpenGL-ritanrop i samma kamerarörelse, separat spårning | Samtliga 32 bildrutor gav 15 `glDrawElements` och 1 `glDrawArrays` mellan buffertbyten, inklusive gränssnitt och solljus. En ren exportbild krävde 3 ritanrop. |
+| Minnesprov i den startade editorn efter export av Bron och byn | Arbetsmängd 195,4 MiB, maximal observerad arbetsmängd 212,4 MiB och privat allokering 218,7 MiB enligt Windowsprocessen. |
+| GPU-minne vid samma stickprov | 49,2 MiB dedikerat GPU-minne rapporterat för processen av Windows prestandaräknare. Delat GPU-minne och maskinens totala grafikminne ingår inte. |
+
+En tät by i full HD överskrider fortfarande en bildbudget på 16,7 ms redan när geometrin byggs. Visade bildrutor vid skärmens fysiska uppdatering och prestanda på integrerad grafik har ännu inte mätts. Tidsåtgången per förändrad chunk kan mätas när editorn kan lagra och uppdatera geometrin områdesvis.
+
+## Kör om proven
+
+Kör i projektroten med Rust och Windows MSVC-verktyg installerade. Det grafiska provet kräver ett tillgängligt Windows-skrivbord och skriver sina tre resultat i `target/visual-check/`. Kör mätproven var för sig för att undvika konkurrens om processortid.
+
+```powershell
+cargo +stable-x86_64-pc-windows-msvc test --release --locked camera_route_1080p -- --ignored --nocapture
+cargo +stable-x86_64-pc-windows-msvc test --release --locked borgfors_native_exports -- --ignored --nocapture
+```
+
+Ritanropen räknades separat med apitrace 14.0 för Windows x64. Kör `apitrace trace --api gl -o Borgfors.trace` följt av testsökvägen som Cargo visar och argumenten `borgfors_native_exports --ignored`. I `apitrace dump --grep="glDraw|SwapBuffers" Borgfors.trace` räknas ritkommandona mellan varje par av `wglSwapBuffers`. Använd körningen utan spårning för tidmätning. [apitrace 14.0](https://github.com/apitrace/apitrace/releases/tag/14.0)

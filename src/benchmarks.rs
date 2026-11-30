@@ -1,0 +1,41 @@
+use crate::{example::Scene, terrain, view::Camera, world::World};
+use eframe::egui::{vec2, Pos2, Rect};
+use std::time::Instant;
+
+#[test]
+#[ignore = "Mät CPU-tid explicit med en optimerad byggnad"]
+fn camera_route_1080p() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(1920., 1080.));
+    let measure = |label: &str, world: &World, start: Camera| {
+        let mut timings = Vec::new();
+        let mut triangles = 0;
+        for i in 0..35 {
+            let mut cam = start;
+            cam.center[0] += (i as f32 - 17.) * 10. / cam.scale;
+            let t = Instant::now();
+            let mesh = std::hint::black_box(terrain::mesh(rect, cam, world));
+            if i >= 3 {
+                timings.push(t.elapsed().as_secs_f64() * 1000.);
+                triangles += mesh.indices.len() / 3;
+            }
+        }
+        timings.sort_by(f64::total_cmp);
+        println!(
+            "{label}: median {:.2} ms, p95 {:.2} ms, {} triangles",
+            (timings[15] + timings[16]) / 2.,
+            timings[30],
+            triangles / 32
+        );
+    };
+    let (harbor, cam) = Scene::Harbor.build();
+    measure("Kusthamn", &harbor, cam);
+    let (village, cam) = Scene::Village.build();
+    measure("Lindeby", &village, cam);
+    let map = World::new(crate::world::Base::bellaria());
+    let mut overview = Camera {
+        voxel: true,
+        ..Default::default()
+    };
+    overview.fit(rect, map.base.bounds);
+    measure("Bellaria", &map, overview);
+}

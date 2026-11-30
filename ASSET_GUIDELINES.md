@@ -1,0 +1,22 @@
+# Objekt och material för VoxMap
+
+En förlaga ska gå att hitta, förhandsvisa, placera, markera och flytta på användarens egen karta. Använd Borgfors för att bedöma läsbarheten från dalens översikt och i byggzoom. Kusthamn passar för objekt som ska möta havsytan.
+
+## Skala, ankare och material
+
+- Rita i byggceller. En terrängruta är 16 × 16 byggceller. En höjdenhet i en byggkolumn är 1/16 av en terränghöjdenhet. Jämför proportioner med dörr, tunna och stuga i samma vy.
+- Välj ankare efter hur objektet används. Huset vrids runt tröskeln, tornborgen runt sitt placeringsankare och bron runt det första landfästet. Fyra riktningar med 90° mellanrum stöds. Valvbrons andra landfäste ligger 64 byggceller bort.
+- Sätt `floor` till vald grundhöjd för styva konstruktioner. `FOLLOW` låter en kolumn följa terrängen. Håll `bottom ≤ eave ≤ top` med positiv tjocklek. Ett mellanrum under ett valv behöver en uttrycklig underkant.
+- Ge objektet en tydlig silhuett först. I Borgfors visar ljus kalksten och skiffer borgen, tegel och trä binder samman byhusen och tunnornas mörka band skiljer dem från lådorna. Bedöm också objektet med solljus avstängt.
+- Använd materialpaletten och dess gemensamma atlas. Atlasen har 5 × 8 platser om 256 × 256 pixlar med 8 pixlars marginal på varje sida. Prova texturens kantsöm, upprepning och detaljläsbarhet i flera zoomlägen. [Materialkod](src/materials.rs)
+
+## Lägg till en inbyggd förlaga
+
+1. Beskriv namn, kategori, fotavtryck och pivot i `presets.rs`. Namn och kategori används av sökningen i biblioteket. Bygg formen i samma lokala koordinatsystem för alla riktningar.
+2. Använd `building::design` och objektets markkontroll för förhandsvisning och placering. Prova torr mark, otillåten kollision och en lutande tomt. För broar ska båda landfästena kunna bäras av land.
+3. Prova markering, flytt, rotation och återställning av marken under objektet. Testa vid vatten och längs en väg. Öppna ett sparat projekt och kontrollera identitet och material.
+4. Lägg till versionsvillkor när äldre program saknar den nya representationen. Ta en referensbild med editorns PNG-export från en värld där förlagan kan väljas igen.
+
+## Ursprung
+
+Tornborg och valvbro är egenskrivna procedurmodeller. Borgfors använder procedurterräng samt material och former som redan finns i programmet. Referenspaketets konceptbilder används för färg, komposition och läsbarhet. De tidigare egna texturarken beskrivs i README. Spara upphov, tillåtna användningsområden och licens för framtida externa tillgångar innan de förs in i biblioteket. Licensvillkor för publicering av Bellaria och äldre projektgrafik är fortfarande en öppen punkt i projektet. [Materialöversikt](README.md) · [Utvecklingsplan](ROADMAP.md)

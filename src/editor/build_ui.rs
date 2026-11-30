@@ -80,11 +80,32 @@ impl Editor {
             egui::ComboBox::from_label("Förlaga")
                 .selected_text(s.preset.label())
                 .show_ui(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.asset_search)
+                            .hint_text("Sök namn eller kategori")
+                            .desired_width(168.),
+                    );
+                    let query = self.asset_search.trim().to_lowercase();
+                    let mut found = false;
                     for (category, presets) in crate::presets::Preset::GROUPS {
+                        let mut matches = presets
+                            .iter()
+                            .filter(|p| {
+                                category.to_lowercase().contains(&query)
+                                    || p.label().to_lowercase().contains(&query)
+                            })
+                            .peekable();
+                        if matches.peek().is_none() {
+                            continue;
+                        }
+                        found = true;
                         ui.weak(category);
-                        for &preset in presets {
+                        for &preset in matches {
                             ui.selectable_value(&mut s.preset, preset, preset.label());
                         }
+                    }
+                    if !found {
+                        ui.weak("Inga förlagor matchar sökningen.");
                     }
                 });
         }
@@ -289,39 +310,38 @@ impl Editor {
             }
             return;
         }
-        ctx.input(|input| {
-            for e in &input.events {
-                let (pos, start, end) = match *e {
-                    Event::PointerMoved(pos) => (pos, false, false),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        ..
-                    } => (pos, pressed, !pressed),
-                    Event::PointerGone => {
-                        self.finish();
-                        continue;
-                    }
-                    _ => continue,
-                };
-                if r.contains(pos) {
-                    if start {
-                        self.finish();
-                        self.build_drag = Some(BuildDrag::default());
-                    }
-                    if self.build_drag.is_some() {
-                        let spot = self.snap_at(r, pos);
-                        self.build_dab(spot);
-                    }
-                } else if let Some(d) = &mut self.build_drag {
-                    d.last = None;
-                }
-                if end {
+        let events = ctx.input(|input| input.events.clone());
+        for event in events {
+            let (pos, start, end) = match event {
+                Event::PointerMoved(pos) => (pos, false, false),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    ..
+                } => (pos, pressed, !pressed),
+                Event::PointerGone => {
                     self.finish();
+                    continue;
                 }
+                _ => continue,
+            };
+            if r.contains(pos) && ctx.layer_id_at(pos) == Some(resp.layer_id) {
+                if start {
+                    self.finish();
+                    self.build_drag = Some(BuildDrag::default());
+                }
+                if self.build_drag.is_some() {
+                    let spot = self.snap_at(r, pos);
+                    self.build_dab(spot);
+                }
+            } else if let Some(d) = &mut self.build_drag {
+                d.last = None;
             }
-        });
+            if end {
+                self.finish();
+            }
+        }
     }
     pub(super) fn build_zoom(&mut self, r: Rect, pos: Pos2) {
         let (hit, _) = self.camera.pick(r, pos, &self.world);
@@ -417,8 +437,11 @@ impl Editor {
                 }
             });
             ui.horizontal(|ui| {
-                for (label, scene) in [("Byggexempel", Scene::Village), ("Kusthamn", Scene::Harbor)]
-                {
+                for (label, scene) in [
+                    ("Byggexempel", Scene::Village),
+                    ("Kusthamn", Scene::Harbor),
+                    ("Borgfors", Scene::Borgfors),
+                ] {
                     if ui.button(label).clicked() {
                         choice = Some(true);
                         example = Some(scene);

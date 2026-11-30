@@ -57,12 +57,23 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     } else {
         (if c.land() { c.height as f32 } else { 0. }, c.rgb)
     };
-    let kind = bank.as_ref().map(|b| b.terrain).or_else(|| {
-        w.base
-            .imported
-            .as_ref()
-            .and_then(|m| m.at(px.floor() as i32, py.floor() as i32))
-    });
+    let paint = c
+        .biome
+        .filter(|_| !c.lake && bank.as_ref().is_none_or(|b| b.distance > 0.));
+    let kind = paint
+        .or_else(|| bank.as_ref().map(|b| b.terrain))
+        .or_else(|| {
+            (c.lake
+                && w.painted_water > 0
+                && !w.base.level.get(px.floor() as i32, py.floor() as i32).lake)
+                .then_some(crate::import::Terrain::Lake)
+        })
+        .or_else(|| {
+            w.base
+                .imported
+                .as_ref()
+                .and_then(|m| m.at(px.floor() as i32, py.floor() as i32))
+        });
     let polar_sea = w.base.polar
         && !c.land()
         && px >= 0.
@@ -90,12 +101,29 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
         if !c.land() || c.lake {
             return None;
         }
+        if matches!(
+            paint,
+            Some(
+                crate::import::Terrain::Forest
+                    | crate::import::Terrain::Taiga
+                    | crate::import::Terrain::Jungle
+            )
+        ) {
+            let (gx, gy) = (px.floor() as i32, py.floor() as i32);
+            let clearing = 10 + building::noise(gx.div_euclid(4), gy.div_euclid(4)) % 33;
+            if building::noise(gx, gy) % 100 < clearing {
+                return None;
+            }
+        }
         crate::import::vegetation(kind?, px, py, step)
     });
     let over_water = !c.land() && object.is_some();
     Sample {
-        ice: w.base.polar && c.land() && (py < 80. || py > w.base.level.h as f32 - 80.),
-        kind: if bank.is_some() {
+        ice: w.base.polar
+            && paint.is_none()
+            && c.land()
+            && (py < 80. || py > w.base.level.h as f32 - 80.),
+        kind: if paint.is_some() || bank.is_some() {
             kind
         } else if polar_sea {
             Some(crate::import::Terrain::Sea)
@@ -325,8 +353,9 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
 }
 pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
     let l = lod(cam);
-    let ground = !w.base.is_bellaria() && l <= 3;
-    if l > 6 || (!ground && w.build.cells().is_empty()) {
+    let base_ground = !w.base.is_bellaria() && l <= 3;
+    let painted_ground = l <= 3 && w.painted_cells > 0;
+    if l > 6 || (!base_ground && !painted_ground && w.build.cells().is_empty()) {
         return Mesh::default();
     }
     let d = pitch(l);
@@ -339,6 +368,8 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
         for x in (lo.x / d).floor().max(0.) as i32
             ..(hi.x / d).ceil().min(w.base.level.w as f32 / d) as i32
         {
+            let ground = base_ground
+                || (painted_ground && w.cell(x >> (4 - l), y >> (4 - l)).biome.is_some());
             let surface = ground.then(|| sample(w, l, x, y));
             let object = surface.map_or_else(|| w.build.get(l, (x, y)), |s| s.object);
             if object.is_none() && !ground {
@@ -692,6 +723,17 @@ impl Prism<'_> {
                     band(sill, window, Material::AmberGlass, 1.1);
                 }
                 band(window, eave, Material::Timber, 1.);
+            } else if detailed
+                && c.side == Material::Mortar
+                && c.cap == Material::Slate
+                && c.owner != 0
+            {
+                let at_h = |t: f32| foot + wh * t;
+                band(foot, at_h(0.38), Material::Limestone, 1.);
+                band(at_h(0.38), at_h(0.55), Material::Slate, 0.53);
+                band(at_h(0.55), at_h(0.76), Material::Limestone, 1.);
+                band(at_h(0.76), at_h(0.89), Material::Slate, 0.56);
+                band(at_h(0.89), eave, Material::Limestone, 1.);
             } else if detailed && c.side == Material::BarrelStave && c.owner != 0 {
                 let at_h = |t: f32| foot + wh * t;
                 band(foot, at_h(0.15), c.side, 0.90);
@@ -816,6 +858,7 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
     let step = pitch(level);
     let b = bounds(cam, rect, 0., CEILING);
     let (width, height) = (w.base.level.w as i32, w.base.level.h as i32);
+    let mut painted_canopy = false;
     // First reject whole terrain cells vertically, before expanding them into microvoxels.
     let b = if level < 4 {
         let mut visible = Rect::NOTHING;
@@ -824,6 +867,15 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
             for x in (b.left().floor() as i32 - 1).max(0)..(b.right().ceil() as i32 + 1).min(width)
             {
                 let c = w.cell(x, y);
+                let grove = matches!(
+                    c.biome,
+                    Some(
+                        crate::import::Terrain::Forest
+                            | crate::import::Terrain::Taiga
+                            | crate::import::Terrain::Jungle
+                    )
+                );
+                painted_canopy |= grove;
                 let built = have_build && w.build.get(4, (x, y)).is_some();
                 if !c.land() && w.base.imported.is_none() && !w.base.polar && !built {
                     continue;
@@ -843,7 +895,7 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                         y as f32,
                         if built {
                             CEILING
-                        } else if w.base.imported.is_some() {
+                        } else if w.base.imported.is_some() || grove {
                             hi as f32 + 5.
                         } else {
                             hi as f32
@@ -882,19 +934,20 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                 .any(|x| w.build.get(6, (x, y)).is_some())
         })
     };
-    let canopy = detailed
-        && w.base.imported.as_ref().is_some_and(|m| {
-            m.banks.is_some()
-                && m.present.iter().any(|t| {
-                    matches!(
-                        t,
-                        crate::import::Terrain::Forest
-                            | crate::import::Terrain::Jungle
-                            | crate::import::Terrain::Taiga
-                            | crate::import::Terrain::Tree
-                    )
-                })
-        });
+    let canopy = painted_canopy
+        || detailed
+            && w.base.imported.as_ref().is_some_and(|m| {
+                m.banks.is_some()
+                    && m.present.iter().any(|t| {
+                        matches!(
+                            t,
+                            crate::import::Terrain::Forest
+                                | crate::import::Terrain::Jungle
+                                | crate::import::Terrain::Taiga
+                                | crate::import::Terrain::Tree
+                        )
+                    })
+            });
     let canopy_reach = (1.5 / step).ceil() as i32;
     let halo = if cast {
         33
@@ -927,6 +980,19 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                 || o.x + ey.x > rect.right()
                 || o.y + ex.y + ey.y < rect.top()
             {
+                continue;
+            }
+            // A smoothed roof corner can borrow height from an adjacent column on the same floor.
+            // Ground tufts also extend a little above a bare cell.
+            let ceiling = s.object.map_or(s.z + 0.25, |c| {
+                let top = if pitched(c, level) {
+                    f32::from(c.floor + 255) / 16.
+                } else {
+                    c.heights(s.z)[2]
+                };
+                s.z.max(top)
+            });
+            if o.y - ceiling * rise > rect.bottom() {
                 continue;
             }
             let neighbors = [
@@ -1003,8 +1069,13 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                 );
             }
             if let Some(c) = s.object {
-                let profile = pitched(c, level)
-                    .then(|| roof_profile(c, x, y, |i, j| w.build.get(level, (i, j))));
+                let profile = pitched(c, level).then(|| {
+                    roof_profile(c, x, y, |i, j| {
+                        let index =
+                            idx as isize + (j - y) as isize * stride as isize + (i - x) as isize;
+                        samples[index as usize].object
+                    })
+                });
                 prism.object(s, neighbors, c, (x, y), shadow(c.heights(s.z)[2]), profile);
             } else if ground_skin == Surface::Meadow && level == 0 {
                 let seed = building::noise(x, y);

@@ -37,7 +37,15 @@ impl Detail {
             );
         }
     }
-    pub fn paint(&mut self, p: &Painter, r: Rect, cam: Camera, world: &World, grid: bool) {
+    pub fn paint(
+        &mut self,
+        p: &Painter,
+        r: Rect,
+        cam: Camera,
+        world: &World,
+        grid: bool,
+        decode_budget: usize,
+    ) {
         // Bound the number of resident textures on large displays as well.
         if cam.scale < 2. || r.area() / (128. * cam.scale).powi(2) > 56. {
             return;
@@ -54,7 +62,7 @@ impl Detail {
             let key = (x, y);
             wanted.push(key);
             if let std::collections::hash_map::Entry::Vacant(e) = self.tiles.entry(key) {
-                if decoded >= 2 {
+                if decoded >= decode_budget {
                     p.ctx().request_repaint();
                     continue;
                 }

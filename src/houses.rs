@@ -98,9 +98,15 @@ impl House {
             .any(|p| w.build.get(0, p).is_some_and(|c| c.owner == self.id))
     }
     pub(crate) fn ground_floor(&self, w: &World) -> u16 {
-        if self.preset == Some(crate::presets::Preset::Pier) {
+        if self.preset.is_some_and(|p| p.spans_water()) {
             let (x, y) = building::center(self.center());
-            return (w.surface(x, y).0 * 16.).round() as u16;
+            let mut floor = w.surface(x, y).0;
+            if self.preset == Some(crate::presets::Preset::ArchBridge) {
+                let (x, y) =
+                    building::center(offset(self.center(), 0, self.half_depth(), self.turn));
+                floor = floor.max(w.surface(x, y).0);
+            }
+            return (floor * 16.).round() as u16;
         }
         let end = self.half_width() - 1;
         let depth = self.preset.map_or(5, |p| p.extent().1 - 1);
@@ -120,16 +126,21 @@ impl House {
         .unwrap()
     }
     pub(crate) fn check_ground(&self, w: &World) -> Result<(), &'static str> {
-        if self.preset == Some(crate::presets::Preset::Pier) {
+        if self.preset.is_some_and(|p| p.spans_water()) {
             let (width, height) = (w.base.level.w as i32 * SUB, w.base.level.h as i32 * SUB);
             if !building::dry(w, self.center()) {
-                return Err("Fäst bryggan på stranden och rikta den ut över vattnet.");
+                return Err("Fäst objektet på stranden och rikta det ut över vattnet.");
+            }
+            if self.preset == Some(crate::presets::Preset::ArchBridge)
+                && !building::dry(w, offset(self.center(), 0, self.half_depth(), self.turn))
+            {
+                return Err("Brons andra landfäste behöver nå torr mark.");
             }
             if self
                 .cells()
                 .any(|(x, y)| x < 0 || y < 0 || x >= width || y >= height)
             {
-                return Err("Bryggan måste rymmas på kartan.");
+                return Err("Hela objektet måste rymmas på kartan.");
             }
         } else if self.cells().any(|p| !building::dry(w, p)) {
             return Err("Hela objektet behöver ligga på torr mark.");

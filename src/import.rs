@@ -34,6 +34,9 @@ pub enum Terrain {
 }
 use Terrain::*;
 impl Terrain {
+    pub const PALETTE: [Self; 10] = [
+        Plain, Forest, Taiga, Jungle, Crops, Desert, Soil, Granite, Basalt, Sandstone,
+    ];
     pub const LEGEND: [Self; 22] = [
         Sea, Lake, River, Beach, Plain, Hill, Mountain, Tree, Forest, Taiga, Jungle, Crops, Desert,
         Soil, Granite, Basalt, Sandstone, IronOre, CopperOre, Coal, Lava, Fire,
@@ -720,6 +723,7 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
             }
             Cell {
                 rgb,
+                biome: None,
                 height: height.round() as u8,
                 coverage: if kind == Sea { 0 } else { 255 },
                 lake: kind.wet() && kind != Sea,

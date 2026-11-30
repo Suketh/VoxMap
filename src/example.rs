@@ -9,20 +9,178 @@ use eframe::egui::{pos2, vec2, Pos2, Rect};
 pub enum Scene {
     Village,
     Harbor,
+    Borgfors,
 }
 impl Scene {
     pub fn build(self) -> (World, Camera) {
         match self {
             Self::Village => village(),
             Self::Harbor => harbor(),
+            Self::Borgfors => borgfors(),
         }
     }
     pub fn title(self) -> &'static str {
         match self {
             Self::Village => "Lindeby · byggexempel",
             Self::Harbor => "Kusthamn",
+            Self::Borgfors => "Borgfors",
         }
     }
+}
+
+// A regional composition authored entirely through public terrain, stamp and camera operations.
+fn borgfors() -> (World, Camera) {
+    use crate::{
+        import::Terrain,
+        presets::Preset,
+        sculpt::{Brush as LandBrush, Mode, Operation},
+        view::Bookmark,
+        world::Stroke,
+    };
+    let mut world = World::new(Base::generated(84219));
+    let (x, y) = (512., 384.);
+    let floor = world.cell(x as i32, y as i32).height;
+    let mut dab = |dx, dy, radius, hardness, op| {
+        let brush = LandBrush {
+            radius,
+            hardness,
+            target: floor,
+            strength: 13,
+            ..Default::default()
+        };
+        world.dab(&mut Stroke::default(), [x + dx, y + dy], brush, op);
+    };
+    dab(0., 0., 18., 0.78, Operation::Shape(Mode::Flatten));
+    for (dx, dy, r, edge, kind) in [
+        (0., 0., 21., 0.9, Terrain::Forest),
+        (-8., -7., 7., 0.48, Terrain::Taiga),
+        (8., -5., 5., 0.45, Terrain::Taiga),
+        (-3.2, -3.8, 3.2, 0.75, Terrain::Plain),
+        (1., 5.3, 6.1, 0.78, Terrain::Plain),
+        (4.7, 6.5, 2.6, 0.8, Terrain::Crops),
+        (-7., -9., 4.8, 0.3, Terrain::Granite),
+    ] {
+        dab(dx, dy, r, edge, Operation::Biome(Some(kind)));
+    }
+    for (dx, dy, r) in [(-7., -10., 6.), (-10., -7., 4.), (-4., -11., 3.8)] {
+        dab(dx, dy, r, 0., Operation::Shape(Mode::Raise));
+    }
+    let mut river = Stroke::default();
+    let water = LandBrush {
+        radius: 1.28,
+        ..Default::default()
+    };
+    world.dab(&mut river, [x, y + 1.5], water, Operation::Lake);
+    for n in -72..=72 {
+        let dx = n as f32 * 0.3;
+        world.dab(
+            &mut river,
+            [x + dx, y + 1.5 + (dx / 5.8).sin() * 1.3],
+            water,
+            Operation::Lake,
+        );
+    }
+    world.flush();
+    let origin = (x as i32 * building::SUB, y as i32 * building::SUB);
+    let at = |a: i32, b: i32| (origin.0 + a, origin.1 + b);
+    let road = Settings {
+        brush: Brush::Road,
+        width: 5,
+        ..Default::default()
+    };
+    for line in [
+        &[(0, -10), (-5, -30), (-32, -40), (-49, -42)][..],
+        &[(0, 54), (2, 75), (21, 91), (50, 91), (88, 102)][..],
+        &[(2, 75), (-22, 82), (-58, 93), (-91, 89)][..],
+    ] {
+        for pair in line.windows(2) {
+            let (ax, ay) = pair[0];
+            let (bx, by) = pair[1];
+            let p = at(bx, by);
+            let plan =
+                building::design(&world, &road, p, Some(at(ax, ay))).expect("Borgfors bygata");
+            world.place_stamp(&road, p, plan, None);
+        }
+    }
+    let mut place = |settings: Settings, dx, dy| {
+        let p = at(dx, dy);
+        let plan = building::design(&world, &settings, p, None)
+            .unwrap_or_else(|e| panic!("Borgfors ({dx}, {dy}): {e}"));
+        world.place_stamp(&settings, p, plan, None);
+    };
+    for (preset, dx, dy, turn) in [
+        (Preset::Keep, -49, -62, 0),
+        (Preset::ArchBridge, 0, -10, 0),
+        (Preset::Boathouse, 48, 76, 0),
+        (Preset::Cairn, -14, -33, 1),
+        (Preset::Barrels, 29, 77, 0),
+        (Preset::Crates, 15, 74, 1),
+    ] {
+        place(
+            Settings {
+                brush: Brush::Library,
+                preset,
+                turn,
+                ..Default::default()
+            },
+            dx,
+            dy,
+        );
+    }
+    for (dx, dy, turn, slate) in [
+        (-27, 68, 0, false),
+        (-55, 78, 0, true),
+        (-30, 100, 2, false),
+        (22, 108, 2, true),
+        (65, 108, 2, false),
+    ] {
+        place(
+            Settings {
+                brush: Brush::House,
+                turn,
+                slate,
+                ..Default::default()
+            },
+            dx,
+            dy,
+        );
+    }
+    place(
+        Settings {
+            brush: Brush::MarketStall,
+            ..Default::default()
+        },
+        -7,
+        92,
+    );
+    world
+        .add_village(building::village_name(&world, at(14, 87), "Borgfors"))
+        .expect("Byn vid bron");
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
+    for (name, dx, dy, scale) in [
+        ("Floddalen", -1.1, -0.6, 38.),
+        ("Bron och byn", 0.5, 4.2, 86.),
+        ("Skogsbrynet", 7.5, 0.7, 100.),
+    ] {
+        let focus = pos2(x + dx, y + dy);
+        let mut camera = Camera {
+            center: [focus.x, focus.y],
+            scale,
+            voxel: true,
+        };
+        camera.pin(
+            rect,
+            rect.center(),
+            focus,
+            world.surface(focus.x, focus.y).0 + 0.6,
+        );
+        world.bookmarks.push(Bookmark {
+            name: name.into(),
+            camera,
+        });
+    }
+    let camera = world.bookmarks[0].camera;
+    (world, camera)
 }
 
 fn harbor() -> (World, Camera) {

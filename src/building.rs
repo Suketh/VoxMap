@@ -346,7 +346,7 @@ pub(crate) fn offset(p: Spot, x: i32, y: i32, turn: i32) -> Spot {
     (p.0 + a, p.1 + b)
 }
 pub(crate) fn dry(w: &World, p: Spot) -> bool {
-    if w.base.polar {
+    if w.base.polar || w.painted_water > 0 {
         let (x, y) = center(p);
         if let Some(bank) = w.bank(x, y) {
             return bank.distance > 0.;
@@ -710,7 +710,7 @@ pub fn design(
                     && w.build
                         .get(0, q)
                         .and_then(|c| w.houses.get(&c.owner))
-                        .is_some_and(|h| h.preset == Some(crate::presets::Preset::Pier)))
+                        .is_some_and(|h| h.preset.is_some_and(|p| p.spans_water())))
         })
     {
         return Err("Hela placeringen behöver ligga på torr mark.");

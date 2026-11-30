@@ -12,17 +12,25 @@ pub enum Preset {
     Barrels,
     Crates,
     Pier,
+    Keep,
+    ArchBridge,
 }
 
 impl Preset {
     pub fn is_building(self) -> bool {
-        matches!(self, Self::Beacon | Self::Boathouse)
+        matches!(self, Self::Beacon | Self::Boathouse | Self::Keep)
+    }
+    pub fn spans_water(self) -> bool {
+        matches!(self, Self::Pier | Self::ArchBridge)
     }
     pub const GROUPS: [(&'static str, &'static [Self]); 4] = [
-        ("Byggnader", &[Self::Beacon, Self::Boathouse]),
+        ("Byggnader", &[Self::Beacon, Self::Boathouse, Self::Keep]),
         ("Träd och buskar", &[Self::SilverBirch, Self::WindJuniper]),
         ("Sten", &[Self::Boulder, Self::Cairn]),
-        ("Hamn", &[Self::Barrels, Self::Crates, Self::Pier]),
+        (
+            "Hamn och broar",
+            &[Self::Barrels, Self::Crates, Self::Pier, Self::ArchBridge],
+        ),
     ];
 
     pub fn label(self) -> &'static str {
@@ -36,6 +44,8 @@ impl Preset {
             Self::Barrels => "Tunngrupp",
             Self::Crates => "Lastlådor",
             Self::Pier => "Träbrygga",
+            Self::Keep => "Tornborg",
+            Self::ArchBridge => "Valvbro",
         }
     }
     pub fn extent(self) -> Spot {
@@ -49,6 +59,8 @@ impl Preset {
             Self::Barrels => (5, 4),
             Self::Crates => (5, 4),
             Self::Pier => (4, 17),
+            Self::Keep => (17, 13),
+            Self::ArchBridge => (5, 64),
         }
     }
     pub fn stamp(self, plan: &mut Plan, at: Spot, turn: i32, floor: u16) {
@@ -74,7 +86,7 @@ impl Preset {
     }
     pub fn depth_range(self) -> std::ops::RangeInclusive<i32> {
         let depth = self.extent().1;
-        if self == Self::Pier {
+        if self.spans_water() {
             -2..=depth
         } else {
             -depth..=depth
@@ -86,6 +98,67 @@ impl Preset {
         let (a, b) = (x.abs(), y.abs());
         let radius = (x as f32).hypot(y as f32);
         let cell = match self {
+            Self::Keep => {
+                let (tx, ty) = ((a - 13) as f32, (b - 9) as f32);
+                let tower = tx.hypot(ty);
+                if tower <= 4.1 {
+                    let eave = if y < 0 { 68 } else { 57 };
+                    (
+                        0,
+                        eave,
+                        eave + 9 + ((4.1 - tower) * 6.) as u8,
+                        if tower > 2.8 && (tx == 0. || ty == 0.) {
+                            Mortar
+                        } else {
+                            Limestone
+                        },
+                        Slate,
+                    )
+                } else if a <= 6 && b <= 6 && y <= 3 {
+                    let roof = 95 + (6 - a) as u8 * 4;
+                    (
+                        0,
+                        84,
+                        roof,
+                        if a == 6 && y.rem_euclid(5) == 0 {
+                            DockPlank
+                        } else {
+                            Limestone
+                        },
+                        Tile,
+                    )
+                } else if a <= 14 && b <= 10 && (a >= 12 || b >= 8) {
+                    if y > 0 && a < 3 {
+                        return None;
+                    }
+                    let merlon = (if a >= 12 { y } else { x }).rem_euclid(5) < 3;
+                    (0, 31, if merlon { 39 } else { 33 }, Limestone, Granite)
+                } else {
+                    return None;
+                }
+            }
+            Self::ArchBridge => {
+                let along = y.clamp(0, 64) as f32 / 64.;
+                let arch = (1. - (2. * along - 1.).powi(2)).max(0.);
+                let deck = 4 + (arch * 14.).round() as u8;
+                let bottom = if (5..60).contains(&y) {
+                    (arch * 11.).round() as u8
+                } else {
+                    0
+                };
+                let rail = if a == 5 {
+                    6 + u8::from(y.rem_euclid(12) == 0) * 3
+                } else {
+                    0
+                };
+                (
+                    bottom,
+                    deck - 1,
+                    deck + rail,
+                    Limestone,
+                    if a == 5 { Granite } else { Gravel },
+                )
+            }
             Self::Pier => {
                 if a > 3 && y < 11 {
                     return None;

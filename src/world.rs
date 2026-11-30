@@ -7,6 +7,7 @@ pub const OCEAN: [u8; 3] = [25, 47, 58];
 
 #[derive(Clone, Copy, Default)]
 pub struct Cell {
+    pub biome: Option<crate::import::Terrain>,
     pub rgb: [u8; 3],
     pub height: u8,
     pub coverage: u8,
@@ -76,6 +77,7 @@ impl Level {
             height: (elev / weight) as u8,
             coverage: (weight / 4) as u8,
             lake: wet * 2 > weight,
+            biome: None,
         }
     }
 }
@@ -84,6 +86,17 @@ impl Level {
 pub struct Edit {
     pub height: u8,
     pub lake: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biome: Option<crate::import::Terrain>,
+}
+impl From<Cell> for Edit {
+    fn from(cell: Cell) -> Self {
+        Self {
+            height: cell.height,
+            lake: cell.lake,
+            biome: cell.biome,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +192,7 @@ impl Base {
                     let frost = ((ice_edge - edge) / 30.).min(1.)
                         * (0.38 + 0.62 * noise(px, py, 38., 0x5c09));
                     Cell {
+                        biome: None,
                         rgb: [
                             (144. + 94. * frost) as u8,
                             (196. + 46. * frost) as u8,
@@ -227,6 +241,7 @@ impl Base {
                         .get_or_insert(Area::point(x, y))
                         .include(Area::point(x, y));
                     Cell {
+                        biome: None,
                         rgb,
                         height: elev,
                         coverage: 255,
@@ -280,6 +295,7 @@ impl Base {
             };
             let c = Cell {
                 rgb: [r, g, b],
+                biome: None,
                 height,
                 coverage: a,
                 lake: water,
@@ -326,11 +342,12 @@ impl Base {
 
 #[derive(Default)]
 pub struct Stroke {
-    lake_level: Option<u8>,
-    original: HashMap<usize, Option<Edit>>,
+    pub(crate) lake_level: Option<u8>,
+    pub(crate) original: HashMap<usize, Option<Edit>>,
 }
 
 pub enum Command {
+    Bookmark(usize, crate::view::Bookmark, bool),
     Houses(
         crate::building::Changes,
         Vec<crate::houses::House>,
@@ -342,12 +359,15 @@ pub enum Command {
     Village(Village),
 }
 pub struct World {
+    pub bookmarks: Vec<crate::view::Bookmark>,
     pub houses: BTreeMap<u32, crate::houses::House>,
     pub build: crate::building::Construction,
     pub base: Arc<Base>,
     pub levels: Vec<Level>,
     pub edits: BTreeMap<usize, Edit>,
     pub villages: Vec<Village>,
+    pub(crate) painted_cells: usize,
+    pub(crate) painted_water: usize,
     dirty: Option<Area>,
 }
 impl World {
@@ -363,16 +383,24 @@ impl World {
         }
         Self {
             houses: BTreeMap::new(),
+            bookmarks: vec![],
             build: Default::default(),
             base,
             levels,
             edits: BTreeMap::new(),
             villages: vec![],
+            painted_cells: 0,
+            painted_water: 0,
             dirty: None,
         }
     }
     pub fn cell(&self, x: i32, y: i32) -> Cell {
         self.levels[0].get(x, y)
+    }
+    pub(crate) fn changed_relief(&self, i: usize) -> bool {
+        let original = self.base.level.cells[i];
+        let current = self.levels[0].cells[i];
+        original.height != current.height || original.lake != current.lake
     }
     pub fn surface(&self, x: f32, y: f32) -> (f32, [u8; 3]) {
         if let Some(bank) = self.bank(x, y) {
@@ -381,6 +409,11 @@ impl World {
         self.interior_surface(x, y)
     }
     pub fn bank(&self, x: f32, y: f32) -> Option<crate::landscape::Bank> {
+        if self.painted_water > 0 {
+            if let Some(bank) = crate::landscape::painted_bank(self, x, y) {
+                return Some(bank);
+            }
+        }
         if self.base.polar {
             return crate::landscape::sandy_shore(self, x, y);
         }
@@ -423,6 +456,8 @@ impl World {
 
     pub fn set(&mut self, i: usize, change: Option<Edit>) {
         let base = self.base.level.cells[i];
+        self.painted_cells -= usize::from(self.levels[0].cells[i].biome.is_some());
+        self.painted_water -= usize::from(self.levels[0].cells[i].lake && !base.lake);
         let c = match change {
             None => {
                 self.edits.remove(&i);
@@ -433,11 +468,15 @@ impl World {
                 Cell {
                     height: e.height,
                     lake: e.lake,
+                    biome: e.biome,
+                    rgb: e.biome.map_or(base.rgb, |kind| kind.color()),
                     ..base
                 }
             }
         };
         self.levels[0].cells[i] = c;
+        self.painted_cells += usize::from(c.biome.is_some());
+        self.painted_water += usize::from(c.lake && !base.lake);
         let w = self.base.level.w;
         let area = Area::point(i % w, i / w);
         self.dirty.get_or_insert(area).include(area);
@@ -496,10 +535,11 @@ impl World {
                         + (dx.abs() + dy.abs()) * 0.08)
                         .clamp(0., 0.95);
                     let snow = ((edit.height as f32 - 55.) / 28.).clamp(0., 1.);
+                    let albedo = edit.biome.map_or(base.rgb, |kind| kind.color());
                     std::array::from_fn(|i| {
                         let stone =
                             [156., 141., 116.][i] * (1. - snow) + [232., 236., 230.][i] * snow;
-                        ((1. - rock) * base.rgb[i] as f32 + rock * stone) * light + grain
+                        ((1. - rock) * albedo[i] as f32 + rock * stone) * light + grain
                     })
                 };
                 self.levels[0].cells[idx].rgb = rgb.map(|v| v as u8);
@@ -520,79 +560,6 @@ impl World {
         Some(area)
     }
 
-    pub fn dab(
-        &mut self,
-        stroke: &mut Stroke,
-        center: [f32; 2],
-        radius: f32,
-        mountain: bool,
-        strength: u8,
-    ) {
-        let [cx, cy] = center;
-        let level = &self.base.level;
-        let (w, h) = (level.w, level.h);
-        if !mountain && stroke.lake_level.is_none() {
-            let c = self.cell(cx.floor() as i32, cy.floor() as i32);
-            if c.land() {
-                stroke.lake_level = Some(if c.lake {
-                    c.height
-                } else {
-                    c.height.saturating_sub(2).max(1)
-                });
-            }
-        }
-        for y in
-            ((cy - radius).floor() as i32).max(0)..=((cy + radius).floor() as i32).min(h as i32 - 1)
-        {
-            for x in ((cx - radius).floor() as i32).max(0)
-                ..=((cx + radius).floor() as i32).min(w as i32 - 1)
-            {
-                let d =
-                    ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt() / radius;
-                let i = y as usize * w + x as usize;
-                let base = self.base.level.cells[i];
-                if d > 1. || !base.land() {
-                    continue;
-                }
-                if !mountain
-                    && self
-                        .villages
-                        .iter()
-                        .any(|v| v.x == x as u32 && v.y == y as u32)
-                {
-                    continue;
-                }
-                let current = self.edits.get(&i).copied();
-                let initial = stroke.original.get(&i).copied().unwrap_or(current);
-                let bottom = initial.map_or(base.height, |e| e.height);
-                let edit = if mountain {
-                    let amount = (strength as f32 * (1. - d * d)).round() as u8;
-                    let height = bottom.saturating_add(amount).min(MAX_HEIGHT);
-                    if height <= self.levels[0].cells[i].height {
-                        continue;
-                    }
-                    Edit {
-                        height,
-                        lake: false,
-                    }
-                } else {
-                    Edit {
-                        height: *stroke
-                            .lake_level
-                            .get_or_insert(bottom.saturating_sub(2).max(1)),
-                        lake: true,
-                    }
-                };
-                if current == Some(edit)
-                    || (current.is_none() && edit.height == base.height && edit.lake == base.lake)
-                {
-                    continue;
-                }
-                stroke.original.entry(i).or_insert(current);
-                self.set(i, Some(edit));
-            }
-        }
-    }
     pub fn finish(&self, stroke: Stroke) -> Option<Command> {
         if stroke.original.is_empty() {
             return None;
@@ -618,6 +585,13 @@ impl World {
     }
     pub fn replay(&mut self, cmd: &Command, forward: bool) {
         match cmd {
+            Command::Bookmark(i, entry, insert) => {
+                if *insert == forward {
+                    self.bookmarks.insert(*i, entry.clone());
+                } else {
+                    self.bookmarks.remove(*i);
+                }
+            }
             Command::Build(changes, marker) | Command::Houses(changes, _, _, marker) => {
                 if let Command::Houses(_, before, after, _) = cmd {
                     let (remove, insert) = if forward {

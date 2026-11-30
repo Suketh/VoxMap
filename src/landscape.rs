@@ -148,6 +148,82 @@ pub struct Bank {
     pub distance: f32,
 }
 
+// A hand-painted channel has one water level per stroke. Resolve its banks between cell centres.
+pub fn painted_bank(w: &World, x: f32, y: f32) -> Option<Bank> {
+    let level = &w.levels[0];
+    if x < 0.5 || y < 0.5 || x >= level.w as f32 - 0.5 || y >= level.h as f32 - 0.5 {
+        return None;
+    }
+    let (xx, yy) = (x - 0.5, y - 0.5);
+    let i = yy.floor() as usize * level.w + xx.floor() as usize;
+    let indices = [i, i + 1, i + level.w, i + level.w + 1];
+    let cells = indices.map(|n| level.cells[n]);
+    if cells.iter().all(|c| !c.lake)
+        || cells.iter().any(|c| !c.land())
+        || !indices
+            .iter()
+            .any(|&n| level.cells[n].lake && !w.base.level.cells[n].lake)
+    {
+        return None;
+    }
+    let (u, v) = (xx.fract(), yy.fract());
+    let weights = [(1. - u) * (1. - v), u * (1. - v), (1. - u) * v, u * v];
+    let mut dry = 0.;
+    let mut bank_z = 0.;
+    let mut water_z = 0.;
+    let mut bank_rgb = [0.; 3];
+    let mut water_rgb = [0.; 3];
+    for (c, t) in cells.into_iter().zip(weights) {
+        let (z, rgb) = if c.lake {
+            (&mut water_z, &mut water_rgb)
+        } else {
+            dry += t;
+            (&mut bank_z, &mut bank_rgb)
+        };
+        *z += f32::from(c.height) * t;
+        for (out, ch) in rgb.iter_mut().zip(c.rgb) {
+            *out += f32::from(ch) * t;
+        }
+    }
+    if dry < 0.001 {
+        return Some(Bank {
+            height: f32::from(w.cell(x.floor() as i32, y.floor() as i32).height),
+            rgb: water_rgb.map(|ch| (ch / (1. - dry)).round() as u8),
+            terrain: Lake,
+            distance: -1.,
+        });
+    }
+    if dry >= 0.999 {
+        return None;
+    }
+    let water = water_z / (1. - dry);
+    let distance = dry - 0.5;
+    let (height, rgb, terrain) = if distance > 0. {
+        let t = ease(2. * distance);
+        (
+            water + (bank_z / dry - water) * t,
+            blend([143, 142, 108], bank_rgb.map(|v| (v / dry) as u8), t),
+            Soil,
+        )
+    } else {
+        (
+            water,
+            blend(
+                water_rgb.map(|v| (v / (1. - dry)) as u8),
+                [134, 172, 156],
+                ease(dry * 2.),
+            ),
+            Lake,
+        )
+    };
+    Some(Bank {
+        height,
+        rgb,
+        terrain,
+        distance,
+    })
+}
+
 // Resolve the generated sandy shore at voxel scale using the neighbouring terrain cells.
 pub fn sandy_shore(world: &World, x: f32, y: f32) -> Option<Bank> {
     let level = &world.levels[0];
@@ -171,7 +247,7 @@ pub fn sandy_shore(world: &World, x: f32, y: f32) -> Option<Bank> {
         (1, 1, u * v),
     ] {
         let i = (iy + dy) * level.w + ix + dx;
-        if !world.edits.is_empty() && world.edits.contains_key(&i) {
+        if !world.edits.is_empty() && world.changed_relief(i) {
             return None;
         }
         let cell = level.cells[i];
@@ -323,7 +399,7 @@ impl Banks {
             let px = (ix + ox).clamp(0, self.w as i32 - 1) as usize;
             let py = (iy + oy).clamp(0, self.h as i32 - 1) as usize;
             let i = py * self.w + px;
-            if !world.edits.is_empty() && world.edits.contains_key(&i) {
+            if !world.edits.is_empty() && world.changed_relief(i) {
                 return None;
             }
             d += self.signed[i] as f32 * wt / 8.;

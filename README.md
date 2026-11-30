@@ -4,6 +4,18 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 
 **[Hämta VoxMap 0.3.3 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/VoxMap.exe)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Hämta provbilden Biomön](https://github.com/Suketh/VoxMap/releases/download/v0.3.2/Biomon.png)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
 
+## Bygg en floddal i 0.5.0-dev
+
+Starta den lokala Windowsbyggnaden och välj **Ny värld → Borgfors**. Öppna **Vyer** och växla mellan **Floddalen**, **Bron och byn** och **Skogsbrynet**. Alla tre visar samma redigerbara plats på en kontinent med hav och två poler. Du kan också öppna [det sparade projektet](assets/Borgfors.voxmap).
+
+![VoxMaps egen PNG-export av Borgfors med tornborg, flod, valvbro och marknadsby](assets/Borgfors-floddalen.png)
+
+- **Forma mark** höjer, sänker, planar ut, jämnar till och terrasserar mark. **Måla biom** ändrar mark och vegetation lokalt, även på en importerad karta. **Sjö** kan dras som ett sammanhängande vattendrag.
+- Under **Bygg → Objektbibliotek** kan du söka efter namn eller kategori bland elva förlagor. Tornborgen och valvbron går att placera, flytta och vrida på egna kartor. **By** kan sätta ut enbart ortnamnet på ett samhälle du har byggt själv.
+- Med **Vyer → Exportera vy som PNG** får du ett utsnitt i världsvyns pixelstorlek. Här finns ytterligare två exporter från projektet. [Bron och byn](assets/Borgfors-byn.png) · [Skogsbrynet](assets/Borgfors-skogen.png)
+
+För att bygga scenen själv, följ [användarguiden](USER_GUIDE.md). För utveckling finns [arkitektur och projektformat](ARCHITECTURE.md), [riktlinjer för objekt och material](ASSET_GUIDELINES.md), [teknisk granskning och referensanalys](AUDIT.md), [prestandamätningar](PERFORMANCE.md), [utvecklingsplan](ROADMAP.md) och [ändringshistorik](CHANGELOG.md).
+
 ## Bygg en kusthamn i 0.4.1-dev
 
 Öppna **Ny värld → Kusthamn** för att utforska en redigerbar hamn med sjöbodar, en fyr och en brygga. Prova **Solljus** längst upp i voxelvyn för att växla mellan grundljuset och varmare högdagrar, svalare skuggor och en svag glöd. Effekten använder ett renderingspass på grafikkort som stöder GLSL 1.40 eller OpenGL ES 3.0.
@@ -115,7 +127,7 @@ Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efte
 
 En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
 
-Utvecklingsversionen öppnar formatversion 1–8. En kontinent med poler eller en karta med de nya objekten eller materialen sparas i version 8. Kartor där marknadsstånd är det senaste tillägget använder version 7. Använd **Spara som** om du vill behålla en kopia för en äldre editor.
+Utvecklingsversionen 0.5.0-dev öppnar formatversion 1–9. Lokal biommålning, namngivna vyer, tornborg och valvbro använder version 9. En kontinent med poler eller de äldre kustobjekten använder minst version 8. Kartor där marknadsstånd är det senaste tillägget använder version 7. **Spara som** bevarar den tidigare projektfilen.
 
 ## Bygga från källkod
 

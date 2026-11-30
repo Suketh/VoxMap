@@ -1,0 +1,26 @@
+# Ändringshistorik
+
+## 0.5.0-dev · Borgfors och terrängverkstaden
+
+Den första etappen går från en lokal terrängändring till en sparad spelplats och en bild att dela. Borgfors binder ihop borg, bro, by, vägar, åker och skog i ett projekt på 1024 × 768 terrängrutor. Det sparade exemplet innehåller 1 316 förändrade terrängrutor, 12 markerbara objekt och tre vyer.
+
+| Arbete i etappen | Berörda filer | Kontroll och utfall |
+| --- | --- | --- |
+| Fas 0, granskning | `AUDIT.md`, `ROADMAP.md` | 32 befintliga tester passerade på utgångsversionen. Systemen klassificerades och de tre schematiska illustrationerna samt båda tidigare bildreferenserna analyserades. |
+| Fas 1, grund | `src/world.rs`, `src/view.rs`, `src/project.rs`, `src/editor.rs`, `Cargo.toml`, `Cargo.lock` | Projektet sparar bokmärken och glesa lokala biomändringar. Version 9 avvisas när nytt innehåll märks om till äldre formatnummer. Gamla format kan fortfarande öppnas. |
+| Fas 2, redigering och bibliotek | `src/sculpt.rs`, `src/editor/terrain_ui.rs`, `src/editor/build_ui.rs`, `src/building.rs`, `src/houses.rs`, `src/presets.rs` | Fem höjdlägen, tio lokala biomer, sökbart bibliotek, flyttbar borg och valvbro. Bynamn kan placeras på egen bebyggelse. Tester följer penseldrag, skydd av vatten, flytt av objekt och återställning av vägar. |
+| Fas 3, miljö | `src/example.rs`, `src/ambient.rs`, `src/detail.rs`, `src/import.rs`, `src/landscape.rs`, `src/terrain.rs`, `assets/Borgfors.voxmap` | Målade stränder interpoleras mellan terrängrutor och skog får deterministiska gläntor. Samma terräng och förlagor bygger såväl exemplet som användarens karta. Test jämför den medföljande filen med ett nybyggt Borgfors. |
+| Fas 5, första bildexport | `src/editor/views_ui.rs`, `src/editor/visual_tests.rs`, `src/main.rs`, `assets/Borgfors-*.png` | Native Windows sparade, öppnade och exporterade projektet. En tidigare infångning tog med skalstocken. Regressionstestet jämför nu den vanliga vyn med världsexporten. |
+| Fas 6, mätning och dokumentation | `src/benchmarks.rs`, `src/tests.rs`, README samt arkitektur-, användar-, asset- och prestandaguider | Geometrin under kamerarörelse minskade med cirka 28 % i Kusthamn och 30 % i Lindeby. Kamerarörelse, minnesstickprov och hårdvara är dokumenterade. [Mätningar och kvarvarande mätluckor](PERFORMANCE.md) |
+
+De 36 automatiska regressionstesterna passerade i releaseprofil. CPU-provet och det grafiska exportprovet kördes separat och passerade båda. I Borgfors gav en separat OpenGL-spårning 16 ritanrop per redigeringsbild under kamerarörelsen och 3 per ren exportbild.
+
+Det största kvarvarande redigeringsproblemet är väntan vid ombyggnad av tät geometri i stor viewport. Fullständiga interiörer, lore, återställning efter krasch och separata spelarvyer återstår. Se [prioriterade etapper](ROADMAP.md) och [arkitekturbeslut](ARCHITECTURE.md).
+
+## 0.4.1-dev · Kustvärldar
+
+Nio kustförlagor, tio byggmaterial, valbart solljus, ön Kusthamn samt en fröbaserad kontinent med hav och två poler. Projektformat 8 infördes för polarvärldar och kustobjekt. [Arbetsprov och bild](README.md#bygg-en-kusthamn-i-041-dev)
+
+## 0.4.0-dev och 0.3.3
+
+Lindeby fick markerbara marknadsstånd och tygfärger i 0.4.0-dev. Version 0.3.3 förbättrade tolkningen av stränder och vatten i importerade kartor. [Tidigare exempel och utgåvor](README.md)

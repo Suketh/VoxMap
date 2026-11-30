@@ -7,6 +7,187 @@ use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::sync::Arc;
 
 #[test]
+fn local_biomes_change_a_single_grove_and_restore_vegetation_after_reopen() {
+    use crate::{
+        import::{self, Terrain},
+        sculpt::{Brush, Operation},
+        terrain,
+    };
+    let base = import::interpret(
+        Arc::new(import::Source {
+            name: "Två lundar".into(),
+            original_size: [32, 24],
+            image: image::RgbaImage::from_pixel(32, 24, image::Rgba([36, 100, 42, 255])),
+        }),
+        vec![import::Swatch {
+            rgb: [36, 100, 42],
+            terrain: Terrain::Forest,
+        }],
+    );
+    let cam = Camera {
+        scale: 120.,
+        voxel: true,
+        ..Default::default()
+    };
+    let mut world = World::new(base.clone());
+    let point = pos2(10.5, 10.5);
+    let height = |w: &World, p: Pos2| terrain::height(cam, p, w);
+    let before = height(&world, point);
+    let other = height(&world, pos2(20.5, 10.5));
+    let brush = Brush {
+        radius: 1.,
+        hardness: 1.,
+        ..Default::default()
+    };
+    let mut stroke = Stroke::default();
+    world.dab(
+        &mut stroke,
+        [point.x, point.y],
+        brush,
+        Operation::Biome(Some(Terrain::Plain)),
+    );
+    let undo = world.finish(stroke).unwrap();
+    world.flush();
+    assert!(height(&world, point) + 0.2 < before);
+    assert_eq!(height(&world, pos2(20.5, 10.5)), other);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Glänta.voxmap");
+    project::save(&path, &world, cam).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(json["version"], 9);
+    let (mut copy, _) = project::load(&path, island()).unwrap();
+    assert_eq!(copy.cell(10, 10).rgb, world.cell(10, 10).rgb);
+    assert_eq!(height(&copy, point), height(&world, point));
+    copy.replay(&undo, false);
+    copy.flush();
+    assert_eq!(copy.painted_cells, 0);
+    assert_eq!(height(&copy, point), before);
+    copy.replay(&undo, true);
+    copy.dab(
+        &mut Stroke::default(),
+        [point.x, point.y],
+        brush,
+        Operation::Biome(None),
+    );
+    copy.flush();
+    assert!(copy.edits.is_empty());
+    assert_eq!(height(&copy, point), before);
+    json["version"] = 8.into();
+    std::fs::write(&path, json.to_string()).unwrap();
+    assert!(project::load(&path, base).is_err());
+}
+
+#[test]
+fn sculpt_modes_preserve_a_stroke_baseline_and_keep_water_out_of_land_brushes() {
+    use crate::{
+        import::Terrain,
+        sculpt::{Brush, Mode, Operation},
+    };
+    let mut world = World::new(island());
+    let mut brush = Brush {
+        radius: 2.,
+        square: true,
+        hardness: 1.,
+        strength: 13,
+        target: 23,
+        step: 6,
+    };
+    let apply = |w: &mut World, mode: Mode, brush: Brush| {
+        let mut stroke = Stroke::default();
+        for _ in 0..3 {
+            w.dab(&mut stroke, [10.5, 10.5], brush, Operation::Shape(mode));
+        }
+        w.finish(stroke).unwrap()
+    };
+    let _ = apply(&mut world, Mode::Flatten, brush);
+    assert_eq!(world.cell(12, 12).height, 23);
+    let terrace = apply(&mut world, Mode::Terrace, brush);
+    assert_eq!(world.cell(10, 10).height, 24);
+    world.replay(&terrace, false);
+    let lower = apply(&mut world, Mode::Lower, brush);
+    assert_eq!(world.cell(10, 10).height, 10);
+    world.replay(&lower, false);
+    brush.radius = 1.;
+    brush.square = false;
+    brush.strength = 18;
+    let _ = apply(&mut world, Mode::Raise, brush);
+    let peak = world.cell(10, 10).height;
+    let smooth = apply(&mut world, Mode::Smooth, brush);
+    assert!(world.cell(10, 10).height < peak);
+    world.replay(&smooth, false);
+    assert_eq!(world.cell(10, 10).height, peak);
+    world.dab(&mut Stroke::default(), [10.5, 10.5], brush, Operation::Lake);
+    world.dab(
+        &mut Stroke::default(),
+        [10.5, 10.5],
+        brush,
+        Operation::Biome(Some(Terrain::Desert)),
+    );
+    assert!(world.cell(10, 10).lake && world.cell(10, 10).biome.is_none());
+    world.dab(
+        &mut Stroke::default(),
+        [0.5, 0.5],
+        brush,
+        Operation::Biome(Some(Terrain::Taiga)),
+    );
+    assert!(!world.cell(0, 0).land() && world.cell(0, 0).biome.is_none());
+}
+
+#[test]
+fn borgfors_uses_editable_assets_across_both_riverbanks() {
+    use crate::{building, example::Scene, presets::Preset};
+    let (mut world, cam) = Scene::Borgfors.build();
+    assert_eq!(world.bookmarks.len(), 3);
+    let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Borgfors.voxmap");
+    let (sample, camera) = project::load(&packaged, world.base.clone()).unwrap();
+    assert_eq!(sample.edits, world.edits);
+    assert_eq!(sample.build.cells(), world.build.cells());
+    assert_eq!(sample.houses, world.houses);
+    assert_eq!(sample.villages, world.villages);
+    assert_eq!(sample.bookmarks, world.bookmarks);
+    assert_eq!(camera, cam);
+    for preset in [Preset::Keep, Preset::ArchBridge] {
+        let obj = world
+            .houses
+            .values()
+            .find(|h| h.preset == Some(preset))
+            .unwrap()
+            .clone();
+        if preset == Preset::ArchBridge {
+            assert!(obj.cells().any(|p| !building::dry(&world, p)
+                && world
+                    .build
+                    .get(0, p)
+                    .is_some_and(|c| c.owner == obj.id && c.bottom > 0)));
+            assert!(building::dry(&world, obj.center()));
+            assert!(building::dry(
+                &world,
+                building::offset(obj.center(), 0, obj.half_depth(), obj.turn)
+            ));
+        }
+        let original = world.build.cells().clone();
+        let cmd = world
+            .edit_house(obj.id, (540 * 16, 390 * 16), 1, false)
+            .unwrap()
+            .unwrap();
+        world.replay(&cmd, false);
+        assert_eq!(&original, world.build.cells());
+        world.replay(&cmd, true);
+        world.replay(&cmd, false);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Borgfors.voxmap");
+    project::save(&path, &world, cam).unwrap();
+    let (copy, view) = project::load(&path, island()).unwrap();
+    assert_eq!(cam, view);
+    assert_eq!(copy.edits, world.edits);
+    assert_eq!(copy.bookmarks, world.bookmarks);
+    assert_eq!(copy.houses, world.houses);
+    assert_eq!(copy.build.cells(), world.build.cells());
+}
+
+#[test]
 fn polar_continents_keep_both_shelves_ocean_and_the_saved_generator() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Polarhav.voxmap");
@@ -70,6 +251,12 @@ fn coastal_library_places_rotates_and_reopens_all_objects() {
     let dest = (512 * 16, 384 * 16);
     for (_, group) in crate::presets::Preset::GROUPS {
         for &preset in group {
+            if matches!(
+                preset,
+                crate::presets::Preset::Keep | crate::presets::Preset::ArchBridge
+            ) {
+                continue; // Both inland structures are exercised in the Borgfors scenario.
+            }
             let obj = world
                 .houses
                 .values()
@@ -148,6 +335,7 @@ fn oblique_banks_keep_the_water_level_and_respect_terrain_edits() {
     world.set(
         i,
         Some(crate::world::Edit {
+            biome: None,
             height: 18,
             lake: false,
         }),
@@ -420,6 +608,7 @@ fn png_and_jpeg_import_save_without_the_source_and_keep_color_corrections() {
         w.set(
             20 * 80 + 63,
             Some(crate::world::Edit {
+                biome: None,
                 height: 22,
                 lake: false,
             }),
@@ -518,6 +707,7 @@ fn island() -> Arc<Base> {
             } else {
                 Cell {
                     rgb: [90, 145, 78],
+                    biome: None,
                     coverage: 255,
                     height: 7,
                     lake: false,
@@ -544,12 +734,30 @@ fn brush_is_independent_of_frame_count_and_history_recovers_both_layers() {
     let mut w = World::new(island());
     let mut brush = Stroke::default();
     for _ in 0..6 {
-        w.dab(&mut brush, [12.5, 9.5], 5., true, 24);
+        w.dab(
+            &mut brush,
+            [12.5, 9.5],
+            crate::sculpt::Brush {
+                radius: 5.,
+                strength: 24,
+                ..Default::default()
+            },
+            crate::sculpt::Operation::Shape(crate::sculpt::Mode::Raise),
+        );
     }
     let ridge = w.finish(brush).unwrap();
     assert_eq!(w.cell(12, 9).height, 31);
     let mut brush = Stroke::default();
-    w.dab(&mut brush, [12.5, 9.5], 3., false, 1);
+    w.dab(
+        &mut brush,
+        [12.5, 9.5],
+        crate::sculpt::Brush {
+            radius: 3.,
+            strength: 1,
+            ..Default::default()
+        },
+        crate::sculpt::Operation::Lake,
+    );
     let lake = w.finish(brush).unwrap();
     assert!(w.cell(12, 9).lake);
     w.replay(&lake, false);
@@ -582,8 +790,26 @@ fn save_over_existing_file_reopens_camera_edits_and_villages() {
     };
     world.add_village(v.clone()).unwrap();
     let mut stroke = Stroke::default();
-    world.dab(&mut stroke, [9.5, 9.5], 4., false, 1);
-    world.dab(&mut stroke, [31.5, 27.5], 4., true, 33);
+    world.dab(
+        &mut stroke,
+        [9.5, 9.5],
+        crate::sculpt::Brush {
+            radius: 4.,
+            strength: 1,
+            ..Default::default()
+        },
+        crate::sculpt::Operation::Lake,
+    );
+    world.dab(
+        &mut stroke,
+        [31.5, 27.5],
+        crate::sculpt::Brush {
+            radius: 4.,
+            strength: 33,
+            ..Default::default()
+        },
+        crate::sculpt::Operation::Shape(crate::sculpt::Mode::Raise),
+    );
     world.flush();
     assert!(!world.cell(10, 9).lake);
     project::save(&path, &world, cam).unwrap();
@@ -623,6 +849,7 @@ fn both_views_pin_the_same_terrain_and_hit_visible_voxel_faces() {
     world.set(
         i,
         Some(crate::world::Edit {
+            biome: None,
             height: 45,
             lake: false,
         }),
