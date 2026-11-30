@@ -1,5 +1,9 @@
 # Teknisk granskning av VoxMap
 
+## Agentstödet i utvecklingsbygget
+
+Strandassistentens sammanhängande arbetsprov omfattar terränganalys i en användarvald polygon, lokal språktolkning med Ollama, förslag med flera objekt och godkännande per del. Ett tillkommet skyddsområde eller en blockerad passage kan stoppa hela bygget före första skrivningen. Tester täcker även handredigering, undo/redo och sparning. Nästa lucka för fiskebyn är att kunna planera vägar och nåbara bostäder tillsammans med hamnen. Beständiga länkar till berättelser och ett register för fler specialister återstår. [Arkitektur](ARCHITECTURE.md#strandassistentens-ändringsförslag) · [Prov i Borgfors](USER_GUIDE.md#planera-ett-fiskeläge)
+
 ## Nuläge vid v0.3.5-texturer, 30 november 2026
 
 Granskningen utgår från `5da14e4`. Arbetsprovet går från import eller frö till redigering, sparad värld och exporterad bild. På Windows gick de 58 ordinarie testerna igenom på denna revision. Det separata OpenGL-provet skapade Borgfors, sparade och öppnade världen och kontrollerade PNG-bilder från båda projektionerna. Tabellen anger vad som går att belägga i dagens editor och vilket steg som saknas för produktvisionen.

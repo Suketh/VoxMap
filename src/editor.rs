@@ -150,11 +150,12 @@ impl Editor {
         ctx.set_style(style);
         use crate::example::Scene;
         let initial_name = initial.as_deref().and_then(|p| p.to_str());
-        let shore_demo = initial_name == Some("--strandassistent");
+        let fishing_demo = initial_name == Some("--fiskelage");
+        let shore_demo = fishing_demo || initial_name == Some("--strandassistent");
         let example = match initial_name {
             Some("--byggexempel") => Some(Scene::Village),
             Some("--kusthamn") => Some(Scene::Harbor),
-            Some("--borgfors" | "--strandassistent") => Some(Scene::Borgfors),
+            Some("--borgfors" | "--strandassistent" | "--fiskelage") => Some(Scene::Borgfors),
             _ => None,
         };
         let import_dialog = initial
@@ -219,7 +220,11 @@ impl Editor {
             show_regions: true,
             export_names: false,
             gazetteer: Default::default(),
-            shore: Default::default(),
+            shore: if fishing_demo {
+                shore_ui::ShorePanel::fishing_demo(&world)
+            } else {
+                Default::default()
+            },
             line_start: None,
             build_drag: None,
             new_seed: None,
@@ -1058,7 +1063,7 @@ impl Editor {
         self.sync();
         let p = ui.painter_at(r);
         self.paint_world(&p, r, ctx, false);
-        let occupied = if self.show_regions || self.tool == Tool::Atlas {
+        let occupied = if self.show_regions || matches!(self.tool, Tool::Atlas | Tool::Shore) {
             self.region_layer(&p, r, false)
         } else {
             Vec::new()

@@ -128,10 +128,14 @@ impl Editor {
                         RegionKind::Landscape,
                         RegionKind::Country,
                         RegionKind::District,
+                        RegionKind::Reserve,
                     ] {
                         ui.selectable_value(&mut self.gazetteer.kind, k, k.label());
                     }
                 });
+                if self.gazetteer.kind == RegionKind::Reserve {
+                    ui.small("Strandassistenten håller byggförslagen utanför gränsen. Du kan bygga här för hand.");
+                }
                 if let Some(points) = &mut self.gazetteer.border {
                     ui.label(format!("{} hörn · Klicka längs gränsen.", points.len()));
                     if ui
@@ -362,6 +366,13 @@ impl Editor {
                 .collect::<Vec<_>>()
         };
         for (i, region) in self.world.regions.iter().enumerate() {
+            if !exporting
+                && self.tool == Tool::Shore
+                && !self.show_regions
+                && region.kind != RegionKind::Reserve
+            {
+                continue;
+            }
             let editing = !exporting
                 && self.tool == Tool::Atlas
                 && self.gazetteer.page == Page::Region(Some(i));
@@ -369,8 +380,14 @@ impl Editor {
                 RegionKind::Landscape => Color32::from_rgb(201, 225, 170),
                 RegionKind::Country => GOLD,
                 RegionKind::District => Color32::from_rgb(173, 218, 232),
+                RegionKind::Reserve => Color32::from_rgb(242, 165, 122),
             };
-            if !self.camera.voxel || editing || (!exporting && self.tool == Tool::Atlas) {
+            if !self.camera.voxel
+                || editing
+                || (!exporting
+                    && (self.tool == Tool::Atlas
+                        || (self.tool == Tool::Shore && region.kind == RegionKind::Reserve)))
+            {
                 let points = to_screen(&region.border);
                 if r.intersects(Rect::from_points(&points)) {
                     p.add(egui::Shape::closed_line(

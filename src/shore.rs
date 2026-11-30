@@ -3,11 +3,16 @@ use crate::{
     atlas::{Point, Region, RegionKind},
     building::{self, Brush, Plan, Settings, Spot, SUB},
     presets::Preset,
-    world::{Command, World},
+    world::World,
 };
 use serde::Deserialize;
 
+pub mod batch;
+pub mod fishing;
 pub mod ollama;
+#[cfg(test)]
+mod reserve_tests;
+pub mod survey;
 #[cfg(test)]
 mod tests;
 
@@ -17,24 +22,30 @@ pub enum Intent {
     Boathouse,
     ReedBed,
     ShoreStone,
+    FishingLanding,
     Unsupported,
 }
 
 impl Intent {
-    pub fn preset(self) -> Result<Preset, &'static str> {
-        match self {
-            Self::Boathouse => Ok(Preset::Boathouse),
-            Self::ReedBed => Ok(Preset::ReedBed),
-            Self::ShoreStone => Ok(Preset::ShoreStone),
+    pub fn search(self, area: &ShoreArea) -> Result<Search, &'static str> {
+        let preset = match self {
+            Self::Boathouse => Preset::Boathouse,
+            Self::ReedBed => Preset::ReedBed,
+            Self::ShoreStone => Preset::ShoreStone,
+            Self::FishingLanding => return Ok(Search::fishing(area)),
             Self::Unsupported => {
-                Err("Beskriv en sjöbod, vassrugge eller strandsten som ska placeras vid vatten.")
+                return Err(
+                    "Beskriv ett litet fiskeläge, en sjöbod, en vassrugge eller en strandsten.",
+                )
             }
-        }
+        };
+        Ok(Search::Single(SiteSearch::new(area, preset)))
     }
 }
 
 pub struct ShoreArea {
     pub region: Region,
+    pub survey: survey::Survey,
     min: Point,
     max: Point,
 }
@@ -54,6 +65,9 @@ impl ShoreArea {
     }
 
     pub fn new(region: Region, world: &World) -> Result<Self, &'static str> {
+        if region.kind == RegionKind::Reserve {
+            return Err("Området är skyddat i atlasen. Markera en annan strandremsa.");
+        }
         region.validate(world)?;
         let mut min = [u32::MAX; 2];
         let mut max = [0; 2];
@@ -66,7 +80,14 @@ impl ShoreArea {
         if max[0] - min[0] > 64 || max[1] - min[1] > 64 {
             return Err("Markera en strandremsa på högst 64 × 64 terrängrutor.");
         }
-        Ok(Self { region, min, max })
+        let mut area = Self {
+            region,
+            min,
+            max,
+            survey: Default::default(),
+        };
+        area.survey = survey::Survey::read(world, &area);
+        Ok(area)
     }
 
     pub fn size(&self) -> Point {
@@ -108,6 +129,13 @@ fn settings(preset: Preset, turn: i32) -> Settings {
     }
 }
 
+fn reserved(world: &World, min: [i32; 2], max: [i32; 2]) -> bool {
+    world
+        .regions
+        .iter()
+        .any(|r| r.kind == RegionKind::Reserve && r.intersects_build_box(min, max))
+}
+
 impl Proposal {
     fn design(
         world: &World,
@@ -116,34 +144,25 @@ impl Proposal {
         preset: Preset,
         turn: i32,
     ) -> Option<Plan> {
-        let s = settings(preset, turn);
-        let plan = building::design(world, &s, anchor, None).ok()?;
-        let mut min = [i32::MAX; 2];
-        let mut max = [i32::MIN; 2];
-        for &(x, y) in plan.keys() {
-            if world.build.get(0, (x, y)).is_some() {
-                return None;
-            }
-            min = [min[0].min(x), min[1].min(y)];
-            max = [max[0].max(x + 1), max[1].max(y + 1)];
+        let [x, y, right, bottom] = batch::footprint_at(preset, anchor, turn);
+        if !area.region.encloses_build_box([x, y], [right, bottom])
+            || reserved(world, [x, y], [right, bottom])
+            || (y..bottom).any(|row| (x..right).any(|col| world.build.get(0, (col, row)).is_some()))
+        {
+            return None;
         }
-        area.region.encloses_build_box(min, max).then_some(plan)
+        building::design(world, &settings(preset, turn), anchor, None).ok()
     }
 
-    pub fn apply(self, world: &mut World, area: &ShoreArea) -> Result<Command, &'static str> {
+    fn valid_for(&self, world: &World, area: &ShoreArea) -> bool {
         let (x, y) = self.anchor;
-        if !near_water(world, x.div_euclid(SUB), y.div_euclid(SUB))
-            || Self::design(world, area, self.anchor, self.preset, self.turn).as_ref()
-                != Some(&self.plan)
-        {
-            return Err("Tomten har ändrats. Skapa ett nytt förslag.");
-        }
-        Ok(world.place_stamp(
-            &settings(self.preset, self.turn),
-            self.anchor,
-            self.plan,
-            None,
-        ))
+        building::dry(world, self.anchor)
+            && near_water(world, x.div_euclid(SUB), y.div_euclid(SUB))
+            && (self.preset != Preset::Pier
+                || (fishing::pier_reaches_water(world, self.anchor, self.turn)
+                    && fishing::pier_approach_clear(world, area, self.anchor, self.turn)))
+            && Self::design(world, area, self.anchor, self.preset, self.turn).as_ref()
+                == Some(&self.plan)
     }
 }
 
@@ -153,18 +172,22 @@ pub struct SiteSearch {
     pub checked: usize,
 }
 
+fn centered_sites(area: &ShoreArea) -> std::vec::IntoIter<Point> {
+    let mut sites: Vec<_> = (area.min[1]..area.max[1])
+        .flat_map(|y| (area.min[0]..area.max[0]).map(move |x| [x, y]))
+        .collect();
+    sites.sort_by_key(|&[x, y]| {
+        let dx = (2 * x + 1).abs_diff(area.min[0] + area.max[0]);
+        let dy = (2 * y + 1).abs_diff(area.min[1] + area.max[1]);
+        (dx * dx + dy * dy, y, x)
+    });
+    sites.into_iter()
+}
+
 impl SiteSearch {
     pub fn new(area: &ShoreArea, preset: Preset) -> Self {
-        let mut sites: Vec<_> = (area.min[1]..area.max[1])
-            .flat_map(|y| (area.min[0]..area.max[0]).map(move |x| [x, y]))
-            .collect();
-        sites.sort_by_key(|&[x, y]| {
-            let dx = (2 * x + 1).abs_diff(area.min[0] + area.max[0]);
-            let dy = (2 * y + 1).abs_diff(area.min[1] + area.max[1]);
-            (dx * dx + dy * dy, y, x)
-        });
         Self {
-            sites: sites.into_iter(),
+            sites: centered_sites(area),
             preset,
             checked: 0,
         }
@@ -205,5 +228,36 @@ impl SiteSearch {
             }
         }
         Ok(None)
+    }
+}
+
+pub enum Search {
+    Single(SiteSearch),
+    Fishing(fishing::FishingSearch),
+}
+
+impl Search {
+    pub fn fishing(area: &ShoreArea) -> Self {
+        Self::Fishing(fishing::FishingSearch::new(area))
+    }
+
+    pub fn step(
+        &mut self,
+        world: &World,
+        area: &ShoreArea,
+    ) -> Result<Option<Vec<Proposal>>, &'static str> {
+        match self {
+            Self::Single(search) => search
+                .step(world, area)
+                .map(|result| result.map(|part| vec![part])),
+            Self::Fishing(search) => search.step(world, area),
+        }
+    }
+
+    pub fn progress(&self) -> (&str, usize) {
+        match self {
+            Self::Single(s) => (s.preset.label(), s.checked),
+            Self::Fishing(s) => ("Fiskeläge", s.checked),
+        }
     }
 }

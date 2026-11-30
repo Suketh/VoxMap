@@ -11,34 +11,20 @@ struct Window {
 #[test]
 #[ignore = "Kör med lokal Ollama och qwen3.5:4b"]
 fn shoreline_request_through_the_editor_with_ollama() {
-    let ctx = egui::Context::default();
-    let mut editor = Editor::new(&ctx, Some("--strandassistent".into()));
-    assert!(editor.tool == Tool::Shore);
-    editor.camera = Camera {
-        center: [512., 384.],
-        scale: 22.,
-        voxel: false,
-    };
-    let houses = editor.world.houses.clone();
-    let cells = editor.world.build.cells().clone();
-    let mut win = Window {
-        ctx,
-        editor,
-        labels: HashMap::new(),
-        time: 0.,
-    };
-    win.frame(vec![]);
-    win.frame(vec![]);
-    for [x, y] in [[495.5, 378.5], [512.5, 394.5]] {
-        win.click(win.editor.camera.project(win.editor.canvas, x, y, 0.));
-    }
-    assert_eq!(win.editor.shore.area.as_ref().unwrap().size(), [18, 17]);
-    let create = |win: &mut Window| {
+    use crate::presets::Preset;
+    let mut win = Window::shoreline();
+    let houses = win.editor.world.houses.clone();
+    let cells = win.editor.world.build.cells().clone();
+    win.select_bank();
+    let create = |win: &mut Window, approve: &str| {
         let start = std::time::Instant::now();
         win.button("Skapa förslag");
-        while !win.labels.contains_key("Godkänn placering") {
+        while !win.labels.contains_key(approve) {
             assert!(
-                win.labels.contains_key("Avbryt") && start.elapsed().as_secs() < 130,
+                win.labels.contains_key("Avbryt")
+                    && !win.labels.contains_key("Godkänn placering")
+                    && !win.labels.contains_key("Godkänn valda delar")
+                    && start.elapsed().as_secs() < 130,
                 "Förslaget uteblev. Synliga texter: {:?}",
                 win.labels.keys()
             );
@@ -51,24 +37,24 @@ fn shoreline_request_through_the_editor_with_ollama() {
         );
     };
     win.type_below("Uppdrag", "Plantera en vassrugge vid stranden.");
-    create(&mut win);
+    create(&mut win, "Godkänn placering");
     assert!(win.labels.keys().any(|s| s.starts_with("Vassrugge ·")));
     assert_eq!(win.editor.world.build.cells(), &cells);
     win.button("Avbryt");
     assert_eq!(win.editor.world.houses, houses);
     assert!(win.editor.undo.is_empty());
     win.type_below("Uppdrag", "Lägg en liten strandsten vid vattnet.");
-    create(&mut win);
+    create(&mut win, "Godkänn placering");
     assert!(win.labels.contains_key("Strandsten · 72 byggceller"));
     win.button("Avbryt");
     win.type_below("Uppdrag", "Jag vill ha en liten sjöbod där, nära vattnet.");
-    create(&mut win);
+    create(&mut win, "Godkänn placering");
     win.button("Godkänn placering");
     assert_eq!(win.editor.undo.len(), 1);
     assert_eq!(win.editor.world.houses.len(), houses.len() + 1);
     assert_eq!(
         win.editor.world.houses.last_key_value().unwrap().1.preset,
-        Some(crate::presets::Preset::Boathouse)
+        Some(Preset::Boathouse)
     );
     assert_ne!(win.editor.world.build.cells(), &cells);
     win.editor.history(false);
@@ -81,9 +67,113 @@ fn shoreline_request_through_the_editor_with_ollama() {
     let reopened = Editor::new(&win.ctx, win.editor.path.clone());
     assert_eq!(reopened.world.houses, win.editor.world.houses);
     assert_eq!(reopened.world.build.cells(), win.editor.world.build.cells());
+
+    win.editor.history(false);
+    win.frame(vec![]);
+    win.select_bank();
+    win.type_below("Uppdrag", "Skapa ett litet fiskeläge här vid stranden.");
+    create(&mut win, "Godkänn valda delar");
+    for part in ["Sjöbod", "Träbrygga", "Lastlådor", "Vassrugge"] {
+        assert!(
+            win.labels.contains_key(part),
+            "Delen {part} saknas i förslaget"
+        );
+    }
+    win.button("Lastlådor");
+    assert_eq!(win.editor.world.houses, houses);
+    assert_eq!(win.editor.world.build.cells(), &cells);
+    assert!(win.editor.undo.is_empty());
+    win.button("Godkänn valda delar");
+    assert_eq!(win.editor.undo.len(), 1);
+    let placed = &win.editor.world.houses;
+    assert_eq!(placed.len(), houses.len() + 3);
+    let additions: Vec<_> = placed
+        .iter()
+        .filter(|(id, _)| !houses.contains_key(*id))
+        .map(|(_, h)| h.preset.unwrap())
+        .collect();
+    assert_eq!(additions.len(), 3);
+    for expected in [Preset::Boathouse, Preset::Pier, Preset::ReedBed] {
+        assert!(additions.contains(&expected));
+    }
+    let after_houses = placed.clone();
+    let after_cells = win.editor.world.build.cells().clone();
+    win.editor.history(false);
+    assert_eq!(win.editor.world.houses, houses);
+    assert_eq!(win.editor.world.build.cells(), &cells);
+    win.editor.history(true);
+    assert_eq!(win.editor.world.houses, after_houses);
+    assert_eq!(win.editor.world.build.cells(), &after_cells);
+    win.editor.path = Some(dir.path().join("Fiskeläge.voxmap"));
+    assert!(win.editor.save(false));
+    let reopened = Editor::new(&win.ctx, win.editor.path.clone());
+    assert_eq!(reopened.world.houses, after_houses);
+    assert_eq!(reopened.world.build.cells(), &after_cells);
 }
+
+#[test]
+fn fishing_layout_updates_the_visible_preview_and_cancels_without_a_model() {
+    let mut win = Window::shoreline();
+    let houses = win.editor.world.houses.clone();
+    let cells = win.editor.world.build.cells().clone();
+    win.select_bank();
+    let baseline = win.frame(vec![egui::Event::PointerMoved(pos2(5., 5.))]);
+    win.button("Planera fiskeläge");
+    let start = std::time::Instant::now();
+    while !win.labels.contains_key("Godkänn valda delar") {
+        assert!(win.labels.contains_key("Avbryt") && start.elapsed().as_secs() < 10);
+        win.frame(vec![]);
+    }
+    let mut previous = win.frame(vec![]);
+    for part in ["Sjöbod", "Träbrygga", "Lastlådor", "Vassrugge"] {
+        win.button(part);
+        let remaining = win.frame(vec![]);
+        assert!(
+            remaining < previous,
+            "Förhandsvisningen av {part} ligger kvar"
+        );
+        previous = remaining;
+    }
+    assert_eq!(previous, baseline);
+    win.button("Godkänn valda delar");
+    assert!(win.labels.contains_key("Avbryt"));
+    win.button("Vassrugge");
+    assert!(win.frame(vec![]) > baseline);
+    win.button("Avbryt");
+    assert_eq!(win.frame(vec![]), baseline);
+    assert!(win.labels.contains_key("Planera fiskeläge"));
+    assert!(win.editor.undo.is_empty());
+    assert_eq!(win.editor.world.houses, houses);
+    assert_eq!(win.editor.world.build.cells(), &cells);
+}
+
 impl Window {
-    fn frame(&mut self, events: Vec<egui::Event>) {
+    fn shoreline() -> Self {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(&ctx, Some("--strandassistent".into()));
+        assert!(editor.tool == Tool::Shore);
+        editor.camera = Camera {
+            center: [512., 384.],
+            scale: 22.,
+            voxel: false,
+        };
+        let mut win = Self {
+            ctx,
+            editor,
+            labels: HashMap::new(),
+            time: 0.,
+        };
+        win.frame(vec![]);
+        win.frame(vec![]);
+        win
+    }
+    fn select_bank(&mut self) {
+        for [x, y] in [[495.5, 378.5], [512.5, 394.5]] {
+            self.click(self.editor.camera.project(self.editor.canvas, x, y, 0.));
+        }
+        assert_eq!(self.editor.shore.area.as_ref().unwrap().size(), [18, 17]);
+    }
+    fn frame(&mut self, events: Vec<egui::Event>) -> usize {
         self.time += 0.1;
         let output = self.ctx.run(
             egui::RawInput {
@@ -100,7 +190,14 @@ impl Window {
             },
         );
         self.labels.clear();
+        // For a stationary camera this changes when proposal meshes enter or leave the map.
+        let mut canvas_vertices = 0;
         for shape in output.shapes {
+            if shape.clip_rect.contains(self.editor.canvas.center()) {
+                if let egui::Shape::Mesh(mesh) = &shape.shape {
+                    canvas_vertices += mesh.vertices.len();
+                }
+            }
             if let egui::Shape::Text(t) = shape.shape {
                 if t.pos.x < self.editor.canvas.left() {
                     self.labels.insert(
@@ -110,6 +207,7 @@ impl Window {
                 }
             }
         }
+        canvas_vertices
     }
     fn click(&mut self, p: Pos2) {
         for pressed in [true, false] {
@@ -216,6 +314,20 @@ fn rename_a_town_and_draw_a_country_through_the_editor() {
     assert!(win.editor.world.regions.is_empty());
     win.editor.history(false);
     assert_eq!(win.editor.world.regions[0].name, "Österdal");
+    win.frame(vec![]);
+    win.button("Österdal · Landskap");
+    win.button("Skyddsområde");
+    win.button("Spara ändring");
+    assert_eq!(
+        win.editor.world.regions[0].kind,
+        crate::atlas::RegionKind::Reserve
+    );
+    win.editor.history(false);
+    assert_eq!(
+        win.editor.world.regions[0].kind,
+        crate::atlas::RegionKind::Landscape
+    );
+    win.editor.history(true);
     win.frame(vec![]);
     win.button("Ny ort");
     win.button("Stad");

@@ -1,17 +1,59 @@
 use super::*;
 use crate::{
     atlas::Point,
-    shore::{ollama, Proposal, ShoreArea, SiteSearch},
+    shore::{batch, ollama, Proposal, Search, ShoreArea},
 };
 use std::sync::mpsc::TryRecvError;
+const FISHING_REQUEST: &str = "Skapa ett litet fiskeläge.";
 
 #[derive(Default)]
 enum Stage {
     #[default]
     Idle,
     Interpreting(ollama::Job),
-    Searching(SiteSearch),
-    Preview(Proposal),
+    Searching(Search),
+    Preview(Vec<Part>),
+}
+
+struct Part {
+    proposal: Proposal,
+    selected: bool,
+}
+
+pub(super) fn frame_parts<'a>(
+    camera: &mut Camera,
+    canvas: Rect,
+    world: &World,
+    parts: impl Iterator<Item = &'a Proposal> + Clone,
+) {
+    if !canvas.is_positive() || parts.clone().next().is_none() {
+        return;
+    }
+    camera.scale = building::BUILD_ZOOM * 1.6;
+    for _ in 0..2 {
+        let mut bounds = Rect::NOTHING;
+        for p in parts.clone() {
+            for (&(cx, cy), col) in &p.plan {
+                let (x, y) = building::center((cx, cy));
+                let ground = world.surface(x, y).0;
+                let top = col.map_or(ground, |c| c.heights(ground)[2]);
+                bounds.extend_with(camera.project(canvas, x, y, ground));
+                bounds.extend_with(camera.project(canvas, x, y, top));
+            }
+        }
+        if !bounds.is_finite() {
+            return;
+        }
+        camera.pan(canvas, canvas.center() - bounds.center());
+        let fit = (canvas.width() / bounds.width().max(1.))
+            .min(canvas.height() / bounds.height().max(1.))
+            * 0.82;
+        if fit >= 1. {
+            break;
+        }
+        camera.scale *= fit;
+    }
+    camera.clamp(world);
 }
 
 pub(super) struct ShorePanel {
@@ -21,6 +63,7 @@ pub(super) struct ShorePanel {
     stage: Stage,
     revision: u64,
     message: String,
+    focus_preview: bool,
 }
 
 impl Default for ShorePanel {
@@ -32,6 +75,22 @@ impl Default for ShorePanel {
             stage: Stage::Idle,
             revision: 0,
             message: String::new(),
+            focus_preview: false,
+        }
+    }
+}
+
+impl ShorePanel {
+    pub(super) fn fishing_demo(world: &World) -> Self {
+        let area =
+            ShoreArea::rectangle([495, 378], [512, 394], world).expect("Borgfors strandremsa");
+        let stage = Stage::Searching(Search::fishing(&area));
+        Self {
+            area: Some(area),
+            instruction: FISHING_REQUEST.into(),
+            stage,
+            focus_preview: true,
+            ..Self::default()
         }
     }
 }
@@ -72,6 +131,10 @@ impl Editor {
     }
 
     fn update_shore_job(&mut self, ctx: &egui::Context) {
+        if self.shore.focus_preview && !self.canvas.is_positive() {
+            ctx.request_repaint();
+            return;
+        }
         if self.shore.area.is_some() && self.revision != self.shore.revision {
             self.shore.stage = Stage::Idle;
             self.shore.area = None;
@@ -83,13 +146,28 @@ impl Editor {
         let next = match &mut self.shore.stage {
             Stage::Interpreting(job) => match job.result.try_recv() {
                 Ok(result) => result
-                    .and_then(|i| i.preset().map_err(str::to_owned))
-                    .map(|preset| Stage::Searching(SiteSearch::new(area, preset))),
+                    .and_then(|i| i.search(area).map_err(str::to_owned))
+                    .map(Stage::Searching),
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => Err("Modelljobbet avbröts.".into()),
             },
             Stage::Searching(search) => match search.step(&self.world, area) {
-                Ok(Some(proposal)) => Ok(Stage::Preview(proposal)),
+                Ok(Some(proposals)) => {
+                    if self.shore.focus_preview {
+                        self.fit = false;
+                        frame_parts(&mut self.camera, self.canvas, &self.world, proposals.iter());
+                        self.shore.focus_preview = false;
+                    }
+                    Ok(Stage::Preview(
+                        proposals
+                            .into_iter()
+                            .map(|proposal| Part {
+                                proposal,
+                                selected: true,
+                            })
+                            .collect(),
+                    ))
+                }
                 Ok(None) => {
                     ctx.request_repaint();
                     return;
@@ -112,6 +190,9 @@ impl Editor {
         if let Some(area) = &self.shore.area {
             let [w, h] = area.size();
             ui.label(format!("{} · {w} × {h} rutor", area.region.name));
+            let survey = area.survey;
+            ui.small(format!("{} land · {} vatten\n{} landrutor nära vatten", survey.land, survey.water, survey.shore))
+                .on_hover_text("Terrängrutor med centrum inom markeringen. Strandnära land ligger högst två rutor från vatten.");
             if ui.small_button("Markera på nytt").clicked() {
                 self.shore.area = None;
                 self.shore.stage = Stage::Idle;
@@ -151,9 +232,9 @@ impl Editor {
                 .char_limit(320),
         );
         ui.small(format!("Lokal Ollama · {}", ollama::MODEL));
-        match &self.shore.stage {
+        match &mut self.shore.stage {
             Stage::Idle => {
-                ui.small("Välj sjöbod, vassrugge eller strandsten.");
+                ui.small("Be om ett fiskeläge, en sjöbod, en vassrugge eller en strandsten.");
                 if ui
                     .add_enabled(
                         self.shore.area.is_some() && !self.shore.instruction.trim().is_empty(),
@@ -168,51 +249,99 @@ impl Editor {
                     match ollama::Job::start(
                         self.shore.instruction.trim().into(),
                         area.size(),
+                        area.survey,
                         ui.ctx().clone(),
                     ) {
                         Ok(job) => self.shore.stage = Stage::Interpreting(job),
                         Err(e) => self.shore.message = e,
                     }
                 }
+                if ui
+                    .add_enabled(
+                        self.shore.area.is_some(),
+                        egui::Button::new("Planera fiskeläge"),
+                    )
+                    .on_hover_text(
+                        "Placera ut sjöbod, brygga, lastlådor och vass i den valda strandremsan.",
+                    )
+                    .clicked()
+                {
+                    self.finish();
+                    self.shore.revision = self.revision;
+                    self.shore.message.clear();
+                    let area = self.shore.area.as_ref().unwrap();
+                    self.shore.stage = Stage::Searching(Search::fishing(area));
+                    self.shore.instruction = FISHING_REQUEST.into();
+                    ui.ctx().request_repaint();
+                }
             }
             Stage::Interpreting(_) => {
                 ui.label("Tolkar uppdraget lokalt…");
             }
             Stage::Searching(s) => {
-                ui.label(format!(
-                    "Söker tomt för {} · {} rutor prövade",
-                    s.preset.label(),
-                    s.checked
-                ));
+                let (name, count) = s.progress();
+                ui.label(format!("{name} · {count} rutor prövade"));
             }
-            Stage::Preview(p) => {
-                let (x, y) = building::center(p.anchor);
-                ui.label(format!(
-                    "{} · {} byggceller",
-                    p.preset.label(),
-                    p.plan.len()
-                ));
-                if ui.small_button("Visa förslaget").clicked() && self.canvas.is_positive() {
-                    self.fit = false;
-                    self.camera.scale = building::BUILD_ZOOM;
-                    self.camera.pin(
-                        self.canvas,
-                        self.canvas.center(),
-                        pos2(x, y),
-                        self.camera.display_height(pos2(x, y), &self.world),
-                    );
-                    self.camera.clamp(&self.world);
+            Stage::Preview(parts) => {
+                let group = parts.len() > 1;
+                if group {
+                    heading(ui, "Fiskeläge");
+                    for part in parts.iter_mut() {
+                        ui.checkbox(&mut part.selected, part.proposal.preset.label());
+                    }
+                    let selected = parts.iter().filter(|p| p.selected).count();
+                    ui.small(format!("{selected} av {} delar valda", parts.len()));
+                } else {
+                    let p = &parts[0].proposal;
+                    ui.label(format!(
+                        "{} · {} byggceller",
+                        p.preset.label(),
+                        p.plan.len()
+                    ));
                 }
-                if ui.button("Godkänn placering").clicked() {
-                    let Stage::Preview(p) = std::mem::take(&mut self.shore.stage) else {
-                        unreachable!()
-                    };
-                    let label = p.preset.label();
-                    match p.apply(&mut self.world, self.shore.area.as_ref().unwrap()) {
+                let has_selection = parts.iter().any(|p| p.selected);
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("Visa förslaget").small())
+                    .clicked()
+                {
+                    self.fit = false;
+                    frame_parts(
+                        &mut self.camera,
+                        self.canvas,
+                        &self.world,
+                        parts.iter().filter(|p| p.selected).map(|p| &p.proposal),
+                    );
+                }
+                let approve = if group {
+                    "Godkänn valda delar"
+                } else {
+                    "Godkänn placering"
+                };
+                if ui
+                    .add_enabled(has_selection, egui::Button::new(approve))
+                    .clicked()
+                {
+                    let chosen: Vec<_> = std::mem::take(parts)
+                        .into_iter()
+                        .filter(|p| p.selected)
+                        .map(|p| p.proposal)
+                        .collect();
+                    let count = chosen.len();
+                    let label = chosen[0].preset.label();
+                    self.shore.stage = Stage::Idle;
+                    match batch::apply_selected(
+                        &mut self.world,
+                        self.shore.area.as_ref().unwrap(),
+                        chosen,
+                    ) {
                         Ok(cmd) => {
                             self.record(cmd);
                             self.shore.revision = self.revision;
-                            self.shore.message = format!("{label} placerad. Ctrl+Z ångrar.");
+                            self.shore.message = if group {
+                                format!("{count} delar placerade. Ctrl+Z ångrar tillsammans.")
+                            } else {
+                                format!("{label} placerad. Ctrl+Z ångrar.")
+                            };
                             self.status = self.shore.message.clone();
                         }
                         Err(e) => self.shore.message = e.into(),
@@ -272,10 +401,16 @@ impl Editor {
                 ]);
             }
         }
-        if let Stage::Preview(p) = &self.shore.stage {
-            crate::terrain::ghost(painter, rect, self.camera, &self.world, &p.plan);
-            let (x, y) = building::center(p.anchor);
-            painter.circle_stroke(project(x, y), 6., Stroke::new(1.5_f32, GOLD));
+        if let Stage::Preview(parts) = &self.shore.stage {
+            for p in parts
+                .iter()
+                .filter(|part| part.selected)
+                .map(|part| &part.proposal)
+            {
+                crate::terrain::ghost(painter, rect, self.camera, &self.world, &p.plan);
+                let (x, y) = building::center(p.anchor);
+                painter.circle_stroke(project(x, y), 6., Stroke::new(1.5_f32, GOLD));
+            }
         }
     }
 }

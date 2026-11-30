@@ -47,9 +47,9 @@ fn shore_proposals_respect_area_occupation_and_one_step_history() {
             proposal.anchor.0 / SUB,
             proposal.anchor.1 / SUB
         ));
-        let cmd = proposal.apply(&mut world, &area).unwrap();
+        let cmd = batch::apply_selected(&mut world, &area, vec![proposal]).unwrap();
         let approved = world.build.cells().clone();
-        assert!(stale.apply(&mut world, &area).is_err());
+        assert!(batch::apply_selected(&mut world, &area, vec![stale]).is_err());
         assert_eq!(world.build.cells(), &approved);
         world.replay(&cmd, false);
         assert_eq!(world.houses, houses);

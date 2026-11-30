@@ -21,7 +21,9 @@ I texturuppdateringen av 0.3.5 kan byggaren bedöma en förlaga i biblioteket, v
 
 Första prototypen omfattar lokal språktolkning, sökning i en vald strandremsa, visuell förhandsgranskning och ett godkänt byggkommando. Sjöbod och vassrugge använder de procedurbyggda förlagorna. Strandstenen använder en konverterad VOX-modell. [Prova i Borgfors](USER_GUIDE.md#prova-strandassistenten)
 
-1. Utöka från ett objekt till en fiskeby efter att gruppvis ångring, skyddade objekt och godkännande av enskilda delar har verifierats.
+Ett fiskeläge med fyra individuellt valbara delar har nu prov för platsanalys, placering i fyra väderstreck, skyddsområden, gemensam ångring och återöppning. Planeraren kan användas direkt eller genom lokal Ollama. [Användarguide](USER_GUIDE.md#planera-ett-fiskeläge)
+
+1. Utöka fiskeläget till en fiskeby med bostäder och redigerbara gångvägar. Prova att husens ingångar går att nå när användaren väljer bort delar av förslaget.
 2. Inför beständiga referenser för orter och områden innan historiska händelser och godkänd lore länkas till dem. Prova namnbyte, radering och återöppning med en länkad händelse.
 3. Använd därefter ett nordiskt kustkungarike som sammanhängande prov för bosättningar, vägar och historia. Separata framtidsscenarier och egna agentarbetsflöden följer när den underliggande världsmodellen stöder dem.
 

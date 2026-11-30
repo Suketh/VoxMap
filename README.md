@@ -6,7 +6,7 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 
 ## Från kontinent till byggzoom
 
-Utvecklingsbygget har en lokal strandassistent. Starta Borgfors med `cargo run --release --locked -- --strandassistent` för att prova ett byggförslag med Ollama. [Instruktioner för strandassistenten](USER_GUIDE.md#prova-strandassistenten)
+Starta utvecklingsbygget med `cargo run --release --locked -- --fiskelage` för att granska ett fiskeläge i Borgfors. Du väljer vilka delar som byggs vid strandkanten. Strandassistenten kan även ta emot uppdrag i fritext via lokal Ollama. [Prova fiskeläget](USER_GUIDE.md#planera-ett-fiskeläge) · [Närbild från Borgfors](assets/Borgfors-fiskelage.png)
 
 På avstånd visar kartan och voxelvyn skogar, åkrar, berg och vatten som sammanhängande ytor. När du zoomar in framträder gläntor, grödrader och stenskikt på samma platser. I byggzoom syns skiffrets överlapp, halmens riktning och fogarna mellan murstenarna. Välj **Ny värld → Borgfors**, öppna **Vyer → Gårdsgatan** och rulla ut över byn. **Tab** visar samma plats från den andra projektionen.
 

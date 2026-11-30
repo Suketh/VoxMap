@@ -25,9 +25,11 @@ För översikten samplar `cartography/regional.rs` tio filtrerade materialfamilj
 
 ## Strandassistentens ändringsförslag
 
-`editor/shore_ui.rs` håller en tillfällig markering, instruktionen och det pågående uppdraget. `shore/ollama.rs` skickar instruktion och områdets mått till Ollama på loopback. Svaret valideras mot tre tillåtna placeringar och ett svar för uppdrag utanför verktygets stöd. Modellanropet körs på en egen tråd och kan avbrytas genom att släppa jobbet. [Ollamas strukturerade svar](https://docs.ollama.com/capabilities/structured-outputs)
+`editor/shore_ui.rs` håller markeringen, uppdraget och användarens urval. När området väljs räknar `shore/survey.rs` land, vatten och strandnära land innanför polygonen. Panelen visar resultatet. För fritext får lokal Ollama instruktionen, områdets mått och dessa tre antal. Modellens svar väljer mellan tre enskilda objekt, fiskeläget och ett svar för uppdrag utanför stödet. Anropet körs på en egen tråd och kan avbrytas. Knappen **Planera fiskeläge** startar samma lokala platssökning direkt. [Ollamas strukturerade svar](https://docs.ollama.com/capabilities/structured-outputs)
 
-`shore.rs` undersöker tomter inom det valda området i små omgångar. Sökningen provar befintliga biblioteksförlagor med `building::design` och kontrollerar vattenavstånd, befintliga byggceller och hela fotavtrycket mot regiongränsen. Samma byggplan används för den tillfälliga vyn och för placeringen. Vid godkännande beräknas och jämförs planen på nytt. `World::place_stamp` ger ett ordinarie ångrakommando och objektet följer sedan det befintliga sparformatet.
+`shore/fishing.rs` provar bryggfästen i fyra riktningar och placerar bod, last och vass i förhållande till landfästet. Den valda regionen avgränsar arbetet. Varje tomt kontrolleras med `building::design`, befintliga byggceller och skyddsområden. Gränskontakt räknas som skyddad mark. Bryggans spets ska nå vatten och den korta gången till boden ska vara fri. Sökningen lämnar regelbundet tillbaka kontrollen till gränssnittet.
+
+Förhandsvisningen ritar byggplanerna för de valda delarna. Vid godkännande kontrollerar `shore/batch.rs` hela urvalet mot den aktuella världen före första skrivningen. Varje del får en egen objektidentitet. Världen uppdaterar bygglagret en gång och ett gemensamt `Command::Houses` hamnar i historiken.
 
 ## Projektformat
 
@@ -39,6 +41,6 @@ En `.voxmap` är JSON. `project.rs` bygger en ny värld vid läsning och valider
 | Terräng och bebyggelse | `edits` är en tabell med index `y × bredd + x` och objekt med `height`, `lake` och valfri `biome`. Byggkolumner packas i `construction`. `houses` och `villages` sparar objekt respektive ortnamn. |
 | Kamera | `camera` anger mittpunkt, skala och projektion. `views` är en valfri lista med namn och kameror. Högst 32 unika namn, vardera högst 48 tecken. |
 | Atlas | Valfritt världsnamn i `name`, stadstyp i `villages[].city` och namngivna polygoner i `regions`. Varje region har namn, typ och 3–128 hörn i terrängkoordinater. Självkorsande gränser avvisas. Äldre orter läses som byar. |
-| Version | Läsning stöder 1–11. Skrivning väljer 5–11 efter innehåll. Nyare bildtolkning kräver minst 6, stånd minst 7, polarvärldar och kustobjekt minst 8. Målade biomer, bokmärken, borg eller valvbro kräver minst 9. Ett världsnamn, en stad eller en region kräver minst 10. De fyra nya gårds- och strandförlagorna samt materialet pilflätning kräver 11. |
+| Version | Läsning stöder 1–13. Skrivning väljer 5–13 efter innehåll. Nyare bildtolkning kräver minst 6, stånd minst 7, polarvärldar och kustobjekt minst 8. Målade biomer, bokmärken, borg eller valvbro kräver minst 9. Namngiven värld, stad eller region kräver minst 10. Gårdsförlagor, vass och pilflätning kräver 11, strandstenens material 12 och skyddsområden 13. |
 
 Vid nästa stora formatändring behöver separata världsregioner och objekt få stabila länkar som även kan användas av en framtida encyklopedi. Chunkcachning för rendering kan däremot utvecklas oberoende av lagringsformatet. [Testscener och uppmätta kostnader](PERFORMANCE.md)

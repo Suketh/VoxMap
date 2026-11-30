@@ -1,4 +1,4 @@
-use super::Intent;
+use super::{survey::Survey, Intent};
 use serde::Deserialize;
 use serde_json::json;
 use std::{sync::mpsc, time::Duration};
@@ -21,7 +21,7 @@ struct ToolRequest {
     action: Intent,
 }
 
-async fn interpret(text: &str, size: [u32; 2]) -> Result<Intent, String> {
+async fn interpret(text: &str, size: [u32; 2], survey: Survey) -> Result<Intent, String> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -32,10 +32,22 @@ async fn interpret(text: &str, size: [u32; 2]) -> Result<Intent, String> {
     let payload = json!({
         "model": MODEL, "stream": false, "think": false, "keep_alive":"2m",
         "options":{"temperature":0,"seed":7,"num_ctx":2048,"num_predict":40},
-        "format":{"type":"object","properties":{"action":{"type":"string","enum":["boathouse","reed_bed","shore_stone","unsupported"]}},
+        "format":{"type":"object","properties":{"action":{"type":"string","enum":["boathouse","reed_bed","shore_stone","fishing_landing","unsupported"]}},
             "required":["action"],"additionalProperties":false},
         "messages":[
-            {"role":"system","content":format!("You interpret a request for the VoxMap shore assistant. The user selected a {} by {} tile area. Return one JSON action. Use boathouse for one sjöbod, båthus or boathouse. Use reed_bed for one vassrugge, vass or reed bed. Use shore_stone for one strandsten, liten sten or shore stone. Use unsupported for anything else, negative instructions, questions, multiple objects or constraints beyond placement at the shore. Do not invent actions.",size[0],size[1])},
+            {"role":"system","content":format!(concat!(
+                "Tolka byggarens uppdrag på den markerade stranden om {} × {} rutor. ",
+                "Området har {} landrutor och {} vattenrutor. {} av landrutorna ligger nära vatten. ",
+                "Ett önskemål om att få något byggt räknas som en beställning. ",
+                "Ord som 'liten', 'här', 'där' och 'nära vattnet' är normala beskrivningar. ",
+                "Returnera en JSON-action enligt följande regler.\n",
+                "En sjöbod eller ett båthus vid vattnet → boathouse.\n",
+                "En vassrugge eller en liten plantering av vass vid stranden → reed_bed.\n",
+                "En strandsten eller en liten sten vid vattnet → shore_stone.\n",
+                "Ett litet fiskeläge → fishing_landing. Detta paket består av en sjöbod, en träbrygga, ",
+                "lastlådor och en vassrugge. Alla fyra delar tillsammans betyder också fishing_landing.\n",
+                "Övriga uppdrag, andra kombinationer, frågor, negationer och extra krav → unsupported."
+            ), size[0], size[1], survey.land, survey.water, survey.shore)},
             {"role":"user","content":text}
         ]
     });
@@ -78,6 +90,7 @@ impl Job {
     pub fn start(
         text: String,
         size: [u32; 2],
+        survey: Survey,
         wake: eframe::egui::Context,
     ) -> Result<Self, String> {
         let (cancel, stopped) = oneshot::channel();
@@ -94,7 +107,7 @@ impl Job {
                             tokio::select! {
                                 biased;
                                 _ = stopped => Err("Avbrutet.".into()),
-                                answer = interpret(&text,size) => answer
+                                answer = interpret(&text, size, survey) => answer
                             }
                         })
                     });

@@ -1,4 +1,5 @@
 use crate::{
+    atlas::{Region, RegionKind},
     building::{Column, Construction, Plan},
     view::Camera,
     world::{Base, Edit, Village, World, MAX_HEIGHT},
@@ -16,7 +17,7 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const SOURCE: &str = "Bellaria-sammansatt/4/v1";
-const LATEST_VERSION: u32 = 12;
+const LATEST_VERSION: u32 = 13;
 
 #[derive(Serialize, Deserialize)]
 struct Project {
@@ -24,7 +25,7 @@ struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    regions: Vec<crate::atlas::Region>,
+    regions: Vec<Region>,
     source: String,
     size: [usize; 2],
     camera: Camera,
@@ -162,6 +163,10 @@ impl Packed {
         Ok(plan)
     }
 }
+fn has_reserve(regions: &[Region]) -> bool {
+    regions.iter().any(|r| r.kind == RegionKind::Reserve)
+}
+
 pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
     let houses: Vec<_> = world
         .houses
@@ -170,7 +175,9 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .cloned()
         .collect();
     let construction = Packed::encode(&world.build);
-    let version = if world.name.is_some()
+    let version = if has_reserve(&world.regions) {
+        13
+    } else if world.name.is_some()
         || !world.regions.is_empty()
         || world.villages.iter().any(|v| v.city)
     {
@@ -250,6 +257,9 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
     if !(1..=LATEST_VERSION).contains(&data.version) {
         return Err("Okänd projektversion.".into());
+    }
+    if data.version < 13 && has_reserve(&data.regions) {
+        return Err("Skyddsområden kräver projektformat 13.".into());
     }
     let materials = data.construction.material_version(&data.houses);
     // Older writers sometimes left flätverk only in the ground restored under

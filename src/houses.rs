@@ -175,11 +175,7 @@ impl House {
 
 pub fn layout(s: &Settings, p: Spot) -> Vec<House> {
     match s.brush {
-        Brush::Library => vec![House {
-            door: p,
-            preset: Some(s.preset),
-            ..House::at(p, s.turn, false, false)
-        }],
+        Brush::Library => vec![preset_house(s.preset, p, s.turn)],
         Brush::House => vec![House::at(p, s.turn, s.slate, s.longhouse)],
         Brush::MarketStall => vec![House {
             canopy: Some(s.dye),
@@ -198,6 +194,14 @@ pub fn layout(s: &Settings, p: Spot) -> Vec<House> {
             })
             .collect(),
         _ => vec![],
+    }
+}
+
+fn preset_house(preset: crate::presets::Preset, at: Spot, turn: i32) -> House {
+    House {
+        door: at,
+        preset: Some(preset),
+        ..House::at(at, turn, false, false)
     }
 }
 
@@ -231,24 +235,43 @@ impl World {
             Plan::new()
         };
         for h in &mut houses {
-            h.id = self.house_id();
-            h.floor = h.ground_floor(self);
-            for q in h.cells() {
-                if let Some(Some(c)) = plan.get_mut(&q) {
-                    c.owner = h.id;
-                    if let Some(under) = roads
-                        .get(&q)
-                        .copied()
-                        .flatten()
-                        .or_else(|| self.build.get(0, q))
-                    {
-                        h.underneath.push((q, under));
-                    }
-                }
-            }
-            self.houses.insert(h.id, h.clone());
+            self.install_house(h, &mut plan, &roads);
         }
         Command::Houses(self.build.apply(plan), vec![], houses, marker)
+    }
+    fn install_house(&mut self, h: &mut House, plan: &mut Plan, roads: &Plan) {
+        h.id = self.house_id();
+        h.floor = h.ground_floor(self);
+        for q in h.cells() {
+            if let Some(Some(c)) = plan.get_mut(&q) {
+                c.owner = h.id;
+                if let Some(under) = roads
+                    .get(&q)
+                    .copied()
+                    .flatten()
+                    .or_else(|| self.build.get(0, q))
+                {
+                    h.underneath.push((q, under));
+                }
+            }
+        }
+        self.houses.insert(h.id, h.clone());
+    }
+    /// Install independently editable presets after all footprints have been validated as disjoint.
+    pub(crate) fn place_preset_group(
+        &mut self,
+        parts: impl IntoIterator<Item = (crate::presets::Preset, Spot, i32, Plan)>,
+    ) -> Command {
+        let mut houses = Vec::new();
+        let mut combined = Plan::new();
+        let roads = Plan::new();
+        for (preset, anchor, turn, mut plan) in parts {
+            let mut house = preset_house(preset, anchor, turn);
+            self.install_house(&mut house, &mut plan, &roads);
+            combined.append(&mut plan);
+            houses.push(house);
+        }
+        Command::Houses(self.build.apply(combined), vec![], houses, None)
     }
     /// Build both halves of the move before writing any columns, including overlapping moves.
     pub fn house_plan(
