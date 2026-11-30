@@ -15,6 +15,7 @@ mod houses;
 mod import;
 mod landscape;
 mod materials;
+mod more_assets;
 mod presets;
 mod project;
 mod reference_assets;

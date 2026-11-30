@@ -89,9 +89,17 @@ pub fn build_mountains_and_caves(world: &mut World, plan: &mut Plan) {
     stamp_campfire_site(plan, at_cell(27.8, 17.5));
     stamp_mountain_cabin(plan, at_cell(27.5, 10.2));
 
-    // Extra facklor längs övergången mellan ljust och mörkt
+    // Extra flyttbara facklor längs övergången mellan ljust och mörkt
+    let torch_settings = crate::building::Settings {
+        brush: crate::building::Brush::Library,
+        preset: crate::presets::Preset::Torch,
+        ..Default::default()
+    };
     for ty in [9.5_f32, 13.5, 17.5, 21.5] {
-        stamp_torch(plan, at_cell(26.0, ty));
+        let spot = at_cell(26.0, ty);
+        if let Ok(tplan) = crate::building::design(world, &torch_settings, spot, None) {
+            world.place_stamp(&torch_settings, spot, tplan, None);
+        }
     }
 
     // Lägg till bokmärken för de nya vyerna (ljus vs mörk, gruvor, grottor, bergsslott)
@@ -138,12 +146,6 @@ fn fire_bed(plan: &mut Plan, at: Spot, dx: i32, dy: i32, base: u8) {
         Coal,
         Flame,
     );
-}
-
-#[inline]
-fn stamp_torch(plan: &mut Plan, at: Spot) {
-    use Material::*;
-    put(plan, at, 0, 0, 0, 20, 22, Timber, Flame);
 }
 
 /// Slott byggt direkt in i berget: nedre portmur vid klippfoten, trappor uppför

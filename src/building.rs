@@ -383,18 +383,20 @@ pub enum Brush {
     Village,
     MarketStall,
     Tree,
+    Torch,
     Forest,
     Block,
     Erase,
 }
 impl Brush {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Road,
         Self::Wall,
         Self::Bridge,
         Self::House,
         Self::Village,
         Self::Tree,
+        Self::Torch,
         Self::Forest,
         Self::Block,
         Self::Erase,
@@ -411,6 +413,7 @@ impl Brush {
             Self::MarketStall => "Marknadsstånd",
             Self::Library => "Objektbibliotek",
             Self::Tree => "Träd",
+            Self::Torch => "Fackla",
             Self::Forest => "Skog",
             Self::Block => "Byggblock",
             Self::Erase => "Sudd",
@@ -420,7 +423,7 @@ impl Brush {
         matches!(self, Self::Road | Self::Wall | Self::Bridge)
     }
     pub fn paint(self) -> bool {
-        matches!(self, Self::Forest | Self::Block | Self::Erase)
+        matches!(self, Self::Forest | Self::Block | Self::Erase | Self::Torch)
     }
 }
 #[derive(Clone)]
@@ -1310,6 +1313,20 @@ pub fn design(
             }
         }
         Brush::Tree => tree(&mut plan, p, s.pine, w),
+        Brush::Torch => {
+            plan.insert(
+                p,
+                Some(Column {
+                    owner: 0,
+                    floor: FOLLOW,
+                    bottom: 0,
+                    eave: 18,
+                    top: 20,
+                    side: Material::Timber,
+                    cap: Material::Flame,
+                }),
+            );
+        }
         Brush::Forest => {
             let r = s.radius;
             let spacing = s.spacing;

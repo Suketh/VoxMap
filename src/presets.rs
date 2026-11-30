@@ -197,6 +197,59 @@ pub enum Preset {
     SquareStoneTower,
     RuinedTower,
     MageTower,
+    // 52 nya assets i alla kategorier
+    Watermill,
+    BellTower,
+    TimberBarn,
+    Granary,
+    Gatehouse,
+    TownHall,
+    DockWarehouse,
+    BoathouseLong,
+    StoneKeepTall,
+    LogCabin,
+    TimberGableHouse,
+    Apothecary,
+    Torch,
+    Brazier,
+    Bonfire,
+    MineElevator,
+    QuarryCut,
+    LavaFissure,
+    IceCave,
+    CliffShrine,
+    PineTree,
+    AncientPine,
+    WeepingWillow,
+    AutumnMaple,
+    PalmCluster,
+    BerryBush,
+    MossyLog,
+    LilyPond,
+    WagonLoad,
+    WoodPile,
+    AnvilStand,
+    WaterTrough,
+    Scarecrow,
+    PumpkinPatch,
+    FlowerArch,
+    BenchSet,
+    GallowsSign,
+    Flagpole,
+    StoneAltar,
+    MarketTent,
+    StandingStones,
+    CliffPillar,
+    BoulderCluster,
+    BasaltSpire,
+    MossySteps,
+    RockArch,
+    FishingBoat,
+    RowBoat,
+    HarborCrane,
+    StoneJetty,
+    TimberBridgeSmall,
+    LighthouseSmall,
 }
 
 impl Preset {
@@ -226,6 +279,18 @@ impl Preset {
                 | Self::SquareStoneTower
                 | Self::RuinedTower
                 | Self::MageTower
+                | Self::Watermill
+                | Self::BellTower
+                | Self::TimberBarn
+                | Self::Granary
+                | Self::Gatehouse
+                | Self::TownHall
+                | Self::DockWarehouse
+                | Self::BoathouseLong
+                | Self::StoneKeepTall
+                | Self::LogCabin
+                | Self::TimberGableHouse
+                | Self::Apothecary
         )
     }
     pub fn project_version(self) -> u32 {
@@ -245,7 +310,15 @@ impl Preset {
         }
     }
     pub fn spans_water(self) -> bool {
-        matches!(self, Self::Pier | Self::ArchBridge)
+        matches!(
+            self,
+            Self::Pier
+                | Self::ArchBridge
+                | Self::FishingBoat
+                | Self::RowBoat
+                | Self::StoneJetty
+                | Self::TimberBridgeSmall
+        )
     }
     pub const GROUPS: [(&'static str, &'static [Self]); 6] = [
         (
@@ -273,6 +346,18 @@ impl Preset {
                 Self::SquareStoneTower,
                 Self::RuinedTower,
                 Self::MageTower,
+                Self::Watermill,
+                Self::BellTower,
+                Self::TimberBarn,
+                Self::Granary,
+                Self::Gatehouse,
+                Self::TownHall,
+                Self::DockWarehouse,
+                Self::BoathouseLong,
+                Self::StoneKeepTall,
+                Self::LogCabin,
+                Self::TimberGableHouse,
+                Self::Apothecary,
             ],
         ),
         (
@@ -286,6 +371,14 @@ impl Preset {
                 Self::StreamCave,
                 Self::CampfireSite,
                 Self::SignalBeacon,
+                Self::Torch,
+                Self::Brazier,
+                Self::Bonfire,
+                Self::MineElevator,
+                Self::QuarryCut,
+                Self::LavaFissure,
+                Self::IceCave,
+                Self::CliffShrine,
             ],
         ),
         (
@@ -296,6 +389,14 @@ impl Preset {
                 Self::WindJuniper,
                 Self::ReedBed,
                 Self::OakBench,
+                Self::PineTree,
+                Self::AncientPine,
+                Self::WeepingWillow,
+                Self::AutumnMaple,
+                Self::PalmCluster,
+                Self::BerryBush,
+                Self::MossyLog,
+                Self::LilyPond,
             ],
         ),
         (
@@ -312,12 +413,47 @@ impl Preset {
                 Self::Cart,
                 Self::KitchenGarden,
                 Self::StoneGate,
+                Self::WagonLoad,
+                Self::WoodPile,
+                Self::AnvilStand,
+                Self::WaterTrough,
+                Self::Scarecrow,
+                Self::PumpkinPatch,
+                Self::FlowerArch,
+                Self::BenchSet,
+                Self::GallowsSign,
+                Self::Flagpole,
+                Self::StoneAltar,
+                Self::MarketTent,
             ],
         ),
-        ("Sten", &[Self::Boulder, Self::Cairn]),
+        (
+            "Sten",
+            &[
+                Self::Boulder,
+                Self::Cairn,
+                Self::StandingStones,
+                Self::CliffPillar,
+                Self::BoulderCluster,
+                Self::BasaltSpire,
+                Self::MossySteps,
+                Self::RockArch,
+            ],
+        ),
         (
             "Hamn och broar",
-            &[Self::Barrels, Self::Crates, Self::Pier, Self::ArchBridge],
+            &[
+                Self::Barrels,
+                Self::Crates,
+                Self::Pier,
+                Self::ArchBridge,
+                Self::FishingBoat,
+                Self::RowBoat,
+                Self::HarborCrane,
+                Self::StoneJetty,
+                Self::TimberBridgeSmall,
+                Self::LighthouseSmall,
+            ],
         ),
     ];
 
@@ -375,6 +511,58 @@ impl Preset {
             Self::SquareStoneTower => "Fyrkantigt stentorn",
             Self::RuinedTower => "Tornruin",
             Self::MageTower => "Klock- & stentorn",
+            Self::Watermill => "Vattenkvarn",
+            Self::BellTower => "Klockstapel",
+            Self::TimberBarn => "Timmerlada",
+            Self::Granary => "Härbre",
+            Self::Gatehouse => "Stadsport",
+            Self::TownHall => "Rådhus",
+            Self::DockWarehouse => "Hamnmagasin",
+            Self::BoathouseLong => "Lång båthall",
+            Self::StoneKeepTall => "Högborg",
+            Self::LogCabin => "Timmerstuga",
+            Self::TimberGableHouse => "Gavelhus",
+            Self::Apothecary => "Apotek",
+            Self::Torch => "Fackla",
+            Self::Brazier => "Fyrfat",
+            Self::Bonfire => "Stor brasa",
+            Self::MineElevator => "Gruvhiss",
+            Self::QuarryCut => "Stenbrott",
+            Self::LavaFissure => "Lavaspricka",
+            Self::IceCave => "Isgrotta",
+            Self::CliffShrine => "Bergshelgedom",
+            Self::PineTree => "Hög gran",
+            Self::AncientPine => "Gammal tall",
+            Self::WeepingWillow => "Tårpil",
+            Self::AutumnMaple => "Höstlönn",
+            Self::PalmCluster => "Palmdunge",
+            Self::BerryBush => "Bärbuske",
+            Self::MossyLog => "Mossig låga",
+            Self::LilyPond => "Näckrosdamm",
+            Self::WagonLoad => "Lastad vagn",
+            Self::WoodPile => "Vedtrave",
+            Self::AnvilStand => "Städ & ässja",
+            Self::WaterTrough => "Vattenho",
+            Self::Scarecrow => "Fågelskrämma",
+            Self::PumpkinPatch => "Pumpaland",
+            Self::FlowerArch => "Blomsterbåge",
+            Self::BenchSet => "Parkbänk",
+            Self::GallowsSign => "Värdshusskylt",
+            Self::Flagpole => "Flaggstång",
+            Self::StoneAltar => "Runaltare",
+            Self::MarketTent => "Marknadstält",
+            Self::StandingStones => "Domarring",
+            Self::CliffPillar => "Rauk / Stenstod",
+            Self::BoulderCluster => "Stenskravel",
+            Self::BasaltSpire => "Basaltspira",
+            Self::MossySteps => "Mossig trappa",
+            Self::RockArch => "Stenbåge",
+            Self::FishingBoat => "Fiskebåt",
+            Self::RowBoat => "Eka",
+            Self::HarborCrane => "Hamnkran",
+            Self::StoneJetty => "Stenpir",
+            Self::TimberBridgeSmall => "Liten träbro",
+            Self::LighthouseSmall => "Liten hamnfyr",
         }
     }
     pub fn extent(self) -> Spot {
@@ -429,6 +617,58 @@ impl Preset {
             Self::SquareStoneTower => (5, 5),
             Self::RuinedTower => (5, 5),
             Self::MageTower => (5, 5),
+            Self::Watermill => (7, 5),
+            Self::BellTower => (3, 3),
+            Self::TimberBarn => (9, 6),
+            Self::Granary => (5, 4),
+            Self::Gatehouse => (9, 4),
+            Self::TownHall => (10, 7),
+            Self::DockWarehouse => (9, 5),
+            Self::BoathouseLong => (4, 8),
+            Self::StoneKeepTall => (7, 7),
+            Self::LogCabin => (7, 5),
+            Self::TimberGableHouse => (6, 6),
+            Self::Apothecary => (6, 7),
+            Self::Torch => (1, 1),
+            Self::Brazier => (1, 1),
+            Self::Bonfire => (2, 2),
+            Self::MineElevator => (3, 3),
+            Self::QuarryCut => (6, 5),
+            Self::LavaFissure => (5, 4),
+            Self::IceCave => (5, 4),
+            Self::CliffShrine => (3, 3),
+            Self::PineTree => (3, 3),
+            Self::AncientPine => (4, 4),
+            Self::WeepingWillow => (4, 4),
+            Self::AutumnMaple => (3, 3),
+            Self::PalmCluster => (4, 3),
+            Self::BerryBush => (2, 2),
+            Self::MossyLog => (4, 1),
+            Self::LilyPond => (4, 3),
+            Self::WagonLoad => (4, 2),
+            Self::WoodPile => (3, 2),
+            Self::AnvilStand => (1, 1),
+            Self::WaterTrough => (3, 1),
+            Self::Scarecrow => (1, 1),
+            Self::PumpkinPatch => (3, 3),
+            Self::FlowerArch => (3, 1),
+            Self::BenchSet => (3, 1),
+            Self::GallowsSign => (1, 1),
+            Self::Flagpole => (4, 1),
+            Self::StoneAltar => (2, 2),
+            Self::MarketTent => (4, 3),
+            Self::StandingStones => (4, 4),
+            Self::CliffPillar => (2, 2),
+            Self::BoulderCluster => (3, 3),
+            Self::BasaltSpire => (2, 2),
+            Self::MossySteps => (2, 4),
+            Self::RockArch => (5, 2),
+            Self::FishingBoat => (2, 5),
+            Self::RowBoat => (1, 3),
+            Self::HarborCrane => (5, 1),
+            Self::StoneJetty => (2, 6),
+            Self::TimberBridgeSmall => (5, 2),
+            Self::LighthouseSmall => (3, 3),
         }
     }
     pub fn stamp(self, plan: &mut Plan, at: Spot, turn: i32, floor: u16) {
@@ -445,6 +685,19 @@ impl Preset {
                     | Self::PassBastion
                     | Self::CampfireSite
                     | Self::SignalBeacon
+                    | Self::Torch
+                    | Self::Brazier
+                    | Self::Bonfire
+                    | Self::MineElevator
+                    | Self::QuarryCut
+                    | Self::LavaFissure
+                    | Self::IceCave
+                    | Self::CliffShrine
+                    | Self::LilyPond
+                    | Self::FishingBoat
+                    | Self::RowBoat
+                    | Self::StoneJetty
+                    | Self::TimberBridgeSmall
             );
             let target_floor = if follow { crate::building::FOLLOW } else { floor };
             for ((x, y), col) in local {
@@ -520,6 +773,58 @@ impl Preset {
             Self::SquareStoneTower => stamp_square_stone_tower,
             Self::RuinedTower => stamp_ruined_tower,
             Self::MageTower => stamp_mage_tower,
+            Self::Watermill => crate::more_assets::stamp_watermill,
+            Self::BellTower => crate::more_assets::stamp_bell_tower,
+            Self::TimberBarn => crate::more_assets::stamp_timber_barn,
+            Self::Granary => crate::more_assets::stamp_granary,
+            Self::Gatehouse => crate::more_assets::stamp_gatehouse,
+            Self::TownHall => crate::more_assets::stamp_town_hall,
+            Self::DockWarehouse => crate::more_assets::stamp_dock_warehouse,
+            Self::BoathouseLong => crate::more_assets::stamp_boathouse_long,
+            Self::StoneKeepTall => crate::more_assets::stamp_stone_keep_tall,
+            Self::LogCabin => crate::more_assets::stamp_log_cabin,
+            Self::TimberGableHouse => crate::more_assets::stamp_timber_gable_house,
+            Self::Apothecary => crate::more_assets::stamp_apothecary,
+            Self::Torch => crate::more_assets::stamp_torch,
+            Self::Brazier => crate::more_assets::stamp_brazier,
+            Self::Bonfire => crate::more_assets::stamp_bonfire,
+            Self::MineElevator => crate::more_assets::stamp_mine_elevator,
+            Self::QuarryCut => crate::more_assets::stamp_quarry_cut,
+            Self::LavaFissure => crate::more_assets::stamp_lava_fissure,
+            Self::IceCave => crate::more_assets::stamp_ice_cave,
+            Self::CliffShrine => crate::more_assets::stamp_cliff_shrine,
+            Self::PineTree => crate::more_assets::stamp_pine_tree,
+            Self::AncientPine => crate::more_assets::stamp_ancient_pine,
+            Self::WeepingWillow => crate::more_assets::stamp_weeping_willow,
+            Self::AutumnMaple => crate::more_assets::stamp_autumn_maple,
+            Self::PalmCluster => crate::more_assets::stamp_palm_cluster,
+            Self::BerryBush => crate::more_assets::stamp_berry_bush,
+            Self::MossyLog => crate::more_assets::stamp_mossy_log,
+            Self::LilyPond => crate::more_assets::stamp_lily_pond,
+            Self::WagonLoad => crate::more_assets::stamp_wagon_load,
+            Self::WoodPile => crate::more_assets::stamp_wood_pile,
+            Self::AnvilStand => crate::more_assets::stamp_anvil_stand,
+            Self::WaterTrough => crate::more_assets::stamp_water_trough,
+            Self::Scarecrow => crate::more_assets::stamp_scarecrow,
+            Self::PumpkinPatch => crate::more_assets::stamp_pumpkin_patch,
+            Self::FlowerArch => crate::more_assets::stamp_flower_arch,
+            Self::BenchSet => crate::more_assets::stamp_bench_set,
+            Self::GallowsSign => crate::more_assets::stamp_gallows_sign,
+            Self::Flagpole => crate::more_assets::stamp_flagpole,
+            Self::StoneAltar => crate::more_assets::stamp_stone_altar,
+            Self::MarketTent => crate::more_assets::stamp_market_tent,
+            Self::StandingStones => crate::more_assets::stamp_standing_stones,
+            Self::CliffPillar => crate::more_assets::stamp_cliff_pillar,
+            Self::BoulderCluster => crate::more_assets::stamp_boulder_cluster,
+            Self::BasaltSpire => crate::more_assets::stamp_basalt_spire,
+            Self::MossySteps => crate::more_assets::stamp_mossy_steps,
+            Self::RockArch => crate::more_assets::stamp_rock_arch,
+            Self::FishingBoat => crate::more_assets::stamp_fishing_boat,
+            Self::RowBoat => crate::more_assets::stamp_row_boat,
+            Self::HarborCrane => crate::more_assets::stamp_harbor_crane,
+            Self::StoneJetty => crate::more_assets::stamp_stone_jetty,
+            Self::TimberBridgeSmall => crate::more_assets::stamp_timber_bridge_small,
+            Self::LighthouseSmall => crate::more_assets::stamp_lighthouse_small,
             _ => return None,
         })
     }

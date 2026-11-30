@@ -668,6 +668,8 @@ impl Editor {
         let s = &self.build_settings;
         let spacing = if s.brush == Brush::Forest {
             (s.radius / 3).max(1)
+        } else if s.brush == Brush::Torch {
+            10
         } else {
             (s.width / 3).max(1)
         };

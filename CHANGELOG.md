@@ -7,6 +7,9 @@ Alla ändringar i denna fork (`bjornkindstrom/VoxMap`) utöver uppströms `Suket
 ### Tillagt
 ### Ändrat
 - **Mjukare zoomövergång mellan karta och voxelvy (`editor.rs`)**: breddade lutningsintervallet (`ZOOM_TILT_START = 4.5` till `ZOOM_TILT_END = 22.0`), lät kartdraperingen tona ut mjukt över `scale = 12..34` och inkluderade `lod = 1` (`1..=4`) så att draperingen inte längre slår av tvärt vid `scale ≈ 20.8`.
+- **Ritbara och flyttbara facklor samt 52 nya assets (`more_assets.rs`, `building.rs`, `presets.rs`, `reference_caves.rs`)**:
+  - Nytt penselverktyg **`Fackla` (`Brush::Torch`)** för att rita/måla ut rader av facklor direkt på kartan, samt `Preset::Torch` och `Preset::Brazier` som flyttbara, kopierbara och raderbara objekt (gränsfacklorna på startkartan använder nu `Preset::Torch`).
+  - 52 nya assets fördelade över samtliga 6 kategorier (t.ex. vattenkvarn, klockstapel, timmerlada, härbre, stadsport, rådhus, apotek, gruvhiss, stenbrott, isgrotta, gran, tall, tårpil, höstlönn, bärbuske, pumpaland, runaltare, domarring, rauk, fiskebåt, eka, hamnkran och liten hamnfyr).
 - **4 varianter av stentorn & borttagning av assets (`presets.rs`, `houses.rs`, `house_ui.rs`, `build_ui.rs`, `editor.rs`)**:
   - Nya `Preset`-varianter: *Runt vakttorn*, *Fyrkantigt stentorn* (med fyrfat), *Tornruin* och *Klock- & stentorn*.
   - Borttagning av markerade byggnader/assets (`World::delete_house`) via `Delete`/`Backspace`, knappen **"🗑 Ta bort"** i inspektorn eller högerklicksmenyn (med fullt ångrastöd).
@@ -48,6 +51,9 @@ Första steget i forkens egen väg: valfri 2D-karta ska bli en levande 3D-värld
 ### Tillagt
 ### Ändrat
 - **Mjukare zoomövergång mellan karta och voxelvy (`editor.rs`)**: breddade lutningsintervallet (`ZOOM_TILT_START = 4.5` till `ZOOM_TILT_END = 22.0`), lät kartdraperingen tona ut mjukt över `scale = 12..34` och inkluderade `lod = 1` (`1..=4`) så att draperingen inte längre slår av tvärt vid `scale ≈ 20.8`.
+- **Ritbara och flyttbara facklor samt 52 nya assets (`more_assets.rs`, `building.rs`, `presets.rs`, `reference_caves.rs`)**:
+  - Nytt penselverktyg **`Fackla` (`Brush::Torch`)** för att rita/måla ut rader av facklor direkt på kartan, samt `Preset::Torch` och `Preset::Brazier` som flyttbara, kopierbara och raderbara objekt (gränsfacklorna på startkartan använder nu `Preset::Torch`).
+  - 52 nya assets fördelade över samtliga 6 kategorier (t.ex. vattenkvarn, klockstapel, timmerlada, härbre, stadsport, rådhus, apotek, gruvhiss, stenbrott, isgrotta, gran, tall, tårpil, höstlönn, bärbuske, pumpaland, runaltare, domarring, rauk, fiskebåt, eka, hamnkran och liten hamnfyr).
 - **4 varianter av stentorn & borttagning av assets (`presets.rs`, `houses.rs`, `house_ui.rs`, `build_ui.rs`, `editor.rs`)**:
   - Nya `Preset`-varianter: *Runt vakttorn*, *Fyrkantigt stentorn* (med fyrfat), *Tornruin* och *Klock- & stentorn*.
   - Borttagning av markerade byggnader/assets (`World::delete_house`) via `Delete`/`Backspace`, knappen **"🗑 Ta bort"** i inspektorn eller högerklicksmenyn (med fullt ångrastöd).
@@ -78,6 +84,9 @@ Första steget i forkens egen väg: valfri 2D-karta ska bli en levande 3D-värld
 ### Tillagt
 ### Ändrat
 - **Mjukare zoomövergång mellan karta och voxelvy (`editor.rs`)**: breddade lutningsintervallet (`ZOOM_TILT_START = 4.5` till `ZOOM_TILT_END = 22.0`), lät kartdraperingen tona ut mjukt över `scale = 12..34` och inkluderade `lod = 1` (`1..=4`) så att draperingen inte längre slår av tvärt vid `scale ≈ 20.8`.
+- **Ritbara och flyttbara facklor samt 52 nya assets (`more_assets.rs`, `building.rs`, `presets.rs`, `reference_caves.rs`)**:
+  - Nytt penselverktyg **`Fackla` (`Brush::Torch`)** för att rita/måla ut rader av facklor direkt på kartan, samt `Preset::Torch` och `Preset::Brazier` som flyttbara, kopierbara och raderbara objekt (gränsfacklorna på startkartan använder nu `Preset::Torch`).
+  - 52 nya assets fördelade över samtliga 6 kategorier (t.ex. vattenkvarn, klockstapel, timmerlada, härbre, stadsport, rådhus, apotek, gruvhiss, stenbrott, isgrotta, gran, tall, tårpil, höstlönn, bärbuske, pumpaland, runaltare, domarring, rauk, fiskebåt, eka, hamnkran och liten hamnfyr).
 - **4 varianter av stentorn & borttagning av assets (`presets.rs`, `houses.rs`, `house_ui.rs`, `build_ui.rs`, `editor.rs`)**:
   - Nya `Preset`-varianter: *Runt vakttorn*, *Fyrkantigt stentorn* (med fyrfat), *Tornruin* och *Klock- & stentorn*.
   - Borttagning av markerade byggnader/assets (`World::delete_house`) via `Delete`/`Backspace`, knappen **"🗑 Ta bort"** i inspektorn eller högerklicksmenyn (med fullt ångrastöd).
@@ -96,6 +105,9 @@ Första steget i forkens egen väg: valfri 2D-karta ska bli en levande 3D-värld
 ### Tillagt
 ### Ändrat
 - **Mjukare zoomövergång mellan karta och voxelvy (`editor.rs`)**: breddade lutningsintervallet (`ZOOM_TILT_START = 4.5` till `ZOOM_TILT_END = 22.0`), lät kartdraperingen tona ut mjukt över `scale = 12..34` och inkluderade `lod = 1` (`1..=4`) så att draperingen inte längre slår av tvärt vid `scale ≈ 20.8`.
+- **Ritbara och flyttbara facklor samt 52 nya assets (`more_assets.rs`, `building.rs`, `presets.rs`, `reference_caves.rs`)**:
+  - Nytt penselverktyg **`Fackla` (`Brush::Torch`)** för att rita/måla ut rader av facklor direkt på kartan, samt `Preset::Torch` och `Preset::Brazier` som flyttbara, kopierbara och raderbara objekt (gränsfacklorna på startkartan använder nu `Preset::Torch`).
+  - 52 nya assets fördelade över samtliga 6 kategorier (t.ex. vattenkvarn, klockstapel, timmerlada, härbre, stadsport, rådhus, apotek, gruvhiss, stenbrott, isgrotta, gran, tall, tårpil, höstlönn, bärbuske, pumpaland, runaltare, domarring, rauk, fiskebåt, eka, hamnkran och liten hamnfyr).
 - **4 varianter av stentorn & borttagning av assets (`presets.rs`, `houses.rs`, `house_ui.rs`, `build_ui.rs`, `editor.rs`)**:
   - Nya `Preset`-varianter: *Runt vakttorn*, *Fyrkantigt stentorn* (med fyrfat), *Tornruin* och *Klock- & stentorn*.
   - Borttagning av markerade byggnader/assets (`World::delete_house`) via `Delete`/`Backspace`, knappen **"🗑 Ta bort"** i inspektorn eller högerklicksmenyn (med fullt ångrastöd).
