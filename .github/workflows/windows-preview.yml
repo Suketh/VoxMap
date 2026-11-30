@@ -1,0 +1,40 @@
+name: Windows-paket för granskning
+
+on:
+  push:
+    branches: [codex/samkor-bjorns-fork]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Bygg VoxMap
+        run: cargo build --release --locked
+
+      - name: Testa och skapa provvärlden
+        shell: pwsh
+        run: |
+          $env:VOXMAP_PREVIEW_DIR = $env:RUNNER_TEMP
+          cargo test --release --locked
+
+      - name: Samla programmet och provvärldarna
+        shell: pwsh
+        run: |
+          $package = New-Item -ItemType Directory -Path target/windows-preview
+          Copy-Item -LiteralPath target/release/voxmap.exe -Destination (Join-Path $package VoxMap.exe)
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP Hyddan-och-fiskarstugan.voxmap), 'assets/Borgfors-fiskeby.voxmap', 'build/Prova-VoxMap.txt' -Destination $package
+          Copy-Item -LiteralPath assets/zaddyfi-nature/LICENSE.txt -Destination (Join-Path $package ZaddyFi-LICENSE.txt)
+
+      - name: Publicera testpaketet
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: VoxMap-samkorning-Windows-x64
+          path: target/windows-preview/
+          if-no-files-found: error
