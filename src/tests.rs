@@ -1274,6 +1274,20 @@ fn natural_road_network_routes_around_lakes_and_connects_villages() {
     assert!(!w.build.cells().is_empty());
     w.replay(&cmd, false);
     assert!(w.build.cells().is_empty());
+
+    // `village_exit` picks the existing road exit facing the target village.
+    let mut w2 = World::new(island());
+    let vs = crate::building::Settings {
+        brush: crate::building::Brush::Village,
+        ..Default::default()
+    };
+    let spot = (240, 240);
+    let plan = crate::building::design(&w2, &vs, spot, None).unwrap();
+    w2.place_stamp(&vs, spot, plan, None);
+    let exit_east = crate::settlement::village_exit(&w2, (15, 15), (30, 15));
+    let exit_west = crate::settlement::village_exit(&w2, (15, 15), (2, 15));
+    assert!(exit_east.0 > 15, "eastbound road should leave from east exit");
+    assert!(exit_west.0 < 15, "westbound road should leave from west exit");
 }
 
 #[test]
@@ -1306,6 +1320,66 @@ fn roads_clear_entire_trees_instead_of_slicing_them() {
             .values()
             .any(|c| matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine)),
         "entire tree should be cleared when touched by a road"
+    );
+}
+
+#[test]
+fn bundled_online_sample_maps_decode_and_interpret() {
+    for (name, bytes) in [
+        (
+            "Nordisk Fjord",
+            include_bytes!("../assets/maps/nordic_fjords.jpg").as_slice(),
+        ),
+        (
+            "Öken & Oas",
+            include_bytes!("../assets/maps/desert_oasis.jpg").as_slice(),
+        ),
+        (
+            "Djungel & Vulkan",
+            include_bytes!("../assets/maps/jungle_volcano.jpg").as_slice(),
+        ),
+        (
+            "Målat Kungarike",
+            include_bytes!("../assets/maps/painted_kingdom.jpg").as_slice(),
+        ),
+    ] {
+        let src = crate::import::read_bytes(name, bytes).unwrap();
+        let base = crate::import::interpret(src, vec![]);
+        assert!(base.imported.is_some(), "{name} should interpret cleanly");
+    }
+}
+
+#[test]
+fn painted_water_matches_connected_water_color() {
+    let orig = island();
+    let w_len = orig.level.w;
+    let mut level = orig.level.clone();
+    level.cells[10 * w_len + 10] = Cell {
+        rgb: [20, 200, 180],
+        coverage: 255,
+        height: 4,
+        lake: true,
+    };
+    let mut w = World::new(Arc::new(Base {
+        seed: orig.seed,
+        imported: None,
+        level,
+        bounds: orig.bounds,
+    }));
+    w.set(
+        10 * w_len + 12,
+        Some(crate::world::Edit {
+            height: 4,
+            lake: true,
+        }),
+    );
+    w.flush();
+    let painted = w.cell(12, 10);
+    assert!(painted.lake);
+    assert!(
+        painted.rgb[1] > 160 && painted.rgb[2] > 150 && painted.rgb[0] < 60,
+        "painted water {:?} should match nearby turquoise water",
+        painted.rgb
     );
 }
 

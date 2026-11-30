@@ -150,12 +150,32 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     } else {
         (c.land(), c.lake, if c.land() { c.height as f32 } else { 0. }, c.rgb)
     };
-    let kind = bank.as_ref().map(|b| b.terrain).or_else(|| {
+    let mut kind = bank.as_ref().map(|b| b.terrain).or_else(|| {
         w.base
             .imported
             .as_ref()
             .and_then(|m| m.at(px.floor() as i32, py.floor() as i32))
     });
+    if is_lake && !kind.is_some_and(|k| matches!(k, crate::import::Terrain::Sea | crate::import::Terrain::Lake | crate::import::Terrain::River | crate::import::Terrain::Water)) {
+        if let Some(m) = w.base.imported.as_ref() {
+            let (cx, cy) = (px.floor() as i32, py.floor() as i32);
+            'find_wet: for dist in [1, 3, 6, 12, 24] {
+                for (dx, dy) in [(dist, 0), (-dist, 0), (0, dist), (0, -dist)] {
+                    if let Some(t) = m.at(cx + dx, cy + dy) {
+                        if matches!(
+                            t,
+                            crate::import::Terrain::Sea
+                                | crate::import::Terrain::Lake
+                                | crate::import::Terrain::River
+                        ) {
+                            kind = Some(t);
+                            break 'find_wet;
+                        }
+                    }
+                }
+            }
+        }
+    }
     let sea = bank.is_none()
         && !is_land
         && kind == Some(crate::import::Terrain::Sea)

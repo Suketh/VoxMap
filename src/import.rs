@@ -275,6 +275,23 @@ pub fn is_image(path: &Path) -> bool {
 }
 pub fn read(path: &Path) -> crate::project::Result<Arc<Source>> {
     let reader = ImageReader::open(path)?.with_guessed_format()?;
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    decode_reader(reader, name)
+}
+
+pub fn read_bytes(name: &str, bytes: &[u8]) -> crate::project::Result<Arc<Source>> {
+    let reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    decode_reader(reader, name.to_string())
+}
+
+fn decode_reader<R: std::io::BufRead + std::io::Seek>(
+    reader: ImageReader<R>,
+    name: String,
+) -> crate::project::Result<Arc<Source>> {
     if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg)) {
         return Err("Välj en PNG- eller JPEG-bild.".into());
     }
@@ -294,11 +311,6 @@ pub fn read(path: &Path) -> crate::project::Result<Arc<Source>> {
     if original_size[0].max(original_size[1]) > MAX_SIDE {
         image = image.resize(MAX_SIDE, MAX_SIDE, FilterType::Triangle);
     }
-    let name = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
     Ok(Arc::new(Source {
         name,
         original_size,

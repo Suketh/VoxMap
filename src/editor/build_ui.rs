@@ -376,6 +376,7 @@ impl Editor {
         let mut example = false;
         let mut cancel = false;
         let mut import = false;
+        let mut bundled: Option<(&'static str, &'static [u8])> = None;
         let response = egui::Modal::new(egui::Id::new("ny_värld")).show(ctx, |ui| {
             ui.heading("Ny värld");
             if ui
@@ -385,6 +386,34 @@ impl Editor {
             {
                 import = true;
             }
+            ui.separator();
+            ui.label("Inbyggda exempelkartor (ComfyUI)");
+            ui.horizontal_wrapped(|ui| {
+                for &(name, bytes) in [
+                    (
+                        "Nordisk Fjord",
+                        include_bytes!("../../assets/maps/nordic_fjords.jpg").as_slice(),
+                    ),
+                    (
+                        "Öken & Oas",
+                        include_bytes!("../../assets/maps/desert_oasis.jpg").as_slice(),
+                    ),
+                    (
+                        "Djungel & Vulkan",
+                        include_bytes!("../../assets/maps/jungle_volcano.jpg").as_slice(),
+                    ),
+                    (
+                        "Målat Kungarike",
+                        include_bytes!("../../assets/maps/painted_kingdom.jpg").as_slice(),
+                    ),
+                ]
+                .iter()
+                {
+                    if ui.button(name).clicked() {
+                        bundled = Some((name, bytes));
+                    }
+                }
+            });
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label("Världsfrö");
@@ -407,6 +436,13 @@ impl Editor {
             });
         });
         self.new_seed = Some(seed);
+        if let Some((name, bytes)) = bundled {
+            self.new_seed = None;
+            if self.may_leave() {
+                self.import_dialog = Some(super::import_ui::ImportDialog::open_bytes(ctx, name, bytes));
+            }
+            return;
+        }
         if import {
             self.pick_image(ctx);
             return;

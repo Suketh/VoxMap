@@ -416,11 +416,54 @@ impl World {
                             break;
                         }
                     }
-                    [
-                        40. + shallow * 32. + grain,
-                        111. + shallow * 49. + grain,
-                        137. + shallow * 29. + grain,
-                    ]
+                    let mut connected: Option<[u8; 3]> = None;
+                    'ring: for dist in (1..=48i32).step_by(1) {
+                        if dist > 8 && dist % 2 == 1 {
+                            continue;
+                        }
+                        for (a, b) in [
+                            (dist, 0),
+                            (-dist, 0),
+                            (0, dist),
+                            (0, -dist),
+                            (dist, dist),
+                            (-dist, dist),
+                            (dist, -dist),
+                            (-dist, -dist),
+                        ] {
+                            let nx = px + a;
+                            let ny = py + b;
+                            if (0..self.base.level.w as i32).contains(&nx)
+                                && (0..self.base.level.h as i32).contains(&ny)
+                            {
+                                let n = self.base.level.get(nx, ny);
+                                if !n.land() {
+                                    connected = Some(if n.rgb == [0, 0, 0] {
+                                        crate::import::Terrain::Sea.color()
+                                    } else {
+                                        n.rgb
+                                    });
+                                    break 'ring;
+                                } else if n.lake {
+                                    connected = Some(n.rgb);
+                                    break 'ring;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(c_rgb) = connected {
+                        [
+                            (c_rgb[0] as f32 + shallow * 6. + grain).clamp(0., 255.),
+                            (c_rgb[1] as f32 + shallow * 8. + grain).clamp(0., 255.),
+                            (c_rgb[2] as f32 + shallow * 6. + grain).clamp(0., 255.),
+                        ]
+                    } else {
+                        [
+                            40. + shallow * 32. + grain,
+                            111. + shallow * 49. + grain,
+                            137. + shallow * 29. + grain,
+                        ]
+                    }
                 } else {
                     let h = |x, y| level.get(x, y).height as f32;
                     let dx = (h(px + 1, py) - h(px - 1, py)) * 0.28;

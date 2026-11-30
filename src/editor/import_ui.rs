@@ -37,6 +37,18 @@ impl ImportDialog {
             selected: Terrain::Water,
         }
     }
+    pub(super) fn open_bytes(ctx: &egui::Context, name: &'static str, bytes: &'static [u8]) -> Self {
+        Self {
+            pending: Some(worker(ctx, move || {
+                let source = import::read_bytes(name, bytes).map_err(|e| e.to_string())?;
+                Ok(import::interpret(source, vec![]))
+            })),
+            base: None,
+            images: None,
+            error: None,
+            selected: Terrain::Water,
+        }
+    }
     fn preview(&mut self, ctx: &egui::Context, base: Arc<Base>) {
         let m = base.imported.as_ref().unwrap();
         let src = &m.source.image;

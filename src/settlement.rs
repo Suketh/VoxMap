@@ -394,6 +394,39 @@ pub fn natural_path(w: &World, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32,
     vec![]
 }
 
+/// Finds the best existing road exit near `center` facing toward `target`.
+pub fn village_exit(w: &World, center: (i32, i32), target: (i32, i32)) -> (i32, i32) {
+    let mut best = center;
+    let mut best_score = f32::MAX;
+    for dy in -6i32..=6 {
+        for dx in -6i32..=6 {
+            let d2 = dx * dx + dy * dy;
+            if !(4..=36).contains(&d2) {
+                continue;
+            }
+            let cell = (center.0 + dx, center.1 + dy);
+            let c = w.cell(cell.0, cell.1);
+            if !c.land() || c.lake {
+                continue;
+            }
+            let has_road = (2..SUB).step_by(4).any(|oy| {
+                (2..SUB)
+                    .step_by(4)
+                    .any(|ox| w.build.get(0, (cell.0 * SUB + ox, cell.1 * SUB + oy)).is_some_and(|col| col.is_path()))
+            });
+            if has_road {
+                let dist_to_target = ((cell.0 - target.0) as f32).hypot((cell.1 - target.1) as f32);
+                let score = dist_to_target - (d2 as f32).sqrt() * 0.15;
+                if score < best_score {
+                    best_score = score;
+                    best = cell;
+                }
+            }
+        }
+    }
+    best
+}
+
 /// Connects all villages in `w` via a Minimum Spanning Tree of natural terrain-following roads.
 pub fn build_road_network(w: &mut World) -> Option<(Command, usize)> {
     let n = w.villages.len();
@@ -433,8 +466,10 @@ pub fn build_road_network(w: &mut World) -> Option<(Command, usize)> {
     let mut plan = Plan::new();
     let mut connected = 0usize;
     for (u, v) in edges {
-        let a = (w.villages[u].x as i32, w.villages[u].y as i32);
-        let b = (w.villages[v].x as i32, w.villages[v].y as i32);
+        let ca = (w.villages[u].x as i32, w.villages[u].y as i32);
+        let cb = (w.villages[v].x as i32, w.villages[v].y as i32);
+        let a = village_exit(w, ca, cb);
+        let b = village_exit(w, cb, ca);
         let path = natural_path(w, a, b);
         if path.len() < 2 {
             continue;

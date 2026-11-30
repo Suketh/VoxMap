@@ -254,6 +254,8 @@ impl Atlas {
             image_area(&world.levels[2], b),
             TextureOptions::LINEAR,
         );
+        self.coast
+            .set(crate::cartography::coastal_water(l), TextureOptions::LINEAR);
     }
 }
 pub fn map(p: &Painter, rect: Rect, camera: Camera, world: &World, atlas: &Atlas) {
