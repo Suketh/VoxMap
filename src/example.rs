@@ -212,6 +212,7 @@ fn borgfors() -> (World, Camera) {
             center: [focus.x, focus.y],
             scale,
             voxel: true,
+            ..Camera::default()
         };
         camera.pin(
             rect,
@@ -279,6 +280,7 @@ fn harbor() -> (World, Camera) {
         center: [563., 660.],
         scale: 113.,
         voxel: true,
+        ..Camera::default()
     };
     let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
     let focus = pos2(563., 660.85);
@@ -365,6 +367,7 @@ pub fn village() -> (World, Camera) {
         center: [512., 384.],
         scale: 98.,
         voxel: true,
+        ..Camera::default()
     };
     let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.));
     let focus = pos2(512., 384.);

@@ -112,6 +112,8 @@ impl Editor {
                 if ui.button("Visa orten").clicked() {
                     let v = &self.world.villages[i];
                     let pos = pos2(v.x as f32 + 0.5, v.y as f32 + 0.5);
+                    self.motion = None;
+                    self.camera.blend = 1.;
                     self.camera.scale = 24.;
                     self.camera.pin(
                         self.canvas,
@@ -151,7 +153,9 @@ impl Editor {
                         for &[x, y] in &self.world.regions[i].border {
                             bounds.extend_with(pos2(x as f32, y as f32));
                         }
+                        self.motion = None;
                         self.camera.voxel = false;
+                        self.camera.blend = 1.;
                         self.camera.fit(
                             self.canvas,
                             crate::world::Area {

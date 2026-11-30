@@ -133,7 +133,7 @@ fn settings(preset: Preset, turn: i32) -> Settings {
     }
 }
 
-fn reserved(world: &World, min: [i32; 2], max: [i32; 2]) -> bool {
+pub(crate) fn reserved(world: &World, min: [i32; 2], max: [i32; 2]) -> bool {
     world
         .regions
         .iter()

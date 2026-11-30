@@ -23,6 +23,7 @@ pub fn mesh(preset: Preset, turn: i32, rect: Rect) -> Mesh {
         center: [0.; 2],
         scale: 128.,
         voxel: true,
+        ..Camera::default()
     };
     let origin = Rect::from_min_max(Pos2::ZERO, Pos2::ZERO);
     let step = 1. / crate::building::SUB as f32;
@@ -46,6 +47,7 @@ pub fn mesh(preset: Preset, turn: i32, rect: Rect) -> Mesh {
             step,
             rise: cam.scale * cam.relief(),
             detailed: true,
+            quadrant: 0,
             ground_contact: [0.; 4],
         }
         .object(sample(x, y), neighbors, c, (x, y), 1., profile);

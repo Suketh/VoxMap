@@ -601,6 +601,7 @@ fn imported_resources_effects_and_tree_shapes_are_distinct_and_survive_reopening
         center: [56., 12.],
         voxel: true,
         scale: 54.,
+        ..Camera::default()
     };
     project::save(&file, &world, cam).unwrap();
     let (loaded, cam) = project::load(&file, island()).unwrap();
@@ -713,6 +714,7 @@ fn imported_map_separates_connected_water_and_builds_hills_trees_and_crops() {
         voxel: true,
         center: [72., 40.],
         scale: 96.,
+        ..Camera::default()
     };
     let p = pos2(72.50, 40.50);
     assert!(crate::terrain::height(cam, p, &world) > world.surface(p.x, p.y).0 + 1.);
@@ -774,6 +776,7 @@ fn png_and_jpeg_import_save_without_the_source_and_keep_color_corrections() {
                 voxel: true,
                 center: [43., 26.],
                 scale: 6.,
+                ..Camera::default()
             },
         )
         .unwrap();
@@ -868,6 +871,7 @@ fn island() -> Arc<Base> {
         })
         .collect();
     Arc::new(Base {
+        fork_coast: false,
         seed: None,
         polar: false,
         imported: None,
@@ -933,6 +937,7 @@ fn save_over_existing_file_reopens_camera_edits_and_villages() {
         center: [19.25, 8.75],
         scale: 8.,
         voxel: true,
+        ..Camera::default()
     };
     project::save(&path, &world, Camera::default()).unwrap();
     let v = Village {
@@ -992,6 +997,7 @@ fn both_views_pin_the_same_terrain_and_hit_visible_voxel_faces() {
         center: [13.5, 11.5],
         scale: 9.,
         voxel: false,
+        ..Camera::default()
     };
     let focus = cam.pick(r, r.center(), &world).0;
     cam.toggle(r, &world);
@@ -1036,6 +1042,7 @@ fn picking_follows_both_halves_of_a_pitched_roof_cell() {
         center: [10., 10.],
         scale: 120.,
         voxel: true,
+        ..Camera::default()
     };
     let r = Rect::from_center_size(Pos2::ZERO, vec2(900., 620.));
     let mut elevations = Vec::new();
@@ -1115,6 +1122,7 @@ fn micro_grid_distinguishes_neighbors_and_undo_rebuilds_distant_lods() {
         center: [10.5, 9.5],
         scale: 160.,
         voxel: true,
+        ..Camera::default()
     };
     let r = Rect::from_min_size(Pos2::ZERO, vec2(600., 400.));
     let (x, y) = crate::building::center(left);
@@ -1446,4 +1454,630 @@ fn distant_construction_does_not_increase_geometry_in_the_editing_view() {
     let after = crate::terrain::mesh(r, cam, &w);
     assert_eq!(before.vertices.len(), after.vertices.len());
     assert_eq!(before.indices.len(), after.indices.len());
+}
+
+/// Software rasteriser for `egui::Mesh` (vertex colours only), so tests can look at views.
+pub(crate) fn rasterise(mesh: &eframe::egui::Mesh, r: Rect, bg: [u8; 3]) -> image::RgbImage {
+    rasterise_with(mesh, r, bg, None)
+}
+/// As `rasterise`, sampling `texture` (nearest texel, alpha blended) when given.
+pub(crate) fn rasterise_with(
+    mesh: &eframe::egui::Mesh,
+    r: Rect,
+    bg: [u8; 3],
+    texture: Option<&eframe::egui::ColorImage>,
+) -> image::RgbImage {
+    let (w, h) = (r.width() as u32, r.height() as u32);
+    let mut img = image::RgbImage::from_pixel(w, h, image::Rgb(bg));
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let v = [t[0], t[1], t[2]].map(|i| mesh.vertices[i as usize]);
+        let p = v.map(|v| v.pos - r.min);
+        let area = (p[1] - p[0]).x * (p[2] - p[0]).y - (p[1] - p[0]).y * (p[2] - p[0]).x;
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let x0 = p
+            .iter()
+            .map(|q| q.x)
+            .fold(f32::MAX, f32::min)
+            .floor()
+            .max(0.) as u32;
+        let x1 = (p.iter().map(|q| q.x).fold(f32::MIN, f32::max).ceil() as u32).min(w);
+        let y0 = p
+            .iter()
+            .map(|q| q.y)
+            .fold(f32::MAX, f32::min)
+            .floor()
+            .max(0.) as u32;
+        let y1 = (p.iter().map(|q| q.y).fold(f32::MIN, f32::max).ceil() as u32).min(h);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let q = vec2(x as f32 + 0.5, y as f32 + 0.5);
+                let edge = |a: eframe::egui::Vec2, b: eframe::egui::Vec2| {
+                    (b - a).x * (q.y - a.y) - (b - a).y * (q.x - a.x)
+                };
+                let wts = [edge(p[1], p[2]), edge(p[2], p[0]), edge(p[0], p[1])].map(|e| e / area);
+                if wts.iter().all(|&e| e >= -1e-4) {
+                    let mut c = [0, 1, 2, 3].map(|ch| {
+                        (0..3)
+                            .map(|k| wts[k] * v[k].color.to_array()[ch] as f32)
+                            .sum::<f32>()
+                    });
+                    if let Some(t) = texture {
+                        let uv = (0..3).fold(vec2(0., 0.), |a, k| a + v[k].uv.to_vec2() * wts[k]);
+                        let tx = ((uv.x * t.size[0] as f32) as usize).min(t.size[0] - 1);
+                        let ty = ((uv.y * t.size[1] as f32) as usize).min(t.size[1] - 1);
+                        let texel = t.pixels[ty * t.size[0] + tx].to_array();
+                        for ch in 0..4 {
+                            c[ch] *= texel[ch] as f32 / 255.;
+                        }
+                    }
+                    let a = c[3] / 255.;
+                    let under = img.get_pixel(x, y).0;
+                    // Colours are premultiplied, as in egui.
+                    let out = [0, 1, 2].map(|ch| (c[ch] + under[ch] as f32 * (1. - a)) as u8);
+                    img.put_pixel(x, y, image::Rgb(out));
+                }
+            }
+        }
+    }
+    img
+}
+
+#[test]
+fn every_heading_and_tilt_picks_ground_and_roofs_where_they_are_drawn() {
+    let (mut w, cam) = crate::example::village();
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.));
+    let _ = &mut w;
+    let preview = std::env::var_os("VOXMAP_PREVIEW_DIR");
+    let mut failures = Vec::new();
+    for turn in [0., 25., 45., 90., 115., 180., 205., 270., 295., -65.] {
+        for blend in [1., 0.6] {
+            let mut cam = Camera {
+                center: [512., 384.],
+                scale: crate::building::BUILD_ZOOM,
+                voxel: true,
+                turn,
+                blend,
+            };
+            let _ = cam;
+            cam.center = [512., 384.];
+            // Village street, a house roof and open meadow.
+            for at in [
+                pos2(511.23, 384.03),
+                pos2(512.03, 383.28),
+                pos2(509.07, 386.53),
+            ] {
+                let z = cam.display_height(at, &w);
+                let screen = cam.project(r, at.x, at.y, z);
+                let (hit, height) = cam.pick(r, screen, &w);
+                // Something nearer the viewer may cover the point; then it must be higher.
+                if !(hit.distance(at) < 0.01 || height > z + 0.05) {
+                    failures.push(format!(
+                        "vridning {turn}° tippning {blend}: {at:?} gav {hit:?} ({height} mot {z})"
+                    ));
+                }
+            }
+            if let (Some(dir), true) = (&preview, blend == 1.) {
+                let mesh = crate::view::voxel_mesh(r, cam, &w);
+                rasterise(&mesh, r, [25, 47, 58])
+                    .save(std::path::Path::new(dir).join(format!("vrid-{turn}.png")))
+                    .unwrap();
+            }
+        }
+    }
+    let _ = cam;
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore]
+fn mesh_timing() {
+    let w = World::new(Base::bellaria());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
+    for scale in [0.4, 1., 3., 8., 24., 96.] {
+        for blend in [0.1, 0.5, 1.] {
+            let cam = Camera {
+                center: [1000., 900.],
+                scale,
+                voxel: true,
+                blend,
+                ..Camera::default()
+            };
+            let t = std::time::Instant::now();
+            let m = crate::view::voxel_mesh(r, cam, &w);
+            eprintln!(
+                "skala {scale:5} tippning {blend}: {:6.1} ms, {} trianglar",
+                t.elapsed().as_secs_f64() * 1e3,
+                m.indices.len() / 3
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn drape_preview() {
+    let Some(dir) = std::env::var_os("VOXMAP_PREVIEW_DIR") else {
+        return;
+    };
+    let w = World::new(Base::bellaria());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.));
+    let ctx = eframe::egui::Context::default();
+    let mut drape = crate::drape::Drape::new(&ctx);
+    for (name, scale, center) in [("naer", 24., [1100., 760.]), ("mellan", 6., [1100., 760.])] {
+        for blend in [0., 0.5, 1.] {
+            let cam = Camera {
+                center,
+                scale,
+                voxel: true,
+                blend,
+                ..Camera::default()
+            };
+            let input = eframe::egui::RawInput {
+                max_texture_side: Some(16384),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| drape.ensure(ctx, &w, cam, r, 0));
+            let mapping = drape.mapping();
+            let mesh =
+                crate::terrain::pan::PanCache::default().mesh_with_mapping(r, cam, &w, &mapping);
+            let region = drape.region().unwrap();
+            let window = drape.compose(&w, region);
+            let material = crate::materials::image();
+            let size = drape.size();
+            let mut atlas = eframe::egui::ColorImage::new(size, eframe::egui::Color32::TRANSPARENT);
+            for y in 0..material.size[1] {
+                for x in 0..material.size[0] {
+                    atlas.pixels[y * size[0] + x] = material.pixels[y * material.size[0] + x];
+                }
+            }
+            for y in 0..window.size[1] {
+                for x in 0..window.size[0] {
+                    atlas.pixels[y * size[0] + material.size[0] + x] =
+                        window.pixels[y * window.size[0] + x];
+                }
+            }
+            rasterise_with(&mesh, r, [25, 47, 58], Some(&atlas))
+                .save(std::path::Path::new(&dir).join(format!("drape-{name}-{blend}.png")))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn micro_coastline_rounds_hard_convex_and_concave_corners() {
+    let w = World::new(island());
+    // `island()` has land on 1..35 x 1..29: (1, 1) is a convex 90-degree corner.
+    let (tip_land, _, _, _) = w.surface_sample(1.05, 1.05);
+    assert!(!tip_land, "outer 90-degree tip should be rounded off");
+    let (center_land, _, _, _) = w.surface_sample(1.5, 1.5);
+    assert!(center_land, "cell center should remain land");
+
+    // Create a 1-cell water notch at (10, 1) -> concave 90-degree inner corners at (10, 1).
+    let mut bay = World::new(island());
+    bay.set(
+        bay.base.level.w + 10,
+        Some(crate::world::Edit {
+            biome: None,
+            height: 0,
+            lake: true,
+        }),
+    );
+    bay.flush();
+    // Water cell (10, 1) has land on West (9, 1), East (11, 1), and South (10, 2):
+    // its SW and SE corners should be rounded in as dry land.
+    let (inner_fillet, inner_lake, z, _) = bay.surface_sample(10.05, 1.95);
+    assert!(
+        inner_fillet && !inner_lake && z > 0.,
+        "inner 90-degree corner should round smoothly"
+    );
+    let (_, bay_lake, _, _) = bay.surface_sample(10.5, 1.5);
+    assert!(bay_lake, "bay center should stay water");
+
+    // 95% of coastline cells slope smoothly toward 0 instead of dropping as a vertical cliff.
+    let (shore_land, _, shore_z, _) = w.surface_sample(1.5, 1.01);
+    assert!(
+        shore_land && shore_z < 7.,
+        "shoreline should slope down smoothly"
+    );
+}
+
+#[test]
+fn village_styles_produce_distinct_materials_and_restyle_works() {
+    use crate::building::{Brush, Material, Settings, VillageStyle};
+    let mut w = World::new(island());
+    let spot = (240, 240);
+    let s = Settings {
+        brush: Brush::House,
+        style: VillageStyle::Desert,
+        ..Settings::default()
+    };
+    let plan = crate::building::design(&w, &s, spot, None).unwrap();
+    w.place_stamp(&s, spot, plan, None);
+    let id = *w.houses.keys().next().unwrap();
+    assert_eq!(w.houses[&id].style, VillageStyle::Desert);
+    let center = w.houses[&id].center();
+    let wall_col = w.build.get(0, (center.0 + 7, center.1 + 4)).unwrap();
+    assert_eq!(wall_col.side, Material::Sandstone);
+
+    w.restyle_house(id, VillageStyle::Nordic).unwrap();
+    assert_eq!(w.houses[&id].style, VillageStyle::Nordic);
+    let nordic_col = w.build.get(0, (center.0 + 2, center.1 + 5)).unwrap();
+    assert_eq!(nordic_col.side, Material::Timber);
+    let gable_post = w.build.get(0, (center.0 + 8, center.1)).unwrap();
+    assert_eq!(gable_post.top, 90);
+
+    // Placing a full Medieval village creates a stone well with water at its plaza center.
+    let vspot = (340, 240);
+    let vs = Settings {
+        brush: Brush::Village,
+        style: VillageStyle::Medieval,
+        ..Settings::default()
+    };
+    let vplan = crate::building::design(&w, &vs, vspot, None).unwrap();
+    w.place_stamp(&vs, vspot, vplan, None);
+    let well_center = w.build.get(0, (vspot.0, vspot.1 + 10)).unwrap();
+    assert_eq!(well_center.cap, Material::Glass);
+
+    // Individual round huts and tall towers are distinct, and Large villages place 18 buildings.
+    let hut_s = Settings {
+        brush: Brush::House,
+        house_kind: crate::building::HouseKind::Hut,
+        style: VillageStyle::Jungle,
+        ..Settings::default()
+    };
+    let hut_plan = crate::building::design(&w, &hut_s, (120, 120), None).unwrap();
+    assert!(
+        !hut_plan.contains_key(&(126, 126)),
+        "round hut omits outer corners"
+    );
+    assert!(
+        hut_plan.contains_key(&(120, 120)),
+        "round hut has center peak"
+    );
+
+    let large_s = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Large,
+        style: VillageStyle::Nordic,
+        ..Settings::default()
+    };
+    assert_eq!(crate::houses::layout(&large_s, (200, 200)).len(), 18);
+
+    // Ringborg (Fortress) places 14 buildings with circular walls, water moat, and drawbridges.
+    let w_fort = World::new(island());
+    let fort_s = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Fortress,
+        style: VillageStyle::Medieval,
+        ..Settings::default()
+    };
+    assert_eq!(crate::houses::layout(&fort_s, (250, 250)).len(), 14);
+    let fort_plan = crate::building::design(&w_fort, &fort_s, (250, 250), None).unwrap();
+    let gate_arch = fort_plan.get(&(250 + 58, 250)).unwrap().unwrap();
+    assert_eq!(gate_arch.bottom, 36);
+    assert_eq!(gate_arch.side, Material::Stone);
+    let drawbridge = fort_plan.get(&(250 + 62, 250)).unwrap().unwrap();
+    assert_eq!(drawbridge.side, Material::Timber);
+    let moat = fort_plan.get(&(250 + 62, 250 + 10)).unwrap().unwrap();
+    assert_eq!(moat.cap, Material::Glass);
+
+    // Citadell places 12 buildings with corner bastions, moat, and drawbridges.
+    let cit_s = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Citadel,
+        style: VillageStyle::Medieval,
+        ..Settings::default()
+    };
+    assert_eq!(crate::houses::layout(&cit_s, (250, 250)).len(), 12);
+    let cit_plan = crate::building::design(&w_fort, &cit_s, (250, 250), None).unwrap();
+    let cit_bridge = cit_plan.get(&(250 + 57, 250)).unwrap().unwrap();
+    assert_eq!(cit_bridge.side, Material::Timber);
+
+    // Nordic villages get rounded oval wooden palisades and cleared forest ground between houses.
+    let nordic_v = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Small,
+        style: VillageStyle::Nordic,
+        ..Settings::default()
+    };
+    let nordic_plan = crate::building::design(&w_fort, &nordic_v, (350, 350), None).unwrap();
+    let stake = nordic_plan.get(&(350 + 42, 350 + 4)).unwrap().unwrap();
+    assert_eq!(stake.side, Material::Timber);
+
+    // Coastal villages near water extend a wooden harbor pier out over the water.
+    let coastal_v = Settings {
+        brush: Brush::Village,
+        village_size: crate::building::VillageSize::Small,
+        style: VillageStyle::Coastal,
+        ..Settings::default()
+    };
+    let pier_spot = (80, 120); // near left shoreline of `island()` (x=16 is water edge)
+    let pier_plan = crate::building::design(&w_fort, &coastal_v, pier_spot, None).unwrap();
+    assert!(
+        pier_plan
+            .iter()
+            .any(|(&(px, _), col)| px < 16 && col.is_some()),
+        "coastal village should extend a pier out over water"
+    );
+}
+
+#[test]
+fn wildlife_emitters_appear_in_voxel_view_and_toggle_cleanly() {
+    let w = World::new(Base::bellaria());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(960., 720.));
+    let cam = Camera {
+        voxel: true,
+        center: [940., 800.],
+        scale: 18.,
+        ..Camera::default()
+    };
+    let on = crate::ambient::visible_with_wildlife(r, cam, &w, true);
+    let off = crate::ambient::visible_with_wildlife(r, cam, &w, false);
+    assert!(
+        !on.is_empty(),
+        "wildlife emitters should appear in voxel view"
+    );
+    assert!(on.len() >= off.len());
+}
+
+#[test]
+fn natural_road_network_routes_around_lakes_and_connects_villages() {
+    let mut w = World::new(island());
+    // Put a lake barrier in the middle between (6, 14) and (26, 14).
+    for y in 10..=18 {
+        for x in 14..=17 {
+            w.set(
+                y * w.base.level.w + x,
+                Some(crate::world::Edit {
+                    biome: None,
+                    height: 3,
+                    lake: true,
+                }),
+            );
+        }
+    }
+    w.flush();
+    w.add_village(Village {
+        city: false,
+        name: "Västby".into(),
+        x: 6,
+        y: 14,
+    })
+    .unwrap();
+    w.add_village(Village {
+        city: false,
+        name: "Östby".into(),
+        x: 26,
+        y: 14,
+    })
+    .unwrap();
+
+    let path = crate::settlement::natural_path(&w, (6, 14), (26, 14));
+    assert!(path.len() > 20, "path should connect the two villages");
+    assert!(
+        path.iter().all(|&(x, y)| !w.cell(x, y).lake),
+        "natural path should route around the lake"
+    );
+
+    let (cmd, count) = crate::settlement::build_road_network(&mut w).unwrap();
+    assert_eq!(count, 1);
+    assert!(!w.build.cells().is_empty());
+    w.replay(&cmd, false);
+    assert!(w.build.cells().is_empty());
+}
+
+#[test]
+fn automatic_roads_detour_around_reserves_and_skip_an_impassable_crossing() {
+    use crate::atlas::{Region, RegionKind};
+    let mut w = World::new(island());
+    for (x, name) in [(6, "Västby"), (26, "Östby")] {
+        w.add_village(Village {
+            city: false,
+            name: name.into(),
+            x,
+            y: 14,
+        })
+        .unwrap();
+    }
+    let reserve = |top, bottom| Region {
+        kind: RegionKind::Reserve,
+        name: "Fågelängen".into(),
+        border: vec![[14, top], [17, top], [17, bottom], [14, bottom]],
+    };
+    w.edit_region(None, reserve(11, 17)).unwrap();
+    let (road, links) = crate::settlement::build_road_network(&mut w).unwrap();
+    assert_eq!(links, 1);
+    assert!(w
+        .build
+        .cells()
+        .keys()
+        .all(|&(x, y)| { !crate::shore::reserved(&w, [x, y], [x + 1, y + 1]) }));
+    w.replay(&road, false);
+    w.edit_region(Some(0), reserve(0, 28)).unwrap();
+    assert!(crate::settlement::build_road_network(&mut w).is_none());
+    assert!(w.build.cells().is_empty());
+}
+
+#[test]
+fn changing_the_roof_matches_a_fresh_house_in_each_style() {
+    use crate::building::{self, Brush, HouseKind, Settings, VillageStyle};
+    let spot = (120, 120);
+    for style in VillageStyle::CONCRETE {
+        for kind in [HouseKind::Cottage, HouseKind::Tower, HouseKind::Smithy] {
+            let mut w = World::new(island());
+            let settings = Settings {
+                brush: Brush::House,
+                style,
+                house_kind: kind,
+                ..Default::default()
+            };
+            let stamp = building::design(&w, &settings, spot, None).unwrap();
+            w.place_stamp(&settings, spot, stamp, None);
+            let h = w.houses[&1].clone();
+            let original = w.build.cells().clone();
+            let mut expected = World::new(island());
+            let alt = Settings {
+                slate: true,
+                ..settings
+            };
+            let target = building::design(&expected, &alt, spot, None).unwrap();
+            expected.place_stamp(&alt, spot, target, None);
+            let cmd = w.edit_house(h.id, h.door, h.turn, true).unwrap().unwrap();
+            assert!(
+                w.build.cells() == expected.build.cells(),
+                "{style:?} {kind:?}"
+            );
+            w.replay(&cmd, false);
+            assert!(w.build.cells() == &original, "{style:?} {kind:?} undo");
+        }
+    }
+}
+
+#[test]
+fn a_road_only_connects_villages_through_a_wide_enough_opening() {
+    use crate::building::{self, Plan, SUB};
+    let mut w = World::new(island());
+    for (x, name) in [(6, "Västby"), (26, "Östby")] {
+        w.add_village(Village {
+            city: false,
+            name: name.into(),
+            x,
+            y: 14,
+        })
+        .unwrap();
+    }
+    let wall_x = 16 * SUB;
+    let gate_y = 7 * SUB + SUB / 2;
+    let mut wall = Plan::new();
+    building::line(
+        &mut wall,
+        (wall_x, 0),
+        (wall_x, w.base.level.h as i32 * SUB - 1),
+        1,
+        true,
+        20,
+    );
+    wall.remove(&(wall_x, gate_y));
+    w.build.apply(wall);
+    let before = w.build.cells().clone();
+    assert!(crate::settlement::build_road_network(&mut w).is_none());
+    assert_eq!(w.build.cells(), &before);
+    w.build.apply(
+        (gate_y - 2..=gate_y + 2)
+            .map(|y| ((wall_x, y), None))
+            .collect(),
+    );
+    let open = w.build.cells().clone();
+    let (road, count) = crate::settlement::build_road_network(&mut w).unwrap();
+    assert_eq!(count, 1);
+    for y in gate_y - 2..=gate_y + 2 {
+        assert!(w.build.get(0, (wall_x, y)).is_some_and(|c| c.is_path()));
+    }
+    w.replay(&road, false);
+    assert_eq!(w.build.cells(), &open);
+}
+
+#[test]
+fn roads_clear_entire_trees_instead_of_slicing_them() {
+    use crate::building::{self, Brush, Material, Settings};
+    let mut w = World::new(island());
+    let tree_s = Settings {
+        brush: Brush::Tree,
+        ..Settings::default()
+    };
+    let tree_plan = building::design(&w, &tree_s, (160, 160), None).unwrap();
+    w.build.apply(tree_plan);
+    assert!(w
+        .build
+        .cells()
+        .values()
+        .any(|c| matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine)));
+
+    // Draw a road grazing one edge of the tree: the whole tree should be cleared.
+    let road_s = Settings {
+        brush: Brush::Road,
+        width: 3,
+        ..Settings::default()
+    };
+    let road_plan = building::design(&w, &road_s, (164, 150), Some((164, 170))).unwrap();
+    w.build.apply(road_plan);
+    assert!(
+        !w.build
+            .cells()
+            .values()
+            .any(|c| matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine)),
+        "entire tree should be cleared when touched by a road"
+    );
+}
+
+#[test]
+fn settlements_use_painted_biomes_over_the_imported_map() {
+    use crate::{
+        building::VillageStyle,
+        import::{interpret, Source, Swatch, Terrain},
+        settlement,
+        world::Edit,
+    };
+    let base = interpret(
+        Arc::new(Source {
+            name: "Slätten".into(),
+            original_size: [48, 48],
+            image: image::RgbaImage::from_pixel(48, 48, image::Rgba([132, 154, 90, 255])),
+        }),
+        vec![Swatch {
+            rgb: [132, 154, 90],
+            terrain: Terrain::Plain,
+        }],
+    );
+    let mut w = World::new(base);
+    for i in 0..48 * 48 {
+        w.set(
+            i,
+            Some(Edit {
+                height: 8,
+                lake: false,
+                biome: Some(Terrain::Granite),
+            }),
+        );
+    }
+    w.set(
+        14 * 48 + 14,
+        Some(Edit {
+            height: 8,
+            lake: false,
+            biome: Some(Terrain::Taiga),
+        }),
+    );
+    w.flush();
+    assert_eq!(VillageStyle::Auto.resolve(&w, 14, 14), VillageStyle::Nordic);
+    assert!(settlement::suggest(&w)
+        .iter()
+        .any(|s| s.kind == settlement::SettlementKind::Mining));
+}
+
+#[test]
+fn settlement_suggestions_find_candidates_and_avoid_existing_villages() {
+    let mut w = World::new(Base::bellaria());
+    let initial = crate::settlement::suggest(&w);
+    assert!(
+        !initial.is_empty(),
+        "Bellaria should have settlement suggestions"
+    );
+    let first = &initial[0];
+    w.add_village(Village {
+        city: false,
+        name: first.name.clone(),
+        x: first.x,
+        y: first.y,
+    })
+    .unwrap();
+    let after = crate::settlement::suggest(&w);
+    assert!(
+        after.iter().all(|s| {
+            (s.x as i32 - first.x as i32).pow(2) + (s.y as i32 - first.y as i32).pow(2) >= 72 * 72
+        }),
+        "suggestions should stay clear of newly founded villages"
+    );
 }

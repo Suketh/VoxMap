@@ -159,10 +159,28 @@ impl Editor {
             Brush::House | Brush::Village | Brush::MarketStall | Brush::Library
         ) {
             if s.brush == Brush::House {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut s.longhouse, false, "Stuga");
-                    ui.selectable_value(&mut s.longhouse, true, "Långhus");
+                ui.label("Byggnadstyp");
+                ui.horizontal_wrapped(|ui| {
+                    for kind in building::HouseKind::ALL {
+                        if ui
+                            .selectable_label(s.house_kind == kind, kind.label())
+                            .clicked()
+                        {
+                            s.house_kind = kind;
+                            s.longhouse = kind == building::HouseKind::Longhouse;
+                        }
+                    }
                 });
+            } else if s.brush == Brush::Village {
+                ui.label("Bystorlek");
+                ui.horizontal_wrapped(|ui| {
+                    for size in building::VillageSize::ALL {
+                        ui.selectable_value(&mut s.village_size, size, size.label());
+                    }
+                });
+                if !s.classic_village() && !s.village_size.is_castle() {
+                    ui.checkbox(&mut s.enclosure, "Mur / staket / pålar");
+                }
             }
             ui.horizontal(|ui| {
                 if ui.button("Rotera (R)").clicked() {
@@ -175,11 +193,23 @@ impl Editor {
                     for (dye, label) in Dye::ALL {
                         ui.selectable_value(&mut s.dye, dye, label);
                     }
-                } else if s.brush != Brush::Library {
-                    ui.selectable_value(&mut s.slate, false, "Tegeltak");
-                    ui.selectable_value(&mut s.slate, true, "Skiffertak");
+                } else if s.brush == Brush::Village
+                    || (s.brush == Brush::House && s.style.has_roof_options(s.house_kind))
+                {
+                    ui.label("Takmaterial");
+                    for (alternate, (_, label)) in [false, true].into_iter().zip(s.style.roofs()) {
+                        ui.selectable_value(&mut s.slate, alternate, label);
+                    }
                 }
             });
+            if matches!(s.brush, Brush::House | Brush::Village) {
+                ui.label("Stil");
+                ui.horizontal_wrapped(|ui| {
+                    for style in building::VillageStyle::ALL {
+                        ui.selectable_value(&mut s.style, style, style.label());
+                    }
+                });
+            }
         }
         if s.brush == Brush::Village {
             ui.label("Bynamn");
@@ -390,6 +420,9 @@ impl Editor {
     }
     pub(super) fn build_zoom(&mut self, r: Rect, pos: Pos2) {
         let (hit, _) = self.camera.pick(r, pos, &self.world);
+        self.motion = None;
+        self.camera.voxel = true;
+        self.camera.blend = 1.;
         self.camera.scale = building::BUILD_ZOOM;
         self.camera.pin(
             r,
@@ -450,9 +483,14 @@ impl Editor {
         let Some(mut seed) = self.new_seed else {
             return;
         };
-        let mut choice = None;
         use crate::example::Scene;
-        let mut example = None;
+        enum NewWorld {
+            Landscape,
+            Bellaria,
+            Biomes,
+            Example(Scene),
+        }
+        let mut choice = None;
         let mut cancel = false;
         let mut import = false;
         let response = egui::Modal::new(egui::Id::new("ny_värld")).show(ctx, |ui| {
@@ -470,15 +508,19 @@ impl Editor {
                 ui.add(egui::DragValue::new(&mut seed));
             });
             ui.label("Nya landskap har en kontinent omgiven av hav och is vid båda polerna.");
+            ui.checkbox(
+                &mut self.populate_landscape,
+                "Anlägg byar i det nya landskapet",
+            );
             ui.horizontal(|ui| {
                 if ui.button("Skapa landskap").clicked() {
-                    choice = Some(true);
+                    choice = Some(NewWorld::Landscape);
                 }
                 if ui.button("Bellaria").clicked() {
-                    choice = Some(false);
+                    choice = Some(NewWorld::Bellaria);
                 }
-                if ui.button("Avbryt").clicked() {
-                    cancel = true;
+                if ui.button("Bellaria med biomer").clicked() {
+                    choice = Some(NewWorld::Biomes);
                 }
             });
             ui.horizontal(|ui| {
@@ -488,11 +530,13 @@ impl Editor {
                     ("Borgfors", Scene::Borgfors),
                 ] {
                     if ui.button(label).clicked() {
-                        choice = Some(true);
-                        example = Some(scene);
+                        choice = Some(NewWorld::Example(scene));
                     }
                 }
             });
+            if ui.button("Avbryt").clicked() {
+                cancel = true;
+            }
         });
         self.new_seed = Some(seed);
         if import {
@@ -502,48 +546,54 @@ impl Editor {
         if cancel || response.should_close() {
             self.new_seed = None;
         }
-        if let Some(generate) = choice {
+        if let Some(choice) = choice {
             self.new_seed = None;
             if !self.may_leave() {
                 return;
             }
-            let (world, cam) = if let Some(scene) = example {
-                scene.build()
-            } else {
-                let base = if generate {
-                    Base::generated(seed)
-                } else if self.world.base.is_bellaria() {
-                    self.world.base.clone()
-                } else {
-                    Base::bellaria()
-                };
-                (World::new(base), Camera::default())
+            let (world, cam) = match choice {
+                NewWorld::Example(scene) => scene.build(),
+                NewWorld::Landscape => {
+                    let mut world = World::new(Base::generated(seed));
+                    if self.populate_landscape {
+                        crate::settlement::populate(&mut world, 6);
+                    }
+                    (world, Camera::default())
+                }
+                NewWorld::Bellaria => {
+                    let base = if self.world.base.is_bellaria() {
+                        self.world.base.clone()
+                    } else {
+                        Base::bellaria()
+                    };
+                    (World::new(base), Camera::default())
+                }
+                NewWorld::Biomes => (World::new(Base::bellaria_biomes()), Camera::default()),
             };
             self.replace_world(ctx, world, cam, None);
-            self.selected_house = if example == Some(Scene::Village) {
+            self.selected_house = if matches!(choice, NewWorld::Example(Scene::Village)) {
                 self.world.houses.last_key_value().map(|(&id, _)| id)
             } else {
                 None
             };
-            self.fit = example.is_none();
-            self.tool = if example == Some(Scene::Village) {
+            self.fit = !matches!(choice, NewWorld::Example(_));
+            self.tool = if matches!(choice, NewWorld::Example(Scene::Village)) {
                 Tool::Select
             } else {
                 Tool::Pan
             };
-            self.revision = if generate {
+            self.revision = if !matches!(choice, NewWorld::Bellaria) {
                 self.serial += 1;
                 self.serial
             } else {
                 0
             };
             self.saved = 0;
-            self.status = if let Some(scene) = example {
-                scene.title().into()
-            } else if generate {
-                format!("Nytt landskap · frö {seed}")
-            } else {
-                "Bellaria är redo.".into()
+            self.status = match choice {
+                NewWorld::Example(scene) => scene.title().into(),
+                NewWorld::Landscape => format!("Nytt landskap · frö {seed}"),
+                NewWorld::Bellaria => "Bellaria är redo.".into(),
+                NewWorld::Biomes => "Bellaria med biomer är redo.".into(),
             };
         }
     }

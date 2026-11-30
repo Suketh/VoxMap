@@ -300,11 +300,12 @@ impl Sunlight {
                             view.span[0],
                             view.span[1],
                         );
+                        let (cos, sin) = view.camera.axes();
                         gl.uniform_4_f32(
                             pass.uniforms.axes.as_ref(),
-                            crate::view::CS,
-                            crate::view::SN,
-                            crate::view::TILT,
+                            cos,
+                            sin,
+                            view.camera.tilt(),
                             view.camera.relief(),
                         );
                         gl.uniform_3_f32(

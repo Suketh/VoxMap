@@ -1,0 +1,17 @@
+VoxMap 0.3.6+samkorning för Windows x64
+
+Packa upp hela ZIP-filen. Starta VoxMap.exe och tryck Ctrl+O.
+
+Hyddan-och-fiskarstugan.voxmap
+Öppna kartan för att se Björns nordiska hydda och fiskarstugan i samma värld.
+Tryck 7 och klicka på ledig mark. Gå med W och S, gå i sidled med A och D
+och vänd dig med vänster och höger piltangent. Esc visar kartan och F tar
+dig tillbaka till figuren. I voxelvyn vrider Q och E kartan.
+
+Borgfors-fiskeby.voxmap
+Öppna fiskebyn från 0.3.6. Under Vyer finns sparade utsikter över Borgfors.
+Du kan även promenera mellan husen i den här världen.
+
+Använd Ctrl+Skift+S (Spara som) när du provar med en egen karta. En ändrad
+kamerariktning eller en av Björns nya bystilar kan ge filen projektformat
+15. Behåll originalet om du vill öppna det igen i VoxMap 0.3.6.

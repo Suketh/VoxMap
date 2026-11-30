@@ -31,6 +31,94 @@ pub fn world_lod(cam: Camera, w: &World) -> usize {
 fn pitch(level: usize) -> f32 {
     (1 << level) as f32 / 16.
 }
+/// The camera seen from a grid turned in quarter steps so that the viewer always stands
+/// on its +x/+y side. Drawing order, visible faces and shadows then never change.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame {
+    q: i32,
+    pub c: f32,
+    pub s: f32,
+    pub tilt: f32,
+    pub rise: f32,
+    scale: f32,
+    center: Pos2,
+    origin: Pos2,
+}
+impl Frame {
+    pub fn new(cam: Camera, r: Rect) -> Self {
+        let h = cam.heading().rem_euclid(360.);
+        let mut q = (h / 90.).floor() as i32;
+        let mut f = h - q as f32 * 90.;
+        if q >= 4 {
+            (q, f) = (0, 0.);
+        }
+        let (s, c) = f.to_radians().sin_cos();
+        let center = Self::turn(q, pos2(cam.center[0], cam.center[1]));
+        Self {
+            q,
+            c,
+            s,
+            tilt: cam.tilt(),
+            rise: cam.relief(),
+            scale: cam.scale,
+            center,
+            origin: r.center(),
+        }
+    }
+    fn turn(q: i32, p: Pos2) -> Pos2 {
+        match q & 3 {
+            0 => p,
+            1 => pos2(-p.y, p.x),
+            2 => pos2(-p.x, -p.y),
+            _ => pos2(p.y, -p.x),
+        }
+    }
+    pub fn to_frame(self, p: Pos2) -> Pos2 {
+        Self::turn(self.q, p)
+    }
+    pub fn to_world(self, p: Pos2) -> Pos2 {
+        Self::turn(4 - self.q, p)
+    }
+    /// World cell index of frame cell (u, v).
+    pub fn cell(self, u: i32, v: i32) -> (i32, i32) {
+        match self.q & 3 {
+            0 => (u, v),
+            1 => (v, -u - 1),
+            2 => (-u - 1, -v - 1),
+            _ => (-v - 1, u),
+        }
+    }
+    /// Frame rectangle covering a world rectangle.
+    pub fn rect(self, r: Rect) -> Rect {
+        let mut b = Rect::NOTHING;
+        for p in [
+            r.left_top(),
+            r.right_top(),
+            r.left_bottom(),
+            r.right_bottom(),
+        ] {
+            b.extend_with(self.to_frame(p));
+        }
+        b
+    }
+    pub fn project(self, u: f32, v: f32, z: f32) -> Pos2 {
+        let (dx, dy) = (u - self.center.x, v - self.center.y);
+        self.origin
+            + vec2(
+                self.c * dx - self.s * dy,
+                (self.s * dx + self.c * dy) * self.tilt - z * self.rise,
+            ) * self.scale
+    }
+    pub fn plane(self, p: Pos2, z: f32) -> Pos2 {
+        let v = (p - self.origin) / self.scale;
+        let depth = (v.y + z * self.rise) / self.tilt;
+        self.center
+            + vec2(
+                self.c * v.x + self.s * depth,
+                -self.s * v.x + self.c * depth,
+            )
+    }
+}
 #[derive(Clone, Copy, Default)]
 struct Sample {
     ice: bool,
@@ -59,17 +147,28 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
     let bank = w
         .bank(px, py)
         .filter(|b| level <= 4 || b.distance < 0. && (!c.land() || c.lake));
-    let (z, rgb) = if let Some(b) = &bank {
-        (b.height, b.rgb)
-    } else if level < 4 && c.land() {
-        let (e, rgb) = w.interior_surface(px, py);
-        let grain = (building::noise(x, y) % 5) as i16 - 2;
-        (
-            (e * 64.).round() / 64.,
-            rgb.map(|v| (v as i16 + grain).clamp(0, 255) as u8),
-        )
+    let (is_land, is_lake, z, rgb) = if let Some(b) = &bank {
+        (true, b.distance <= 0., b.height, b.rgb)
+    } else if level < 4 {
+        let (land, lake, e, rgb) = w.surface_sample(px, py);
+        if land && !lake {
+            let grain = (building::noise(x, y) % 5) as i16 - 2;
+            (
+                true,
+                false,
+                (e * 64.).round() / 64.,
+                rgb.map(|v| (v as i16 + grain).clamp(0, 255) as u8),
+            )
+        } else {
+            (land, lake, e, rgb)
+        }
     } else {
-        (if c.land() { c.height as f32 } else { 0. }, c.rgb)
+        (
+            c.land(),
+            c.lake,
+            if c.land() { c.height as f32 } else { 0. },
+            c.rgb,
+        )
     };
     let paint = c
         .biome
@@ -101,7 +200,7 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
         && px < w.base.level.w as f32
         && py < w.base.level.h as f32;
     let sea = bank.is_none()
-        && !c.land()
+        && !is_land
         && kind == Some(crate::import::Terrain::Sea)
         && w.base
             .imported
@@ -117,7 +216,7 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
                 return None;
             }
         }
-        if !c.land() || c.lake {
+        if !is_land || is_lake {
             return None;
         }
         if paint == Some(crate::import::Terrain::Jungle) {
@@ -129,6 +228,12 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
         }
         let kind = kind?;
         let mut object = crate::import::vegetation(kind, px, py, step)?;
+        if w.villages
+            .iter()
+            .any(|v| (px - (v.x as f32 + 0.5)).powi(2) + (py - (v.y as f32 + 0.5)).powi(2) <= 25.)
+        {
+            return None;
+        }
         // A full terrain cell is wider than a crown. The regional tone carries
         // forest coverage until individual trees can occupy their subcells.
         if canopy < 255
@@ -166,7 +271,7 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
         }
         Some(object)
     });
-    let over_water = !c.land() && object.is_some();
+    let over_water = !is_land && object.is_some();
     Sample {
         natural_upland: w.base.seed.is_some() && kind.is_none() && c.land() && !c.lake,
         natural_outcrop: built.is_none()
@@ -190,10 +295,10 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
         } else {
             kind
         },
-        land: bank.is_some() || c.land() || sea || polar_sea || over_water,
+        land: is_land || sea || polar_sea || over_water,
         lake: bank
             .as_ref()
-            .map_or(c.lake || sea || polar_sea || over_water, |b| {
+            .map_or(is_lake || sea || polar_sea || over_water, |b| {
                 b.distance <= 0.
             }),
         z,
@@ -362,16 +467,77 @@ fn interpolate(z: [f32; 4], u: f32, v: f32) -> f32 {
 pub fn height(cam: Camera, p: Pos2, w: &World) -> f32 {
     let l = world_lod(cam, w);
     let d = pitch(l);
+    // Roof cells split along the same diagonal as the drawn view, so use its frame.
+    let frame = Frame::new(cam, Rect::ZERO);
+    let p = frame.to_frame(p);
     let (x, y) = ((p.x / d).floor() as i32, (p.y / d).floor() as i32);
-    let s = sample(w, l, x, y, canopy_detail(cam));
+    let (wx, wy) = frame.cell(x, y);
+    let s = sample(w, l, wx, wy, canopy_detail(cam));
     if let Some(c) = s.object.filter(|&c| pitched(c, l)) {
         return s.z.max(interpolate(
-            roof_profile(c, x, y, |i, j| w.build.get(l, (i, j))),
+            roof_profile(c, x, y, |i, j| w.build.get(l, frame.cell(i, j))),
             p.x / d - x as f32,
             p.y / d - y as f32,
         ));
     }
     s.solid().map_or(s.z, |(_, top)| top)
+}
+/// What a first-person ray sees at one point: the highest surface and its colours.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Probe {
+    pub top: f32,
+    pub eave: f32,
+    /// Underside of a raised part (tree crown, eaves, bridge); equals `ground` otherwise.
+    pub under: f32,
+    pub surface: [u8; 3],
+    pub side: Option<[u8; 3]>,
+    pub water: bool,
+    pub ground: f32,
+    pub ground_rgb: [u8; 3],
+}
+/// Samples the same height field as the voxel view at `level` (0 = build cells).
+pub(crate) fn probe(w: &World, level: usize, p: Pos2) -> Probe {
+    let d = pitch(level);
+    let (x, y) = ((p.x / d).floor() as i32, (p.y / d).floor() as i32);
+    let s = sample(w, level, x, y, 255);
+    let water = !s.land || s.lake;
+    let ground_rgb = if s.land { s.rgb } else { crate::world::OCEAN };
+    let ground = Probe {
+        top: s.z,
+        eave: s.z,
+        under: s.z,
+        surface: ground_rgb,
+        side: None,
+        water,
+        ground: s.z,
+        ground_rgb,
+    };
+    let Some(c) = s.object else {
+        return ground;
+    };
+    let Some((under, top)) = s.solid() else {
+        return ground;
+    };
+    let eave = c.heights(s.z)[1].max(s.z);
+    let top = if pitched(c, level) {
+        s.z.max(interpolate(
+            roof_profile(c, x, y, |i, j| w.build.get(level, (i, j))),
+            p.x / d - x as f32,
+            p.y / d - y as f32,
+        ))
+    } else {
+        top
+    };
+    Probe {
+        top,
+        eave: eave.min(top),
+        under: under.min(top),
+        surface: c.cap.rgb(),
+        side: Some(c.side.rgb()),
+        water,
+        ground: s.z,
+        ground_rgb,
+    }
 }
 pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
     trace(cam, r, screen, w, true)
@@ -380,14 +546,20 @@ pub fn pick_ground(cam: Camera, r: Rect, screen: Pos2, w: &World) -> Pos2 {
     trace(cam, r, screen, w, false).0
 }
 fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2, f32) {
-    let ground = cam.plane(r, screen, 0.);
-    if !cam.voxel {
-        return (ground, 0.);
+    if !cam.voxel || cam.relief() < 1e-4 {
+        return (cam.plane(r, screen, 0.), 0.);
     }
+    let frame = Frame::new(cam, r);
+    let ground = frame.plane(screen, 0.);
     let l = world_lod(cam, w);
     let size = pitch(l);
     let canopy = canopy_detail(cam);
-    let dir = vec2(0.4226183, 0.9063078) * cam.relief() / 0.68;
+    let at = |x, y| {
+        let (x, y) = frame.cell(x, y);
+        sample(w, l, x, y, canopy)
+    };
+    let built = |i, j| w.build.get(l, frame.cell(i, j));
+    let dir = vec2(frame.s, frame.c) * frame.rise / frame.tilt;
     let mut z = CEILING;
     let start = ground + dir * z;
     let (mut x, mut y) = (
@@ -395,10 +567,18 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
         (start.y / size).floor() as i32,
     );
     while z > 0. {
-        let zx = (x as f32 * size - ground.x) / dir.x;
-        let zy = (y as f32 * size - ground.y) / dir.y;
+        let zx = if dir.x > 1e-6 {
+            (x as f32 * size - ground.x) / dir.x
+        } else {
+            f32::NEG_INFINITY
+        };
+        let zy = if dir.y > 1e-6 {
+            (y as f32 * size - ground.y) / dir.y
+        } else {
+            f32::NEG_INFINITY
+        };
         let next = zx.max(zy).max(0.);
-        let mut s = sample(w, l, x, y, canopy);
+        let mut s = at(x, y);
         if !objects {
             s.object = None;
         }
@@ -406,7 +586,7 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
             .solid()
             .and_then(|(bottom, top)| {
                 if let Some(c) = s.object.filter(|&c| pitched(c, l)) {
-                    let cap = roof_profile(c, x, y, |i, j| w.build.get(l, (i, j)));
+                    let cap = roof_profile(c, x, y, built);
                     let lo = next.max(bottom);
                     if z < lo {
                         return None;
@@ -421,8 +601,12 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
                         let (u, v) = local(h);
                         h - interpolate(cap, u.clamp(0., 1.), v.clamp(0., 1.))
                     };
-                    let diagonal =
-                        ((x - y) as f32 * size - (ground.x - ground.y)) / (dir.x - dir.y);
+                    let slant = dir.x - dir.y;
+                    let diagonal = if slant.abs() > 1e-6 {
+                        ((x - y) as f32 * size - (ground.x - ground.y)) / slant
+                    } else {
+                        lo
+                    };
                     let mut upper = z;
                     for lower in [diagonal.clamp(lo, z), lo] {
                         let gu = gap(upper);
@@ -444,13 +628,11 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
         if let Some(h) = hit {
             let p = ground + dir * h;
             let eps = 0.0005;
-            return (
-                pos2(
-                    p.x.clamp(x as f32 * size + eps, (x + 1) as f32 * size - eps),
-                    p.y.clamp(y as f32 * size + eps, (y + 1) as f32 * size - eps),
-                ),
-                h,
+            let p = pos2(
+                p.x.clamp(x as f32 * size + eps, (x + 1) as f32 * size - eps),
+                p.y.clamp(y as f32 * size + eps, (y + 1) as f32 * size - eps),
             );
+            return (frame.to_world(p), h);
         }
         if zx >= zy {
             x -= 1;
@@ -460,7 +642,7 @@ fn trace(cam: Camera, r: Rect, screen: Pos2, w: &World, objects: bool) -> (Pos2,
         }
         z = next;
     }
-    (ground, 0.)
+    (frame.to_world(ground), 0.)
 }
 pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
     let canopy = canopy_detail(cam);
@@ -499,6 +681,7 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
                 base: [o, o + vec2(a, 0.), o + vec2(a, a), o + vec2(0., a)],
                 rise: 0.,
                 world,
+                quadrant: 0,
                 step: d,
                 detailed: l <= 3,
                 ground_contact: [0.; 4],
@@ -612,7 +795,18 @@ pub fn ghost(p: &eframe::egui::Painter, r: Rect, cam: Camera, w: &World, plan: &
         });
         quad(&mut mesh, pts, ink);
         if let Some(c) = c.filter(|_| cam.voxel) {
-            for (q, a, b) in [((x + 1, y), 1, 2), ((x, y + 1), 2, 3)] {
+            let (cs, sn) = cam.axes();
+            let x_face = if sn >= 0. {
+                ((x + 1, y), 1, 2)
+            } else {
+                ((x - 1, y), 3, 0)
+            };
+            let y_face = if cs >= 0. {
+                ((x, y + 1), 2, 3)
+            } else {
+                ((x, y - 1), 0, 1)
+            };
+            for (q, a, b) in [x_face, y_face] {
                 let neighbor = planned(q.0, q.1);
                 if pitched.is_some() && neighbor.is_some_and(|n| same_roof(c, n)) {
                     continue;
@@ -650,6 +844,7 @@ struct Prism<'a> {
     base: [Pos2; 4],
     rise: f32,
     world: Pos2,
+    quadrant: usize,
     step: f32,
     detailed: bool,
     ground_contact: [f32; 4],
@@ -744,8 +939,11 @@ impl Prism<'_> {
         let y = span(self.world.y);
         // Use the actual roof plane, including the slope where two gables
         // meet. Across a flat patch keep the object's fallback orientation.
-        let across = (z[1] - z[0]) + (z[2] - z[3]);
-        let along = (z[3] - z[0]) + (z[2] - z[1]);
+        let mut world_z = z;
+        world_z.rotate_left(self.quadrant);
+        let [a, b, c, d] = world_z;
+        let across = (b - a) + (c - d);
+        let along = (d - a) + (c - b);
         let swap = if skin.runs_down_roof() && (across.abs() - along.abs()).abs() > 0.001 {
             across.abs() > along.abs()
         } else {
@@ -762,12 +960,22 @@ impl Prism<'_> {
         if swap {
             uv.swap(1, 3);
         }
+        uv.rotate_right(self.quadrant);
         textured_corners(
             self.mesh,
             std::array::from_fn(|i| self.base[i] - vec2(0., z[i] * self.rise)),
             uv,
             colors,
         );
+    }
+    // Endpoints along this wall in world space. The frame only decides which wall is visible.
+    fn wall_span(&self, edge: usize) -> [f32; 2] {
+        match (edge + 4 - self.quadrant) % 4 {
+            0 => [self.world.y, self.world.y + self.step],
+            1 => [self.world.x + self.step, self.world.x],
+            2 => [self.world.y + self.step, self.world.y],
+            _ => [self.world.x, self.world.x + self.step],
+        }
     }
     fn face(
         &mut self,
@@ -781,21 +989,12 @@ impl Prism<'_> {
             return;
         }
         let skin = finish.skin;
-        let (a, b, u, v) = if edge == 0 {
-            (
-                self.base[1],
-                self.base[2],
-                self.world.y,
-                self.world.y + self.step,
-            )
+        let (a, b) = if edge == 0 {
+            (self.base[1], self.base[2])
         } else {
-            (
-                self.base[2],
-                self.base[3],
-                self.world.x + self.step,
-                self.world.x,
-            )
+            (self.base[2], self.base[3])
         };
+        let [u, v] = self.wall_span(edge);
         let (u, v) = (u / skin.period(), v / skin.period());
         let period = skin.period() * 4.;
         let mut z = low;
@@ -1008,11 +1207,7 @@ impl Prism<'_> {
                         let point = |i: usize, h: f32| self.base[i] - vec2(0., h * self.rise);
                         // These spans have unequal corner heights. Map the
                         // wall grain up from the eave even in triangular ends.
-                        let ends = if edge == 0 {
-                            [self.world.y, self.world.y + self.step]
-                        } else {
-                            [self.world.x + self.step, self.world.x]
-                        };
+                        let ends = self.wall_span(edge);
                         let panel_uv = |mat, za, zb, low_b, low_a| {
                             let panel = skin(mat);
                             let period = panel.period();
@@ -1034,7 +1229,11 @@ impl Prism<'_> {
                             skin(Material::Timber).light(Material::Timber.rgb(), gain * 0.82);
                         let ba = (z[a] - 0.15).clamp(lo, za);
                         let bb = (z[b] - 0.15).clamp(lo, zb);
-                        let along = if edge == 0 { at.1 } else { at.0 };
+                        let along = if edge % 2 == self.quadrant % 2 {
+                            at.1
+                        } else {
+                            at.0
+                        };
                         let (mat, wall) = if along.rem_euclid(5) == 0 {
                             (Material::Timber, timber)
                         } else {
@@ -1065,9 +1264,15 @@ impl Prism<'_> {
                 band(eave.max(base), top, c.cap, if roof { 0.90 } else { 1. });
             }
         }
+        let mut world_heights = heights;
+        world_heights.rotate_left(self.quadrant);
         let swap = roof
-            && (heights[0] - top).abs().max((heights[2] - top).abs())
-                > (heights[1] - top).abs().max((heights[3] - top).abs());
+            && (world_heights[0] - top)
+                .abs()
+                .max((world_heights[2] - top).abs())
+                > (world_heights[1] - top)
+                    .abs()
+                    .max((world_heights[3] - top).abs());
         let cap = skin(c.cap);
         if let Some(z) = profile.filter(|_| cap.runs_down_roof()) {
             // A roof corner averages the four meeting column tops. Combining
@@ -1114,17 +1319,26 @@ fn bounds(cam: Camera, r: Rect, z0: f32, z1: f32) -> Rect {
     b
 }
 pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
-    render(rect, cam, w, &mut pan::Samples::default(), None)
+    render(
+        rect,
+        cam,
+        w,
+        &crate::drape::Mapping::plain(),
+        &mut pan::Samples::default(),
+        None,
+    )
 }
 fn render(
     rect: Rect,
     cam: Camera,
     w: &World,
+    paint: &crate::drape::Mapping,
     grid: &mut pan::Samples,
     mut columns: Option<&mut pan::Columns>,
 ) -> Mesh {
     let level = world_lod(cam, w);
     let step = pitch(level);
+    let frame = Frame::new(cam, rect);
     let b = bounds(cam, rect, 0., CEILING);
     let (width, height) = (w.base.level.w as i32, w.base.level.h as i32);
     let mut painted_canopy = false;
@@ -1132,6 +1346,10 @@ fn render(
     let b = if level < 4 {
         let mut visible = Rect::NOTHING;
         let have_build = !w.build.cells().is_empty();
+        let (cos, sin) = cam.axes();
+        let (dx, dy) = (sin * cam.tilt() * cam.scale, cos * cam.tilt() * cam.scale);
+        let rise = cam.relief() * cam.scale;
+        let (near, far) = (dx.min(0.) + dy.min(0.), dx.max(0.) + dy.max(0.));
         for y in (b.top().floor() as i32 - 1).max(0)..(b.bottom().ceil() as i32 + 1).min(height) {
             for x in (b.left().floor() as i32 - 1).max(0)..(b.right().ceil() as i32 + 1).min(width)
             {
@@ -1146,34 +1364,31 @@ fn render(
                 );
                 painted_canopy |= grove;
                 let built = have_build && w.build.get(4, (x, y)).is_some();
-                if !c.land() && w.base.imported.is_none() && !w.base.polar && !built {
-                    continue;
-                }
                 let (mut lo, mut hi) = (c.height, c.height);
+                let mut any_land = c.land();
                 for dy in -1..=1 {
                     for dx in -1..=1 {
-                        let z = w.cell(x + dx, y + dy).height;
-                        lo = lo.min(z);
-                        hi = hi.max(z);
+                        let n = w.cell(x + dx, y + dy);
+                        any_land |= n.land();
+                        lo = lo.min(n.height);
+                        hi = hi.max(n.height);
                     }
                 }
-                let min_y = cam
-                    .project(
-                        rect,
-                        x as f32,
-                        y as f32,
-                        if built {
-                            CEILING
-                        } else if w.base.imported.is_some() || grove {
-                            hi as f32 + 5.
-                        } else {
-                            hi as f32
-                        },
-                    )
-                    .y;
-                let max_y = cam
-                    .project(rect, (x + 1) as f32, (y + 1) as f32, lo as f32)
-                    .y;
+                if !any_land && !built && !w.base.polar && w.base.imported.is_none() {
+                    continue;
+                }
+                let top = if built {
+                    CEILING
+                } else if w.base.imported.is_some() || grove {
+                    hi as f32 + 5.
+                } else {
+                    hi as f32
+                };
+                let origin_y = rect.center().y
+                    + (x as f32 - cam.center[0]) * dx
+                    + (y as f32 - cam.center[1]) * dy;
+                let min_y = origin_y + near - top * rise;
+                let max_y = origin_y + far - lo as f32 * rise;
                 if min_y <= rect.bottom() && max_y >= rect.top() {
                     visible.extend_with(pos2(x as f32, y as f32));
                     visible.extend_with(pos2((x + 1) as f32, (y + 1) as f32));
@@ -1187,24 +1402,39 @@ fn render(
     if !b.is_positive() {
         return Mesh::default();
     }
-    let x0 = (b.left() / step).floor().max(0.) as i32;
-    let y0 = (b.top() / step).floor().max(0.) as i32;
-    let x1 = (b.right().min(width as f32) / step).ceil() as i32;
-    let y1 = (b.bottom().min(height as f32) / step).ceil() as i32;
-    if x0 >= x1 || y0 >= y1 {
-        return Mesh::default();
-    }
+    let world = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
     let detailed = level <= 3;
     let blend = ((cam.scale - 10.4) / 8.).clamp(0., 1.);
     let material_detail = blend * blend * (3. - 2. * blend);
     // Query the sparse 4-terrain-cell overview before allocating a shadow halo.
     let cast = detailed && !w.build.cells().is_empty() && {
         let block = 1i32 << (6 - level);
-        ((y0 - 33).div_euclid(block)..=(y1 + 33).div_euclid(block)).any(|y| {
-            ((x0 - 33).div_euclid(block)..=(x1 + 33).div_euclid(block))
+        let near = b.expand(33. * step).intersect(world);
+        let (bx0, by0) = (
+            (near.left() / step).floor() as i32,
+            (near.top() / step).floor() as i32,
+        );
+        let (bx1, by1) = (
+            (near.right() / step).ceil() as i32,
+            (near.bottom() / step).ceil() as i32,
+        );
+        (by0.div_euclid(block)..=by1.div_euclid(block)).any(|y| {
+            (bx0.div_euclid(block)..=bx1.div_euclid(block))
                 .any(|x| w.build.get(6, (x, y)).is_some())
         })
     };
+    // From here on everything is in the turned frame (see `Frame`).
+    let b = frame.rect(b).intersect(frame.rect(world));
+    if !b.is_positive() {
+        return Mesh::default();
+    }
+    let x0 = (b.left() / step).floor() as i32;
+    let y0 = (b.top() / step).floor() as i32;
+    let x1 = (b.right() / step).ceil() as i32;
+    let y1 = (b.bottom() / step).ceil() as i32;
+    if x0 >= x1 || y0 >= y1 {
+        return Mesh::default();
+    }
     let canopy = painted_canopy
         || detailed
             && w.base.imported.as_ref().is_some_and(|m| {
@@ -1244,6 +1474,7 @@ fn render(
         w,
         level,
         canopy_detail(cam),
+        frame,
         x0 - reach_x..x1 + 1,
         y0 - 1..y1 + reach_y,
     );
@@ -1267,14 +1498,16 @@ fn render(
         let delta = (off * CANOPY_SLOPE).round() as isize * stride as isize - off as isize;
         (delta, off * step * 2.6)
     });
-    let origin = cam.project(rect, x0 as f32 * step, y0 as f32 * step, 0.);
-    let ex = vec2(0.9063078, 0.4226183 * 0.68) * cam.scale * step;
-    let ey = vec2(-0.4226183, 0.9063078 * 0.68) * cam.scale * step;
+    let origin = frame.project(x0 as f32 * step, y0 as f32 * step, 0.);
+    let ex = vec2(frame.c, frame.s * frame.tilt) * cam.scale * step;
+    let ey = vec2(-frame.s, frame.c * frame.tilt) * cam.scale * step;
     // Build each column in local coordinates. Cached and freshly drawn faces
     // then round identically when placed at their current screen position.
     let local_base = [Pos2::ZERO, ex.to_pos2(), (ex + ey).to_pos2(), ey.to_pos2()];
     let rise = cam.relief() * cam.scale;
     let mut mesh = Mesh::default();
+    // Vertices that already address the map window; the rest use the material atlas.
+    let mut draped = Vec::new();
     for y in y0..y1 {
         for x in x0..x1 {
             let idx = (y - y0 + 1) as usize * stride + (x - x0 + reach_x) as usize;
@@ -1330,11 +1563,13 @@ fn render(
                 } else {
                     [0.; 4]
                 };
+            let (wx, wy) = frame.cell(x, y);
             let mut prism = Prism {
                 mesh: &mut mesh,
                 base: local_base,
                 rise,
-                world: pos2(x as f32 * step, y as f32 * step),
+                world: pos2(wx as f32 * step, wy as f32 * step),
+                quadrant: frame.q as usize,
                 step,
                 detailed,
                 ground_contact,
@@ -1398,8 +1633,9 @@ fn render(
                 1.
             };
             let skin = s.ground_skin(true);
-            let center = prism.world + vec2(step * 0.5, step * 0.5);
-            let rock = alpine::exposed(s, skin, center, dx, dy);
+            let center = pos2((wx as f32 + 0.5) * step, (wy as f32 + 0.5) * step);
+            let gradient = frame.to_world(pos2(dx, dy));
+            let rock = alpine::exposed(s, skin, center, gradient.x, gradient.y);
             let (ground_skin, albedo, side_skin, side_albedo, face_contrast) = rock
                 .as_ref()
                 .map_or((skin, s.rgb, skin, s.rgb, 1.), |rock| {
@@ -1420,9 +1656,26 @@ fn render(
                     as u8
             });
             if ground_visible {
-                Finish::terrain(ground_skin, rgb, shade, material_detail, |finish| {
-                    prism.lit_top([s.z; 4], finish, false, ground_contact);
+                let corners = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(i, j)| {
+                    frame.to_world(pos2((x + i) as f32 * step, (y + j) as f32 * step))
                 });
+                if let Some(uv) = paint.drape(corners) {
+                    // The painted map carries its own colours; light it, fading in as it tips.
+                    let light = 1. + (shade / 1.04 - 1.) * cam.blend;
+                    let grey = (light.clamp(0., 1.) * 255.) as u8;
+                    draped.push(prism.mesh.vertices.len());
+                    let z = vec2(0., s.z * rise);
+                    textured(
+                        prism.mesh,
+                        prism.base.map(|b| b - z),
+                        uv,
+                        Color32::from_gray(grey),
+                    );
+                } else {
+                    Finish::terrain(ground_skin, rgb, shade, material_detail, |finish| {
+                        prism.lit_top([s.z; 4], finish, false, ground_contact);
+                    });
+                }
             }
             // Riverbed silt follows the bank's slope. Keep individual voxel
             // risers softer here while retaining pronounced faces on bare rock.
@@ -1475,10 +1728,17 @@ fn render(
                         samples[index as usize].object
                     })
                 });
-                prism.object(s, neighbors, c, (x, y), shadow(c.heights(s.z)[2]), profile);
+                prism.object(
+                    s,
+                    neighbors,
+                    c,
+                    (wx, wy),
+                    shadow(c.heights(s.z)[2]),
+                    profile,
+                );
             } else if ground_skin == Surface::Meadow && level == 0 {
-                let seed = building::noise(x, y);
-                if seed.is_multiple_of(37) {
+                let seed = building::noise(wx, wy);
+                if seed.is_multiple_of(37) && !paint.drapes() {
                     prism.tuft(s.z, rgb, shade, seed);
                 }
             }
@@ -1488,6 +1748,20 @@ fn render(
             for vertex in &mut mesh.vertices[first_vertex..] {
                 vertex.pos += o.to_vec2();
             }
+        }
+    }
+    if paint.material != vec2(1., 1.) {
+        let mut next = draped.into_iter().peekable();
+        let mut i = 0;
+        while i < mesh.vertices.len() {
+            if next.peek() == Some(&i) {
+                next.next();
+                i += 4;
+                continue;
+            }
+            let uv = &mut mesh.vertices[i].uv;
+            *uv = pos2(uv.x * paint.material.x, uv.y * paint.material.y);
+            i += 1;
         }
     }
     mesh

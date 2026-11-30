@@ -1,5 +1,6 @@
 use crate::building::{
-    self, offset, Brush, Column, Dye, Material, Plan, Settings, Spot, FOLLOW, SUB,
+    self, offset, Brush, Column, Dye, HouseKind, Material, Plan, Settings, Spot, VillageStyle,
+    FOLLOW, SUB,
 };
 use crate::world::{Command, Village, World, MAX_HEIGHT};
 use serde::{Deserialize, Serialize};
@@ -16,16 +17,43 @@ pub struct House {
     pub canopy: Option<Dye>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<crate::presets::Preset>,
+    #[serde(default, skip_serializing_if = "classic")]
+    pub style: VillageStyle,
+    #[serde(default)]
+    pub kind: HouseKind,
     pub floor: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub underneath: Vec<(Spot, Column)>,
+}
+
+fn classic(style: &VillageStyle) -> bool {
+    *style == VillageStyle::Classic
 }
 
 impl House {
     fn door_offset(turn: i32) -> Spot {
         [(1, 6), (-5, 1), (0, -5), (6, 0)][turn.rem_euclid(4) as usize]
     }
-    fn at(center: Spot, turn: i32, slate: bool, long: bool) -> Self {
+    fn at(center: Spot, turn: i32, slate: bool, long: bool, style: VillageStyle) -> Self {
+        Self::with_kind(
+            center,
+            turn,
+            slate,
+            if long {
+                HouseKind::Longhouse
+            } else {
+                HouseKind::Cottage
+            },
+            style,
+        )
+    }
+    fn with_kind(
+        center: Spot,
+        turn: i32,
+        slate: bool,
+        kind: HouseKind,
+        style: VillageStyle,
+    ) -> Self {
         let (x, y) = Self::door_offset(turn);
         Self {
             id: 0,
@@ -34,7 +62,9 @@ impl House {
             slate,
             canopy: None,
             preset: None,
-            long,
+            long: kind == HouseKind::Longhouse,
+            style,
+            kind,
             floor: 0,
             underneath: vec![],
         }
@@ -176,12 +206,19 @@ impl House {
 pub fn layout(s: &Settings, p: Spot) -> Vec<House> {
     match s.brush {
         Brush::Library => vec![preset_house(s.preset, p, s.turn)],
-        Brush::House => vec![House::at(p, s.turn, s.slate, s.longhouse)],
         Brush::MarketStall => vec![House {
             canopy: Some(s.dye),
-            ..House::at(p, s.turn, false, false)
+            ..House::at(p, s.turn, false, false, VillageStyle::Classic)
         }],
-        Brush::Village => building::VILLAGE_HOUSES
+        Brush::House => {
+            let kind = if s.longhouse && s.house_kind == HouseKind::Cottage {
+                HouseKind::Longhouse
+            } else {
+                s.house_kind
+            };
+            vec![House::with_kind(p, s.turn, s.slate, kind, s.style)]
+        }
+        Brush::Village if s.classic_village() => building::VILLAGE_HOUSES
             .iter()
             .enumerate()
             .map(|(i, &(x, y))| {
@@ -190,6 +227,20 @@ pub fn layout(s: &Settings, p: Spot) -> Vec<House> {
                     s.turn + if y > 0 { 2 } else { 0 },
                     s.slate ^ (i == 2),
                     i == 3,
+                    VillageStyle::Classic,
+                )
+            })
+            .collect(),
+        Brush::Village => building::village_slots(s.village_size)
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y, kind))| {
+                House::with_kind(
+                    offset(p, x, y, s.turn),
+                    s.turn + if y > 0 { 2 } else { 0 },
+                    s.slate ^ (i % 3 == 2),
+                    kind,
+                    s.style,
                 )
             })
             .collect(),
@@ -201,7 +252,7 @@ fn preset_house(preset: crate::presets::Preset, at: Spot, turn: i32) -> House {
     House {
         door: at,
         preset: Some(preset),
-        ..House::at(at, turn, false, false)
+        ..House::at(at, turn, false, false, VillageStyle::Classic)
     }
 }
 
@@ -230,12 +281,35 @@ impl World {
             return Command::Build(self.build.apply(plan), marker);
         }
         let roads = if s.brush == Brush::Village {
-            building::village_roads(p, s.turn)
+            building::stamp_roads(s, p)
         } else {
             Plan::new()
         };
+        let resolved_style = s
+            .style
+            .resolve(self, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
         for h in &mut houses {
-            self.install_house(h, &mut plan, &roads);
+            if h.preset.is_none() && h.canopy.is_none() {
+                h.style = resolved_style;
+            }
+            if s.brush == Brush::Village
+                && !matches!(h.kind, HouseKind::Cottage | HouseKind::Longhouse)
+            {
+                let mut stamp = Plan::new();
+                building::house_with_kind(
+                    &mut stamp,
+                    self,
+                    h.center(),
+                    h.turn,
+                    h.slate,
+                    h.kind,
+                    h.style,
+                );
+                self.install_house(h, &mut stamp, &roads);
+                plan.append(&mut stamp);
+            } else {
+                self.install_house(h, &mut plan, &roads);
+            }
         }
         Command::Houses(self.build.apply(plan), vec![], houses, marker)
     }
@@ -296,6 +370,21 @@ impl World {
         }
         let mut plan = Plan::new();
         let mut destination = Vec::new();
+        let roof_templates = (old.slate != slate).then(|| {
+            [old.slate, slate].map(|variant| {
+                let mut stamp = Plan::new();
+                building::house_with_kind(
+                    &mut stamp,
+                    self,
+                    old.center(),
+                    old.turn,
+                    variant,
+                    old.kind,
+                    old.style,
+                );
+                stamp
+            })
+        });
         for p in old.cells() {
             let Some(mut c) = self.build.get(0, p).filter(|c| c.owner == id) else {
                 continue;
@@ -315,15 +404,12 @@ impl World {
                 c.floor = (i32::from(c.floor) + i32::from(next.floor) - i32::from(old.floor))
                     .clamp(0, i32::from(MAX_HEIGHT) * 16) as u16;
             }
-            if old.slate != slate
-                && matches!(c.cap, Material::Tile | Material::Slate)
-                && c.floor != FOLLOW
-            {
-                c.cap = if slate {
-                    Material::Slate
-                } else {
-                    Material::Tile
-                };
+            if let Some([before, after]) = &roof_templates {
+                if let (Some(Some(from)), Some(Some(to))) = (before.get(&p), after.get(&p)) {
+                    if c.floor != FOLLOW && c.cap == from.cap {
+                        c.cap = to.cap;
+                    }
+                }
             }
             plan.insert(p, old.background(p));
             destination.push((q, Some(c)));
@@ -350,6 +436,60 @@ impl World {
         Ok(Some(Command::Houses(
             self.build.apply(plan),
             vec![before],
+            vec![next],
+            None,
+        )))
+    }
+    pub fn restyle_house(
+        &mut self,
+        id: u32,
+        style: VillageStyle,
+    ) -> Result<Option<Command>, &'static str> {
+        let old = self.houses.get(&id).ok_or("Välj ett hus.")?.clone();
+        if old.preset.is_some() || old.canopy.is_some() {
+            return Err("Byggnadsstilen gäller vanliga hus.");
+        }
+        let style = style.resolve(
+            self,
+            old.center().0.div_euclid(SUB),
+            old.center().1.div_euclid(SUB),
+        );
+        if old.style == style {
+            return Ok(None);
+        }
+        let mut plan = Plan::new();
+        building::house_with_kind(
+            &mut plan,
+            self,
+            old.center(),
+            old.turn,
+            old.slate,
+            old.kind,
+            style,
+        );
+        plan.retain(|&q, col| {
+            let Some(existing) = self
+                .build
+                .get(0, q)
+                .filter(|c| c.owner == id && c.floor != FOLLOW)
+            else {
+                return false;
+            };
+            if let Some(c) = col {
+                c.owner = id;
+                c.floor = existing.floor;
+            }
+            true
+        });
+        if !old.live(self) {
+            return Err("Huset har tagits bort.");
+        }
+        let mut next = old.clone();
+        next.style = style;
+        self.houses.insert(id, next.clone());
+        Ok(Some(Command::Houses(
+            self.build.apply(plan),
+            vec![old],
             vec![next],
             None,
         )))
@@ -411,7 +551,7 @@ impl World {
                 // The longer template has the same interior as a cottage.
                 for long in [true, false] {
                     let slate = door.cap == Material::Slate;
-                    let mut h = House::at(center, turn, slate, long);
+                    let mut h = House::at(center, turn, slate, long, VillageStyle::Classic);
                     let mut stamp = Plan::new();
                     building::house(&mut stamp, self, center, turn, slate, long);
                     let matches: Vec<_> = stamp

@@ -51,6 +51,7 @@ fn gables_are_closed_behind_projecting_eaves() {
                 step: 1. / 16.,
                 rise: 16.,
                 detailed: true,
+                quadrant: 0,
                 ground_contact: [0.; 4],
             }
             .object(sample_at, near, c, (x, y), 1., Some(profile));

@@ -44,6 +44,7 @@ pub(super) fn frame_parts<'a>(
     if !canvas.is_positive() || parts.clone().next().is_none() {
         return;
     }
+    camera.blend = 1.;
     camera.scale = building::BUILD_ZOOM * 1.6;
     for _ in 0..2 {
         let mut bounds = Rect::NOTHING;
@@ -185,6 +186,7 @@ impl Editor {
             Stage::Searching(search) => match search.step(&self.world, area) {
                 Ok(Some(proposals)) => {
                     if self.shore.focus_preview {
+                        self.motion = None;
                         self.fit = false;
                         frame_parts(&mut self.camera, self.canvas, &self.world, proposals.iter());
                         self.shore.focus_preview = false;
@@ -354,6 +356,7 @@ impl Editor {
                     .clicked()
                 {
                     self.fit = false;
+                    self.motion = None;
                     frame_parts(
                         &mut self.camera,
                         self.canvas,
