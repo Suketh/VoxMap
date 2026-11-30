@@ -4,7 +4,7 @@ use crate::{
     view::Camera,
     world::{World, MAX_HEIGHT},
 };
-use eframe::egui::{self, pos2, vec2, Color32, Painter, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
 #[derive(Clone, Copy)]
 enum Effect {
@@ -18,8 +18,8 @@ enum Effect {
     Bird(bool),
     /// Wood smoke rising from a chimney, in the style's colour.
     Smoke([u8; 3]),
-    /// Warm light around a lantern or forge.
-    Glow([u8; 3]),
+    /// Warm light around a lantern, hearth or campfire, stronger in darkness.
+    Glow { dark: f32 },
     /// A villager walking to `at + to` and back, in clothes of this colour.
     Walker {
         to: Vec2,
@@ -80,7 +80,7 @@ pub fn visible_with_wildlife(r: Rect, cam: Camera, w: &World, wildlife: bool) ->
             let cell = w.cell(x, y);
             let tile = cell.biome.or_else(|| imported.and_then(|m| m.at(x, y)));
             let effect = if let Some(column) = w.build.get(4, (x, y)) {
-                if !matches!(column.cap, Material::Flame | Material::Lava) {
+                if column.cap != Material::Lava {
                     continue;
                 }
                 let target = (0..256).find_map(|i| {
@@ -90,11 +90,7 @@ pub fn visible_with_wildlife(r: Rect, cam: Camera, w: &World, wildlife: bool) ->
                 let Some(p) = target else { continue };
                 let (wx, wy) = building::center(p);
                 xy = pos2(wx, wy);
-                if column.cap == Material::Flame {
-                    Effect::Flame
-                } else {
-                    Effect::Ember
-                }
+                Effect::Ember
             } else if cam.scale >= 18. && !cell.lake && tile == Some(Terrain::Fire) {
                 Effect::Flame
             } else if cam.scale >= 18.
@@ -226,7 +222,10 @@ fn village_life(r: Rect, cam: Camera, w: &World, bounds: Rect, out: &mut Vec<Emi
         let c = h.center();
         let at = pos2(c.0 as f32 / sub, c.1 as f32 / sub);
         homes.push((at, h.style));
-        if !bounds.contains(at) || h.canopy.is_some() {
+        if !bounds.contains(at)
+            || h.canopy.is_some()
+            || h.preset.is_some_and(|p| !p.is_building() || p.spans_water())
+        {
             continue;
         }
         let warmth = BiomeStyle::of(h.style).warmth;
@@ -262,27 +261,21 @@ fn village_life(r: Rect, cam: Camera, w: &World, bounds: Rect, out: &mut Vec<Emi
             .min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)))
             .map(|h| h.1)
     };
-    // Lanterns and forges: single flame columns, too small for the merged levels.
+    // Eldar, lyktor och ässjor: mjukt varmt sken och naturlig låga.
     let mut lights = 0;
     for (&q, col) in w.build.cells() {
-        if col.cap != Material::Flame || lights >= 96 {
+        if col.cap != Material::Flame || lights >= 256 {
             continue;
         }
         let (x, y) = building::center(q);
         if !bounds.contains(pos2(x, y)) {
             continue;
         }
-        let glow = BiomeStyle::of(style_near(pos2(x, y)).unwrap_or_default())
-            .warmth
-            .glow_rgb;
+        let dark = w.darkness_at(x);
         let top = col.heights(w.surface(x, y).0)[2];
-        push(
-            out,
-            pos2(x, y),
-            top,
-            building::noise(q.0, q.1),
-            Effect::Glow(glow),
-        );
+        let seed = building::noise(q.0, q.1);
+        push(out, pos2(x, y), top, seed, Effect::Glow { dark });
+        push(out, pos2(x, y), top, seed, Effect::Flame);
         lights += 1;
     }
     if cam.scale < 24. {
@@ -350,6 +343,30 @@ fn village_life(r: Rect, cam: Camera, w: &World, bounds: Rect, out: &mut Vec<Emi
     }
 }
 
+/// Samlar skärmkoordinater för varma ljuskällor till GLSL-shadern i `sunlight.rs`.
+/// Returnerar `[uv_x, uv_y_gl, radius_uv, intensity]` (max 64 st).
+pub fn fire_lights(r: Rect, emitters: &[Emitter], time: f64) -> Vec<[f32; 4]> {
+    let w = r.width().max(1.0);
+    let h = r.height().max(1.0);
+    let t = (time % 3600.) as f32;
+    let mut out = Vec::new();
+    for e in emitters {
+        if out.len() >= 64 {
+            break;
+        }
+        let Effect::Glow { dark, .. } = e.kind else {
+            continue;
+        };
+        let flicker = 1.0 + 0.07 * (t * 7.1 + e.phase * 37.0).sin();
+        let uv_x = (e.at.x - r.left()) / w;
+        let uv_y = 1.0 - (e.at.y - r.top()) / h;
+        let radius_px = (e.scale * (0.55 + dark * 0.65)).clamp(26.0, 210.0) * flicker;
+        let intensity = (0.35 + dark * 1.15) * flicker;
+        out.push([uv_x, uv_y, radius_px / h, intensity]);
+    }
+    out
+}
+
 pub fn paint(p: &Painter, emitters: &[Emitter], time: f64) {
     if emitters.is_empty() {
         return;
@@ -371,42 +388,54 @@ pub fn paint(p: &Painter, emitters: &[Emitter], time: f64) {
                 );
             }
             Effect::Ember | Effect::Flame => {
-                let flicker = (time * 8. + e.phase * 28.).sin();
+                let t = time * 4.2 + e.phase * 28.;
                 if matches!(e.kind, Effect::Flame) {
-                    let w = size * 0.10;
-                    let h = size * (0.24 + 0.05 * flicker);
-                    for (factor, color) in [
-                        (1., Color32::from_rgb(243, 106, 36)),
-                        (0.52, Color32::from_rgb(255, 213, 95)),
-                    ] {
-                        p.add(egui::Shape::convex_polygon(
-                            vec![
-                                e.at - vec2(w * factor, 0.),
-                                e.at + vec2(w * 0.42 * flicker, -h) * factor,
-                                e.at + vec2(w * factor, 0.),
-                            ],
-                            color,
-                            Stroke::NONE,
-                        ));
+                    let r = (size * 0.036).clamp(1.3, 8.5);
+                    // Mjuk svärm av stigande glöd- och eldpartiklar (inga skarpa polygoner).
+                    for i in 0..16 {
+                        let fi = i as f32;
+                        let u = (time * 0.95 + e.phase + fi * 0.0625).fract();
+                        let sway = (u * 7.5 + fi * 2.1 + t * 0.65).sin() * r * (0.45 + u * 0.9);
+                        let spread = ((fi * 1.618).fract() - 0.5) * r * 1.3 * (1.0 - u * 0.4);
+                        let pos = e.at + vec2(spread + sway, -u * r * 5.2);
+                        let pr = r * (0.85 - u * 0.55).max(0.22);
+                        let color = if u < 0.25 {
+                            Color32::from_rgba_unmultiplied(255, 240, 182, 215)
+                        } else if u < 0.55 {
+                            Color32::from_rgba_unmultiplied(255, 148, 42, (205. * (1. - (u - 0.25) * 0.8)) as u8)
+                        } else if u < 0.85 {
+                            Color32::from_rgba_unmultiplied(228, 68, 22, (165. * (1. - u) * 2.5) as u8)
+                        } else {
+                            Color32::from_rgba_unmultiplied(150, 48, 20, (110. * (1. - u) * 6.0) as u8)
+                        };
+                        p.circle_filled(pos, pr, color);
                     }
-                    let smoke = e.at
-                        + vec2((cycle * 2.9 + e.phase).sin() * 0.13, -0.22 - cycle * 0.7) * size;
+                    // Diskret, mjuk rök ovanför partikelsvärmen
+                    for s_idx in [0.0_f32, 0.5] {
+                        let sc = (cycle + s_idx).fract();
+                        let smoke = e.at
+                            + vec2((sc * 3.1 + e.phase + s_idx * 4.).sin() * 0.11, -0.18 - sc * 0.58) * size;
+                        p.circle_filled(
+                            smoke,
+                            (0.024 + sc * 0.045) * size,
+                            Color32::from_black_alpha((26. * (1. - sc)) as u8),
+                        );
+                    }
+                }
+                // Finstämda stigande gnistor
+                for sp in [0.0_f32, 0.45] {
+                    let sc = (cycle * 1.2 + sp).fract();
+                    let spark = e.at
+                        + vec2(
+                            (sc * 4.5 + e.phase * 9. + sp * 7.).sin() * 0.08,
+                            -0.07 - sc * 0.48,
+                        ) * size;
                     p.circle_filled(
-                        smoke,
-                        (0.035 + cycle * 0.055) * size,
-                        Color32::from_black_alpha((49. * (1. - cycle)) as u8),
+                        spark,
+                        (size * 0.010).clamp(0.7, 2.0),
+                        Color32::from_rgba_unmultiplied(255, 198, 92, (190. * (1. - sc)) as u8),
                     );
                 }
-                let spark = e.at
-                    + vec2(
-                        (cycle * 4. + e.phase * 9.).sin() * 0.09,
-                        -0.09 - cycle * 0.53,
-                    ) * size;
-                p.circle_filled(
-                    spark,
-                    (size * 0.014).clamp(0.8, 2.8),
-                    Color32::from_rgba_unmultiplied(255, 189, 80, (210. * (1. - cycle)) as u8),
-                );
             }
             Effect::Fish => {
                 // Periodic splash & leaping silver fish arc.
@@ -505,18 +534,8 @@ pub fn paint(p: &Painter, emitters: &[Emitter], time: f64) {
                     );
                 }
             }
-            Effect::Glow(rgb) => {
-                let flicker = 1. + 0.08 * (time * 6.3 + e.phase * 40.).sin();
-                let radius = (size * 0.05).clamp(2.5, 16.) * flicker;
-                // Soft in daylight: a warm halo, not a lamp in the face.
-                for (grow, alpha) in [(2.0, 9.), (1.3, 20.), (0.75, 48.)] {
-                    p.circle_filled(
-                        e.at,
-                        radius * grow,
-                        Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], alpha as u8),
-                    );
-                }
-                p.circle_filled(e.at, radius * 0.25, Color32::from_rgb(255, 232, 176));
+            Effect::Glow { .. } => {
+                // Mjukt ljussken hanteras av GLSL-shadern i `sunlight.rs` (inga hårda 2D-ringar).
             }
             Effect::Walker { to, clothes } => {
                 // Ease along the stretch and back, pausing at each end.

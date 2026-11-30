@@ -76,8 +76,8 @@ struct Motion {
     blend: (f32, f32),
 }
 const MOTION_SECONDS: f64 = 0.45;
-const ZOOM_TILT_START: f32 = 6.0;
-const ZOOM_TILT_END: f32 = 16.0;
+const ZOOM_TILT_START: f32 = 4.5;
+const ZOOM_TILT_END: f32 = 22.0;
 
 fn zoom_blend(scale: f32) -> f32 {
     let t = ((scale.ln() - ZOOM_TILT_START.ln()) / (ZOOM_TILT_END.ln() - ZOOM_TILT_START.ln()))
@@ -118,6 +118,11 @@ pub struct Editor {
     export_names: bool,
     gazetteer: atlas_ui::Gazetteer,
     line_start: Option<Spot>,
+    last_placed: Option<(Spot, Settings)>,
+    copied_settings: Option<Settings>,
+    context_menu: Option<(Pos2, Spot)>,
+    context_menu_fresh: bool,
+    random_seq: u32,
     build_drag: Option<BuildDrag>,
     new_seed: Option<u32>,
     detail: crate::detail::Detail,
@@ -187,6 +192,7 @@ impl Editor {
             Some("--byggexempel") => Some(Scene::Village),
             Some("--kusthamn") => Some(Scene::Harbor),
             Some("--borgfors") => Some(Scene::Borgfors),
+            Some("--referens") => Some(Scene::ReferenceMap),
             _ => None,
         };
         let import_dialog = initial
@@ -259,6 +265,11 @@ impl Editor {
             export_names: false,
             gazetteer: Default::default(),
             line_start: None,
+            last_placed: None,
+            copied_settings: None,
+            context_menu: None,
+            context_menu_fresh: false,
+            random_seq: 1,
             build_drag: None,
             new_seed: None,
             detail: Default::default(),
@@ -679,6 +690,20 @@ impl Editor {
                 self.history(shift);
             } else if key(Key::Y) {
                 self.history(true);
+            } else if key(Key::C) {
+                self.copy_selected_house();
+            } else if key(Key::V) {
+                let spot = ctx
+                    .input(|i| i.pointer.hover_pos())
+                    .filter(|p| self.canvas.contains(*p))
+                    .map(|p| {
+                        let (hit, _) = self.camera.pick(self.canvas, p, &self.world);
+                        building::snapped(hit.x, hit.y, 1)
+                    })
+                    .unwrap_or_else(|| {
+                        building::snapped(self.camera.center[0], self.camera.center[1], 1)
+                    });
+                self.paste_copied_at(spot);
             }
             return;
         }
@@ -697,6 +722,9 @@ impl Editor {
         }
         if key(Key::Tab) {
             self.toggle();
+        }
+        if (key(Key::Delete) || key(Key::Backspace)) && self.selected_house.is_some() {
+            self.delete_selected_house();
         }
         if self.camera.voxel {
             let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
@@ -1342,6 +1370,7 @@ impl Editor {
                                 Ok(plan) => {
                                     let cmd = self.world.place_stamp(&s, spot, plan, Some(village));
                                     self.mesh = None;
+                                    self.last_placed = Some((spot, s));
                                     self.record(cmd);
                                     self.status = "Orten och husen placerades.".into();
                                 }
@@ -1360,6 +1389,52 @@ impl Editor {
             }
         } else {
             self.hovered = None;
+        }
+        let right_click = response.secondary_clicked()
+            || (!translating
+                && ctx.input(|i| i.pointer.button_released(egui::PointerButton::Secondary)));
+        if right_click && self.new_seed.is_none() && self.import_dialog.is_none() {
+            if let Some(screen) = ctx
+                .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
+                .filter(|p| r.contains(*p))
+            {
+                let (hit, _) = self.camera.pick(r, screen, &self.world);
+                let hit_house = self.house_hit(r, screen).or_else(|| {
+                    let near_village = self.world.villages.iter().any(|v| {
+                        pos2(v.x as f32 + 0.5, v.y as f32 + 0.5).distance(hit) < 4.5
+                    });
+                    if !near_village {
+                        return None;
+                    }
+                    self.world
+                        .houses
+                        .iter()
+                        .filter(|(_, h)| h.live(&self.world))
+                        .min_by(|(_, a), (_, b)| {
+                            let ca = building::center(a.center());
+                            let cb = building::center(b.center());
+                            pos2(ca.0, ca.1)
+                                .distance(hit)
+                                .total_cmp(&pos2(cb.0, cb.1).distance(hit))
+                        })
+                        .filter(|(_, h)| {
+                            let c = building::center(h.center());
+                            pos2(c.0, c.1).distance(hit) < 5.0
+                        })
+                        .map(|(&id, _)| id)
+                });
+                let spot = building::snapped(hit.x, hit.y, 1);
+                if let Some(id) = hit_house {
+                    self.change_tool(Tool::Select);
+                    self.selected_house = Some(id);
+                    self.status = "Redigerar vald byggnad/by (Ctrl+C för att kopiera).".into();
+                }
+                self.context_menu = Some((screen, spot));
+                self.context_menu_fresh = true;
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.context_menu = None;
         }
         if self.tool == Tool::Build && self.new_seed.is_none() && self.import_dialog.is_none() {
             self.build_input(r, &response, ctx, translating);
@@ -1397,6 +1472,7 @@ impl Editor {
             self.markers(&p, r, false, occupied);
         }
         self.figure_marker(&p, r);
+        self.show_context_menu(ctx);
         if self.tool == Tool::Select {
             self.house_overlay(&p, r, point);
         }
@@ -1684,10 +1760,10 @@ impl Editor {
         // Between the flat map and the voxel materials the tipped ground wears
         // the fine map, fading out as the build cells become legible.
         let draping = {
-            let t = ((self.camera.scale - 18.) / 10.).clamp(0., 1.);
+            let t = ((self.camera.scale - 12.) / 22.).clamp(0., 1.);
             let alpha = 1. - t * t * (3. - 2. * t);
             let level = crate::terrain::world_lod(self.camera, &self.world);
-            (self.camera.voxel && alpha > 0.01 && (2..=4).contains(&level)).then_some(alpha)
+            (self.camera.voxel && alpha > 0.01 && (1..=4).contains(&level)).then_some(alpha)
         };
         let drape = draping.and_then(|alpha| {
             let key = self.map_key();
@@ -1753,7 +1829,12 @@ impl Editor {
                 let air = (self.atmosphere_enabled || self.sun_enabled)
                     .then(|| self.air.view(&self.world, r, self.camera))
                     .flatten();
-                if self.sun_enabled || air.is_some() {
+                if self.sun_enabled || air.is_some() || self.world.night_after_x.is_some() {
+                    let lights = crate::ambient::fire_lights(
+                        r,
+                        &self.emitters,
+                        ctx.input(|i| i.time),
+                    );
                     crate::sunlight::Sunlight::paint(
                         pass,
                         p,
@@ -1761,6 +1842,9 @@ impl Editor {
                         self.sun_enabled,
                         self.atmosphere_enabled,
                         air,
+                        self.camera,
+                        self.world.night_after_x,
+                        lights,
                     );
                 }
             }
@@ -1898,6 +1982,7 @@ impl Editor {
                     Ok(plan) => {
                         let cmd = self.world.place_stamp(&settings, spot, plan, Some(village));
                         self.mesh = None;
+                        self.last_placed = Some((spot, settings));
                         self.record(cmd);
                         self.status = format!(
                             "Grundade {} ({}, {}).",
@@ -2631,7 +2716,7 @@ mod tests {
         assert!(ed.camera.voxel);
         assert!(ed.camera.blend > 0. && ed.camera.blend < 1.);
 
-        ed.zoom(r, cursor, 18.0);
+        ed.zoom(r, cursor, 24.0);
         assert!(ed.camera.voxel && ed.camera.blend == 1.);
 
         ed.zoom(r, cursor, 10.0);

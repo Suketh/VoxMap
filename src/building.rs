@@ -378,6 +378,7 @@ pub enum Brush {
     Library,
     Road,
     Wall,
+    Bridge,
     House,
     Village,
     MarketStall,
@@ -387,9 +388,10 @@ pub enum Brush {
     Erase,
 }
 impl Brush {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Road,
         Self::Wall,
+        Self::Bridge,
         Self::House,
         Self::Village,
         Self::Tree,
@@ -403,6 +405,7 @@ impl Brush {
         match self {
             Self::Road => "Väg",
             Self::Wall => "Mur",
+            Self::Bridge => "Bro",
             Self::House => "Hus",
             Self::Village => "By",
             Self::MarketStall => "Marknadsstånd",
@@ -414,7 +417,7 @@ impl Brush {
         }
     }
     pub fn line(self) -> bool {
-        matches!(self, Self::Road | Self::Wall)
+        matches!(self, Self::Road | Self::Wall | Self::Bridge)
     }
     pub fn paint(self) -> bool {
         matches!(self, Self::Forest | Self::Block | Self::Erase)
@@ -1179,6 +1182,69 @@ pub(crate) fn path_column(h: u32) -> Column {
         2,
     )
 }
+pub(crate) fn bridge_line(w: &World, plan: &mut Plan, a: Spot, b: Spot, width: i32) {
+    let (dx, dy) = ((b.0 - a.0) as f32, (b.1 - a.1) as f32);
+    let len = dx.hypot(dy);
+    if len < 1.0 {
+        return;
+    }
+    let (nx, ny) = (-dy / len, dx / len);
+    let za = w.surface(a.0 as f32 / SUB as f32, a.1 as f32 / SUB as f32).0;
+    let zb = w.surface(b.0 as f32 / SUB as f32, b.1 as f32 / SUB as f32).0;
+    let base_z = za.min(zb);
+    let floor = (base_z * 16.)
+        .round()
+        .clamp(0., (crate::world::MAX_HEIGHT as f32) * 16.) as u16;
+    let arch_peak = (len * 0.10).clamp(6.0, 34.0);
+    let half = (width.max(3) - 1) / 2;
+    let steps = len.ceil() as i32;
+    for i in 0..=steps {
+        let t = i as f32 / steps.max(1) as f32;
+        let cx = a.0 as f32 + dx * t;
+        let cy = a.1 as f32 + dy * t;
+        let slope = ((za + (zb - za) * t) - base_z) * 16.;
+        let arch = 4.0 * t * (1.0 - t) * arch_peak;
+        let deck_top = (4.0 + slope + arch).round().clamp(4., 230.) as u8;
+        let pier = i == 0 || i == steps || i % 10 == 0;
+        let post = i % 4 == 0;
+        for d in -half..=half {
+            let px = (cx + nx * d as f32).round() as i32;
+            let py = (cy + ny * d as f32).round() as i32;
+            let edge = d.abs() == half;
+            let top = if edge {
+                deck_top.saturating_add(if post { 6 } else { 4 })
+            } else {
+                deck_top
+            };
+            let bottom = if pier && edge {
+                0
+            } else {
+                deck_top.saturating_sub(3)
+            };
+            let col = Column {
+                owner: 0,
+                floor,
+                bottom,
+                eave: top.saturating_sub(1),
+                top,
+                side: if pier && edge {
+                    Material::Stone
+                } else {
+                    Material::Timber
+                },
+                cap: if edge {
+                    Material::Timber
+                } else {
+                    Material::DockPlank
+                },
+            };
+            if col.valid() {
+                plan.insert((px, py), Some(col));
+            }
+        }
+    }
+}
+
 pub fn design(
     w: &World,
     s: &Settings,
@@ -1193,6 +1259,13 @@ pub fn design(
                 return Err("Dela upp sträckan i kortare etapper.");
             }
             line(&mut plan, a, p, s.width, s.brush == Brush::Wall, s.height);
+        }
+        Brush::Bridge => {
+            let a = anchor.unwrap_or(p);
+            if a.0.abs_diff(p.0).max(a.1.abs_diff(p.1)) > 2048 {
+                return Err("Dela upp bron i kortare etapper.");
+            }
+            bridge_line(w, &mut plan, a, p, s.width);
         }
         Brush::House | Brush::Village | Brush::MarketStall | Brush::Library => {
             let style = s.style.resolve(w, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
@@ -1314,7 +1387,7 @@ pub fn design(
     {
         return Err("Placeringen går in i ett hus.");
     }
-    if !matches!(s.brush, Brush::Erase | Brush::Forest | Brush::Library)
+    if !matches!(s.brush, Brush::Erase | Brush::Forest | Brush::Library | Brush::Bridge)
         && plan.keys().any(|&q| {
             !dry(w, q)
                 && !(s.brush == Brush::Block

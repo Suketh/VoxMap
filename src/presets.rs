@@ -1,6 +1,138 @@
 use crate::building::{noise, offset, Column, Material, Plan, Spot};
 use serde::{Deserialize, Serialize};
 
+fn stamp_flower_patch(plan: &mut Plan, at: Spot) {
+    use Material::*;
+    for y in -2i32..=2 {
+        for x in -2i32..=2 {
+            if x * x + y * y > 5 {
+                continue;
+            }
+            let cap = match (x + y * 2).rem_euclid(4) {
+                0 => Apples,
+                1 => AmberGlass,
+                2 => MadderLinen,
+                _ => Leaf,
+            };
+            let h = if x == 0 && y == 0 { 6 } else { 4 };
+            plan.insert(
+                (at.0 + x, at.1 + y),
+                Some(Column {
+                    owner: 0,
+                    floor: crate::building::FOLLOW,
+                    bottom: 0,
+                    eave: h - 2,
+                    top: h,
+                    side: Leaf,
+                    cap,
+                }),
+            );
+        }
+    }
+}
+
+fn tower_col(plan: &mut Plan, at: Spot, x: i32, y: i32, eave: u8, top: u8, side: Material, cap: Material) {
+    plan.insert(
+        (at.0 + x, at.1 + y),
+        Some(Column {
+            owner: 0,
+            floor: crate::building::FOLLOW,
+            bottom: 0,
+            eave,
+            top,
+            side,
+            cap,
+        }),
+    );
+}
+
+/// Runt vakttorn i sten med koniskt skiffertak och fönster.
+fn stamp_round_watchtower(plan: &mut Plan, at: Spot) {
+    use Material::*;
+    for y in -5i32..=5 {
+        for x in -5i32..=5 {
+            let d2 = x * x + y * y;
+            if d2 > 26 {
+                continue;
+            }
+            let dist = (d2 as f32).sqrt();
+            let roof = (80. + (5.1 - dist) * 7.0).round() as u8;
+            let side = if y >= 4 && x.abs() <= 1 {
+                Door
+            } else if (x.abs() >= 4 && y == 0) || (y <= -4 && x == 0) {
+                Glass
+            } else if (x + y).rem_euclid(2) == 0 {
+                Stone
+            } else {
+                Limestone
+            };
+            tower_col(plan, at, x, y, 74, roof, side, Slate);
+        }
+    }
+}
+
+/// Fyrkantigt stentorn med krenelerad mur och varmt fyrfat på taket.
+fn stamp_square_stone_tower(plan: &mut Plan, at: Spot) {
+    use Material::*;
+    for y in -5i32..=5 {
+        for x in -5i32..=5 {
+            let edge = x.abs() == 5 || y.abs() == 5;
+            let merlon = edge && (x + y).rem_euclid(2) == 0;
+            let top = if merlon { 84 } else if edge { 76 } else { 70 };
+            let side = if y == 5 && x.abs() <= 1 {
+                Door
+            } else if (x.abs() == 5 || y.abs() == 5) && (x == 0 || y == 0) {
+                AmberGlass
+            } else if x.abs() == 5 && y.abs() == 5 {
+                Granite
+            } else {
+                Stone
+            };
+            tower_col(plan, at, x, y, 68, top, side, if edge { Limestone } else { DockPlank });
+        }
+    }
+    tower_col(plan, at, 0, 0, 72, 74, Coal, Flame);
+}
+
+/// Tornruin i mossig sten med trasiga tinnar och grönska.
+fn stamp_ruined_tower(plan: &mut Plan, at: Spot) {
+    use Material::*;
+    for y in -5i32..=5 {
+        for x in -5i32..=5 {
+            let d2 = x * x + y * y;
+            if d2 > 26 || (x > 2 && y > 2) {
+                continue;
+            }
+            let h = 44 + ((x * 7 + y * 13).rem_euclid(18)) as u8;
+            let mossy = (x + y).rem_euclid(3) == 0;
+            let side = if mossy { MossRock } else { Stone };
+            let cap = if (x * 3 + y).rem_euclid(5) == 0 { Leaf } else { MossRock };
+            tower_col(plan, at, x, y, h - 4, h, side, cap);
+        }
+    }
+}
+
+/// Högt klock- & stentorn med spetsigt blågrått tak och varma fönster.
+fn stamp_mage_tower(plan: &mut Plan, at: Spot) {
+    use Material::*;
+    for y in -4i32..=4 {
+        for x in -4i32..=4 {
+            let dist = x.abs().max(y.abs());
+            let top = (92 + (4 - dist) * 10) as u8;
+            let side = if y == 4 && x == 0 {
+                Door
+            } else if (x.abs() == 4 && y == 0) || (y.abs() == 4 && x == 0) {
+                AmberGlass
+            } else if x.abs() == 4 && y.abs() == 4 {
+                Limestone
+            } else {
+                Granite
+            };
+            tower_col(plan, at, x, y, 86, top, side, IndigoLinen);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 mod village;
@@ -24,26 +156,98 @@ pub enum Preset {
     Smithy,
     WattleFence,
     ReedBed,
+    // Nya referensbyggnader & byhus
+    ChimneyTimber,
+    TwinTowerKeep,
+    RedTownhouse,
+    StuccoTower,
+    BlueForge,
+    FlowerCottage,
+    SlateDwelling,
+    Bakery,
+    Tavern,
+    Windmill,
+    Greenhouse,
+    Chapel,
+    ThatchCottage,
+    // Berg, grottor & gruvor
+    MineShaft,
+    MineYard,
+    MossCave,
+    CrystalCave,
+    StreamCave,
+    PassBastion,
+    CampfireSite,
+    SignalBeacon,
+    // By- och gårdsdetaljer
+    FruitStall,
+    ClothStall,
+    Well,
+    Fountain,
+    Maypole,
+    LanternPost,
+    Woodshed,
+    Cart,
+    KitchenGarden,
+    OakBench,
+    StoneGate,
+    FlowerPatch,
+    // Stentorn (flera varianter)
+    RoundWatchtower,
+    SquareStoneTower,
+    RuinedTower,
+    MageTower,
 }
 
 impl Preset {
     pub fn is_building(self) -> bool {
         matches!(
             self,
-            Self::Beacon | Self::Boathouse | Self::Keep | Self::TimberHall | Self::Smithy
+            Self::Beacon
+                | Self::Boathouse
+                | Self::Keep
+                | Self::TimberHall
+                | Self::Smithy
+                | Self::ChimneyTimber
+                | Self::TwinTowerKeep
+                | Self::RedTownhouse
+                | Self::StuccoTower
+                | Self::BlueForge
+                | Self::FlowerCottage
+                | Self::SlateDwelling
+                | Self::Bakery
+                | Self::Tavern
+                | Self::Windmill
+                | Self::Greenhouse
+                | Self::Chapel
+                | Self::ThatchCottage
+                | Self::PassBastion
+                | Self::RoundWatchtower
+                | Self::SquareStoneTower
+                | Self::RuinedTower
+                | Self::MageTower
         )
     }
     pub fn project_version(self) -> u32 {
         match self {
             Self::TimberHall | Self::Smithy | Self::WattleFence | Self::ReedBed => 11,
             Self::Keep | Self::ArchBridge => 9,
-            _ => 8,
+            Self::Beacon
+            | Self::Boathouse
+            | Self::SilverBirch
+            | Self::WindJuniper
+            | Self::Boulder
+            | Self::Cairn
+            | Self::Barrels
+            | Self::Crates
+            | Self::Pier => 8,
+            _ => 12,
         }
     }
     pub fn spans_water(self) -> bool {
         matches!(self, Self::Pier | Self::ArchBridge)
     }
-    pub const GROUPS: [(&'static str, &'static [Self]); 5] = [
+    pub const GROUPS: [(&'static str, &'static [Self]); 6] = [
         (
             "Byggnader",
             &[
@@ -52,13 +256,64 @@ impl Preset {
                 Self::Beacon,
                 Self::Boathouse,
                 Self::Keep,
+                Self::ChimneyTimber,
+                Self::TwinTowerKeep,
+                Self::RedTownhouse,
+                Self::StuccoTower,
+                Self::BlueForge,
+                Self::FlowerCottage,
+                Self::SlateDwelling,
+                Self::Bakery,
+                Self::Tavern,
+                Self::Windmill,
+                Self::Greenhouse,
+                Self::Chapel,
+                Self::ThatchCottage,
+                Self::RoundWatchtower,
+                Self::SquareStoneTower,
+                Self::RuinedTower,
+                Self::MageTower,
+            ],
+        ),
+        (
+            "Berg, grottor & gruvor",
+            &[
+                Self::PassBastion,
+                Self::MineShaft,
+                Self::MineYard,
+                Self::MossCave,
+                Self::CrystalCave,
+                Self::StreamCave,
+                Self::CampfireSite,
+                Self::SignalBeacon,
             ],
         ),
         (
             "Träd och buskar, strandväxter",
-            &[Self::SilverBirch, Self::WindJuniper, Self::ReedBed],
+            &[
+                Self::FlowerPatch,
+                Self::SilverBirch,
+                Self::WindJuniper,
+                Self::ReedBed,
+                Self::OakBench,
+            ],
         ),
-        ("By- och gårdsdetaljer", &[Self::WattleFence]),
+        (
+            "By- och gårdsdetaljer",
+            &[
+                Self::WattleFence,
+                Self::FruitStall,
+                Self::ClothStall,
+                Self::Well,
+                Self::Fountain,
+                Self::Maypole,
+                Self::LanternPost,
+                Self::Woodshed,
+                Self::Cart,
+                Self::KitchenGarden,
+                Self::StoneGate,
+            ],
+        ),
         ("Sten", &[Self::Boulder, Self::Cairn]),
         (
             "Hamn och broar",
@@ -83,6 +338,43 @@ impl Preset {
             Self::Smithy => "Bysmedja",
             Self::WattleFence => "Flätgärde",
             Self::ReedBed => "Vassrugge",
+            Self::ChimneyTimber => "Korsvirkeshus",
+            Self::TwinTowerKeep => "Tvillingborg",
+            Self::RedTownhouse => "Rött gathus",
+            Self::StuccoTower => "Stentorn",
+            Self::BlueForge => "Blå smedja",
+            Self::FlowerCottage => "Blommig stuga",
+            Self::SlateDwelling => "Skifferstuga",
+            Self::Bakery => "Bageri",
+            Self::Tavern => "Värdshus",
+            Self::Windmill => "Stubbkvarn",
+            Self::Greenhouse => "Växthus",
+            Self::Chapel => "Bykapell",
+            Self::ThatchCottage => "Halmtaksstuga",
+            Self::MineShaft => "Gruva med vagnar",
+            Self::MineYard => "Gruvgård (3 spår)",
+            Self::MossCave => "Skogsgrotta",
+            Self::CrystalCave => "Malmgrotta",
+            Self::StreamCave => "Bäckgrotta",
+            Self::PassBastion => "Passfästning",
+            Self::CampfireSite => "Lägereld",
+            Self::SignalBeacon => "Vårdkase",
+            Self::FruitStall => "Fruktstånd",
+            Self::ClothStall => "Tygstånd",
+            Self::Well => "Bybrunn",
+            Self::Fountain => "Stenfontän",
+            Self::Maypole => "Majstång",
+            Self::LanternPost => "Lyktstolpe",
+            Self::Woodshed => "Vedbod",
+            Self::Cart => "Hästvagn",
+            Self::KitchenGarden => "Köksträdgård",
+            Self::OakBench => "Ek med bänk",
+            Self::StoneGate => "Stenmur med grind",
+            Self::FlowerPatch => "Blomster",
+            Self::RoundWatchtower => "Runt vakttorn",
+            Self::SquareStoneTower => "Fyrkantigt stentorn",
+            Self::RuinedTower => "Tornruin",
+            Self::MageTower => "Klock- & stentorn",
         }
     }
     pub fn extent(self) -> Spot {
@@ -102,9 +394,67 @@ impl Preset {
             Self::Smithy => (12, 8),
             Self::WattleFence => (8, 1),
             Self::ReedBed => (6, 5),
+            Self::ChimneyTimber => (15, 12),
+            Self::TwinTowerKeep => (17, 13),
+            Self::RedTownhouse => (13, 11),
+            Self::StuccoTower => (11, 12),
+            Self::BlueForge => (17, 12),
+            Self::FlowerCottage => (12, 11),
+            Self::SlateDwelling => (16, 14),
+            Self::Bakery => (11, 9),
+            Self::Tavern => (11, 11),
+            Self::Windmill => (7, 6),
+            Self::Greenhouse => (8, 6),
+            Self::Chapel => (8, 7),
+            Self::ThatchCottage => (10, 6),
+            Self::MineShaft => (6, 12),
+            Self::MineYard => (10, 8),
+            Self::MossCave => (7, 6),
+            Self::CrystalCave => (6, 6),
+            Self::StreamCave => (6, 7),
+            Self::PassBastion => (11, 6),
+            Self::CampfireSite => (4, 4),
+            Self::SignalBeacon => (3, 3),
+            Self::FruitStall | Self::ClothStall | Self::Woodshed => (5, 3),
+            Self::Well => (3, 3),
+            Self::Fountain => (4, 4),
+            Self::Maypole => (4, 2),
+            Self::LanternPost => (1, 1),
+            Self::Cart => (6, 2),
+            Self::KitchenGarden => (6, 5),
+            Self::OakBench => (5, 5),
+            Self::StoneGate => (6, 1),
+            Self::FlowerPatch => (2, 2),
+            Self::RoundWatchtower => (5, 5),
+            Self::SquareStoneTower => (5, 5),
+            Self::RuinedTower => (5, 5),
+            Self::MageTower => (5, 5),
         }
     }
     pub fn stamp(self, plan: &mut Plan, at: Spot, turn: i32, floor: u16) {
+        if let Some(builder) = self.custom_builder() {
+            let mut local = Plan::new();
+            builder(&mut local, (0, 0));
+            let follow = matches!(
+                self,
+                Self::MineShaft
+                    | Self::MineYard
+                    | Self::MossCave
+                    | Self::CrystalCave
+                    | Self::StreamCave
+                    | Self::PassBastion
+                    | Self::CampfireSite
+                    | Self::SignalBeacon
+            );
+            let target_floor = if follow { crate::building::FOLLOW } else { floor };
+            for ((x, y), col) in local {
+                if let Some(mut c) = col {
+                    c.floor = target_floor;
+                    plan.insert(offset(at, x, y, turn), Some(c));
+                }
+            }
+            return;
+        }
         let (w, _) = self.extent();
         let floor = if self == Self::ReedBed {
             crate::building::FOLLOW
@@ -129,6 +479,49 @@ impl Preset {
                 }
             }
         }
+    }
+    fn custom_builder(self) -> Option<fn(&mut Plan, Spot)> {
+        use crate::{reference_assets as ra, reference_caves as rc, reference_map as rm};
+        Some(match self {
+            Self::ChimneyTimber => rm::stamp_chimney_timber,
+            Self::TwinTowerKeep => rm::stamp_twin_tower_keep,
+            Self::RedTownhouse => rm::stamp_red_townhouse,
+            Self::StuccoTower => rm::stamp_stucco_tower,
+            Self::BlueForge => rm::stamp_blue_forge,
+            Self::FlowerCottage => rm::stamp_flower_cottage,
+            Self::SlateDwelling => rm::stamp_slate_dwelling,
+            Self::Bakery => ra::stamp_bakery,
+            Self::Tavern => ra::stamp_tavern,
+            Self::Windmill => ra::stamp_windmill,
+            Self::Greenhouse => ra::stamp_greenhouse,
+            Self::Chapel => ra::stamp_chapel,
+            Self::ThatchCottage => ra::stamp_thatch_cottage,
+            Self::MineShaft => rc::stamp_mine_shaft,
+            Self::MineYard => rc::stamp_mine_yard,
+            Self::MossCave => rc::stamp_moss_cave,
+            Self::CrystalCave => rc::stamp_crystal_cave,
+            Self::StreamCave => rc::stamp_stream_cave,
+            Self::PassBastion => rc::stamp_pass_bastion,
+            Self::CampfireSite => rc::stamp_campfire_site,
+            Self::SignalBeacon => rc::stamp_signal_beacon,
+            Self::FruitStall => ra::stamp_fruit_stall,
+            Self::ClothStall => ra::stamp_cloth_stall,
+            Self::Well => ra::stamp_well,
+            Self::Fountain => ra::stamp_fountain,
+            Self::Maypole => ra::stamp_maypole,
+            Self::LanternPost => ra::stamp_lantern_post,
+            Self::Woodshed => ra::stamp_woodshed,
+            Self::Cart => ra::stamp_cart,
+            Self::KitchenGarden => ra::stamp_kitchen_garden,
+            Self::OakBench => ra::stamp_oak_bench,
+            Self::StoneGate => ra::stamp_stone_gate,
+            Self::FlowerPatch => stamp_flower_patch,
+            Self::RoundWatchtower => stamp_round_watchtower,
+            Self::SquareStoneTower => stamp_square_stone_tower,
+            Self::RuinedTower => stamp_ruined_tower,
+            Self::MageTower => stamp_mage_tower,
+            _ => return None,
+        })
     }
     pub fn depth_range(self) -> std::ops::RangeInclusive<i32> {
         let depth = self.extent().1;
@@ -368,6 +761,7 @@ impl Preset {
                     if brace { Timber } else { DockPlank },
                 )
             }
+            _ => return None,
         };
         Some(cell)
     }

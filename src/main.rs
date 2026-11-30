@@ -17,6 +17,9 @@ mod landscape;
 mod materials;
 mod presets;
 mod project;
+mod reference_assets;
+mod reference_caves;
+mod reference_map;
 mod roads;
 mod sculpt;
 mod settlement;
@@ -55,7 +58,10 @@ fn create_editor(
 }
 
 fn main() -> eframe::Result<()> {
-    let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    let initial = std::env::args_os()
+        .nth(1)
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(std::path::PathBuf::from("--referens")));
     eframe::run_native(
         "VoxMap",
         options(),

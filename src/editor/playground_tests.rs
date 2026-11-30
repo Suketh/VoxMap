@@ -23,6 +23,7 @@ enum Scene {
     Kingdom,
     Villages,
     Catalog,
+    Reference,
 }
 impl Scene {
     fn name(self) -> &'static str {
@@ -32,6 +33,7 @@ impl Scene {
             Self::Kingdom => "kungarike",
             Self::Villages => "byar",
             Self::Catalog => "forlagor",
+            Self::Reference => "referens",
         }
     }
 }
@@ -93,6 +95,9 @@ const SHOTS: &[Shot] = &[
     shot("25-forlagor-3.png", Catalog, Town(2), 75., true),
     shot("26-forlagor-4.png", Catalog, Town(3), 75., true),
     shot("27-gardar.png", Catalog, Town(4), 110., true),
+    shot("28-referens-oversikt.png", Reference, Centre, 13., true),
+    shot("29-referens-ovre.png", Reference, Town(0), 110., true),
+    shot("30-referens-nedre.png", Reference, Town(1), 55., true),
 ];
 const BORGFORS: Pos2 = pos2(509.7, 388.35);
 
@@ -329,6 +334,13 @@ impl Playground {
                 Catalog => {
                     let (w, c, v) = catalog();
                     (w, c, c, v)
+                }
+                Reference => {
+                    let (w, _) = crate::example::Scene::ReferenceMap.build();
+                    let centre = pos2(24.5, 16.0);
+                    let dark_mines = pos2(34.0, 15.2);
+                    let dark_caves = pos2(35.5, 22.8);
+                    (w, centre, centre, vec![dark_mines, dark_caves])
                 }
             };
             let camera = camera(&self.editor, centre, shot.scale, shot.voxel);

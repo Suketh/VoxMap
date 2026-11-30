@@ -409,6 +409,21 @@ impl World {
         plan.extend(destination);
         Ok((next, plan))
     }
+    pub fn delete_house(&mut self, id: u32) -> Result<Command, &'static str> {
+        let old = self.houses.remove(&id).ok_or("Välj ett hus.")?;
+        let mut plan = Plan::new();
+        for q in old.cells() {
+            if self.build.get(0, q).is_some_and(|c| c.owner == id) {
+                plan.insert(q, old.background(q));
+            }
+        }
+        Ok(Command::Houses(
+            self.build.apply(plan),
+            vec![old],
+            Vec::new(),
+            None,
+        ))
+    }
     pub fn edit_house(
         &mut self,
         id: u32,

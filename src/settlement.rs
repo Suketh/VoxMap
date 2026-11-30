@@ -583,3 +583,84 @@ pub fn build_road_network(w: &mut World) -> Option<(Command, usize)> {
     w.roads.extend(edits.iter().filter_map(|e| e.2.clone()));
     Some((Command::Roads(changes, edits), connected))
 }
+
+/// Placerar automatiskt byar, nya referenshus, gruvor, grottor och lägereldar
+/// utifrån kartans terrängförslag (`suggest`), som ett enda ångrasteg.
+pub fn populate_map(world: &mut World) -> Option<Command> {
+    use crate::building::{Brush, Settings};
+    use crate::presets::Preset;
+
+    let suggestions = suggest(world);
+    if suggestions.is_empty() {
+        return None;
+    }
+    let mut cmds = Vec::new();
+    let mine_presets = [
+        Preset::MineShaft,
+        Preset::CrystalCave,
+        Preset::MossCave,
+        Preset::PassBastion,
+        Preset::CampfireSite,
+    ];
+    let cozy_presets = [
+        Preset::ChimneyTimber,
+        Preset::Bakery,
+        Preset::Tavern,
+        Preset::ThatchCottage,
+        Preset::FlowerCottage,
+        Preset::SlateDwelling,
+        Preset::BlueForge,
+        Preset::Windmill,
+    ];
+
+    for (idx, s) in suggestions.iter().take(6).enumerate() {
+        let spot = building::snapped(s.x as f32 + 0.5, s.y as f32 + 0.5, 1);
+        let seed = building::noise(s.x as i32 + idx as i32 * 13, s.y as i32);
+        let turn = (seed as i32).rem_euclid(4);
+        if s.kind == SettlementKind::Mining {
+            let preset = mine_presets[(seed as usize) % mine_presets.len()];
+            let settings = Settings {
+                brush: Brush::Library,
+                preset,
+                turn,
+                ..Settings::default()
+            };
+            if let Ok(plan) = building::design(world, &settings, spot, None) {
+                cmds.push(world.place_stamp(&settings, spot, plan, None));
+            }
+        } else if idx < 3 {
+            let village = crate::world::Village {
+                city: false,
+                name: s.name.clone(),
+                x: s.x,
+                y: s.y,
+            };
+            if world.add_village(village.clone()).is_ok() {
+                let settings = Settings {
+                    brush: Brush::Village,
+                    style: s.style,
+                    ..Settings::default()
+                };
+                if let Ok(plan) = building::design(world, &settings, spot, None) {
+                    cmds.push(world.place_stamp(&settings, spot, plan, Some(village)));
+                }
+            }
+        } else {
+            let preset = cozy_presets[(seed as usize) % cozy_presets.len()];
+            let settings = Settings {
+                brush: Brush::Library,
+                preset,
+                turn,
+                ..Settings::default()
+            };
+            if let Ok(plan) = building::design(world, &settings, spot, None) {
+                cmds.push(world.place_stamp(&settings, spot, plan, None));
+            }
+        }
+    }
+    if cmds.is_empty() {
+        None
+    } else {
+        Some(Command::Batch(cmds))
+    }
+}

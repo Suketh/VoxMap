@@ -5,6 +5,18 @@ Alla ändringar i denna fork (`bjornkindstrom/VoxMap`) utöver uppströms `Suket
 ## [Unreleased]
 
 ### Tillagt
+### Ändrat
+- **Mjukare zoomövergång mellan karta och voxelvy (`editor.rs`)**: breddade lutningsintervallet (`ZOOM_TILT_START = 4.5` till `ZOOM_TILT_END = 22.0`), lät kartdraperingen tona ut mjukt över `scale = 12..34` och inkluderade `lod = 1` (`1..=4`) så att draperingen inte längre slår av tvärt vid `scale ≈ 20.8`.
+- **4 varianter av stentorn & borttagning av assets (`presets.rs`, `houses.rs`, `house_ui.rs`, `build_ui.rs`, `editor.rs`)**:
+  - Nya `Preset`-varianter: *Runt vakttorn*, *Fyrkantigt stentorn* (med fyrfat), *Tornruin* och *Klock- & stentorn*.
+  - Borttagning av markerade byggnader/assets (`World::delete_house`) via `Delete`/`Backspace`, knappen **"🗑 Ta bort"** i inspektorn eller högerklicksmenyn (med fullt ångrastöd).
+- **Ritbara broar med start och mål (`Brush::Bridge`, `building::bridge_line`)**: nytt byggverktyg *Bro* (både i byggpanelen och via *"🌉 Rita bro härifrån"* i högerklicksmenyn) där man klickar ut start- och slutpunkt för att spänna en välvd träbro med räcken och bropelare över vatten eller dalar.
+- **Klickbara Presets, högerklicksmeny med slumpning/ångra och automatisk kartbefolkning (`presets.rs`, `build_ui.rs`, `editor.rs`, `settlement.rs`)**:
+  - 32 nya klickbara `Preset`-objekt i byggmenyn (referenshusen, bageri, värdshus, stubbkvarn, växthus, kapell, gruvor med vagnar, grottöppningar, passfästning, lägereld, vårdkase samt torg-/gårdsdetaljer).
+  - **Högerklicksmeny** på kartan (och knappar i byggpanelen) med **🎲 Slumpa byggnad/grotta/detalj här**, **🎲 Slumpa stil på senaste**, **↩ Ångra senaste** samt **✨ Befolka hela kartan** (`settlement::populate_map`).
+- **Testkarta med 45+ mysiga byggnader, berg, grottor, gruvor, bergsslott & ljus/mörker-zon (`reference_map.rs`, `reference_assets.rs`, `reference_caves.rs`, `Scene::ReferenceMap`, `--referens`)**: en `48×32`-karta där vänstra halvan har dagsljus (de 7 referenshusen, 28 by-assets, soligt bergsslott och skogsgrotta) och högra halvan har nattmörker (`World::night_after_x`, `Sunlight`) med skulpterade berg, bergsslott byggt in i klippan, passfästning, gruvor med räls och malmvagnar, tre typer av grottöppningar, lägereldar och vårdkase. Appen startar med denna karta som standard när inget argument anges.
+- **Naturlig eld med värme och ljus (`ambient.rs`, `sunlight.rs`)**: ersätter de stela trianglarna och hårda ljuscirklarna med en mjuk partikelsvärm av stigande glöd- och gnistpartiklar samt äkta mjukt GLSL-eldljus (`exp(-d²)`) som belyser omgivande 3D-terräng och byggnader i mörkerzonen. Mörkerzonen och fackelljuset fungerar nu även vid hög inzoomning (`cam.scale >= 90`) så att det förblir mörkt och enbart facklor/eldar lyser upp sin omgivning.
+
 - **Byarnas gator som väglinjer**: när en by placeras blir huvudgatan, tvärgatorna och stigarna till husen väglinjer (`building::village_streets`). Byarna syns därför som rena gatunät på kartan, precis som landsvägarna. Ett ångrasteg tar bort både hus och gator (`Command::Batch`).
 
 - **Stilpaket per biom (`style.rs`, `BiomeStyle`)**: husens palett, byns träd och "värmen" samlas i ett paket per bystil. Den tempererade stilen är den först utformade och fungerar som mall för de andra. `house_with_kind` och byarnas grönska läser nu sina material ur paketet.
@@ -34,6 +46,15 @@ Alla ändringar i denna fork (`bjornkindstrom/VoxMap`) utöver uppströms `Suket
 Första steget i forkens egen väg: valfri 2D-karta ska bli en levande 3D-värld, med rena vägar som på en vägkarta utzoomat och mer detalj ju närmare man kommer. Forken följer inte längre uppströms automatiskt, och ändringar därifrån plockas in selektivt.
 
 ### Tillagt
+### Ändrat
+- **Mjukare zoomövergång mellan karta och voxelvy (`editor.rs`)**: breddade lutningsintervallet (`ZOOM_TILT_START = 4.5` till `ZOOM_TILT_END = 22.0`), lät kartdraperingen tona ut mjukt över `scale = 12..34` och inkluderade `lod = 1` (`1..=4`) så att draperingen inte längre slår av tvärt vid `scale ≈ 20.8`.
+- **4 varianter av stentorn & borttagning av assets (`presets.rs`, `houses.rs`, `house_ui.rs`, `build_ui.rs`, `editor.rs`)**:
+  - Nya `Preset`-varianter: *Runt vakttorn*, *Fyrkantigt stentorn* (med fyrfat), *Tornruin* och *Klock- & stentorn*.
+  - Borttagning av markerade byggnader/assets (`World::delete_house`) via `Delete`/`Backspace`, knappen **"🗑 Ta bort"** i inspektorn eller högerklicksmenyn (med fullt ångrastöd).
+- **Ritbara broar med start och mål (`Brush::Bridge`, `building::bridge_line`)**: nytt byggverktyg *Bro* (både i byggpanelen och via *"🌉 Rita bro härifrån"* i högerklicksmenyn) där man klickar ut start- och slutpunkt för att spänna en välvd träbro med räcken och bropelare över vatten eller dalar.
+- **Klickbara Presets, högerklicksmeny med slumpning/ångra och automatisk kartbefolkning (`presets.rs`, `build_ui.rs`, `editor.rs`, `settlement.rs`)**:
+  - 32 nya klickbara `Preset`-objekt i byggmenyn (referenshusen, bageri, värdshus, stubbkvarn, växthus, kapell, gruvor med vagnar, grottöppningar, passfästning, lägereld, vårdkase samt torg-/gårdsdetaljer).
+  - **Högerklicksmeny** på kartan (och knappar i byggpanelen) med **🎲 Slumpa byggnad/grotta/detalj här**, **🎲 Slumpa stil på senaste**, **↩ Ångra senaste** samt **✨ Befolka hela kartan** (`settlement::populate_map`).
 - **Vägar som linjer (`roads.rs`)**: en väg sparas nu som en polylinje (`World::roads`, projektformat v12) och inte bara som grusceller. Utzoomat ritas vägarna som mjuka band med kontur, som på en vägkarta. Landsvägar visas från kontinentvy, bygator från skala 1,5 och stigar från skala 3. Banden tonas ut mellan skala 24 och 40, där gruset självt blir läsbart, och går över i jordfärg i voxelvyn. Bandet ritas bara där det fortfarande ligger grus, så hus som byggs på vägen och suddade sträckor bryter det.
 - **Mjuka landsvägar mellan byar**: `Bygg vägar mellan byar` rätar ut A\*-ruttens trappsteg (Ramer–Douglas–Peucker), rundar kurvorna (Chaikin) och lägger gruset längs samma kurva som kartan ritar.
 - Vägverktyget fortsätter samma väglinje när en ny sträcka börjar där den förra slutade. Ångra och gör om gäller både grus och väglinje.
@@ -54,7 +75,16 @@ Första steget i forkens egen väg: valfri 2D-karta ska bli en levande 3D-värld
 
 ## [0.3.5-fork] - 2026-11-30
 
-### Tillagt & Ändrat
+### Tillagt
+### Ändrat
+- **Mjukare zoomövergång mellan karta och voxelvy (`editor.rs`)**: breddade lutningsintervallet (`ZOOM_TILT_START = 4.5` till `ZOOM_TILT_END = 22.0`), lät kartdraperingen tona ut mjukt över `scale = 12..34` och inkluderade `lod = 1` (`1..=4`) så att draperingen inte längre slår av tvärt vid `scale ≈ 20.8`.
+- **4 varianter av stentorn & borttagning av assets (`presets.rs`, `houses.rs`, `house_ui.rs`, `build_ui.rs`, `editor.rs`)**:
+  - Nya `Preset`-varianter: *Runt vakttorn*, *Fyrkantigt stentorn* (med fyrfat), *Tornruin* och *Klock- & stentorn*.
+  - Borttagning av markerade byggnader/assets (`World::delete_house`) via `Delete`/`Backspace`, knappen **"🗑 Ta bort"** i inspektorn eller högerklicksmenyn (med fullt ångrastöd).
+- **Ritbara broar med start och mål (`Brush::Bridge`, `building::bridge_line`)**: nytt byggverktyg *Bro* (både i byggpanelen och via *"🌉 Rita bro härifrån"* i högerklicksmenyn) där man klickar ut start- och slutpunkt för att spänna en välvd träbro med räcken och bropelare över vatten eller dalar.
+- **Klickbara Presets, högerklicksmeny med slumpning/ångra och automatisk kartbefolkning (`presets.rs`, `build_ui.rs`, `editor.rs`, `settlement.rs`)**:
+  - 32 nya klickbara `Preset`-objekt i byggmenyn (referenshusen, bageri, värdshus, stubbkvarn, växthus, kapell, gruvor med vagnar, grottöppningar, passfästning, lägereld, vårdkase samt torg-/gårdsdetaljer).
+  - **Högerklicksmeny** på kartan (och knappar i byggpanelen) med **🎲 Slumpa byggnad/grotta/detalj här**, **🎲 Slumpa stil på senaste**, **↩ Ångra senaste** samt **✨ Befolka hela kartan** (`settlement::populate_map`). & Ändrat
 - Slog ihop uppströms `v0.3.5` och `v0.3.5-texturer` (`Texturer från kontinent till byggzoom`, `Atlas och geografiska namn`, `Borgfors`, `Kustvärldar` m.m.) med forkens funktioner:
   - Regionala materialfamiljer och mikrotexturer från kontinentvy till byggzoom, bergsryggar (`Forma mark → Bergsrygg`), solljus, dis i fjärran och snabbare panorering i byggzoom (`PanCache`).
   - Sökbar `Atlas` för namn på värld, orter och geografiska områden samt utökat objektbibliotek (15 förlagor med roterbar miniatyr, marknadsstånd med tygtak, pilflätning).
@@ -64,6 +94,15 @@ Första steget i forkens egen väg: valfri 2D-karta ska bli en levande 3D-värld
 ## [0.3.3-fork] - 2026-11-29
 
 ### Tillagt
+### Ändrat
+- **Mjukare zoomövergång mellan karta och voxelvy (`editor.rs`)**: breddade lutningsintervallet (`ZOOM_TILT_START = 4.5` till `ZOOM_TILT_END = 22.0`), lät kartdraperingen tona ut mjukt över `scale = 12..34` och inkluderade `lod = 1` (`1..=4`) så att draperingen inte längre slår av tvärt vid `scale ≈ 20.8`.
+- **4 varianter av stentorn & borttagning av assets (`presets.rs`, `houses.rs`, `house_ui.rs`, `build_ui.rs`, `editor.rs`)**:
+  - Nya `Preset`-varianter: *Runt vakttorn*, *Fyrkantigt stentorn* (med fyrfat), *Tornruin* och *Klock- & stentorn*.
+  - Borttagning av markerade byggnader/assets (`World::delete_house`) via `Delete`/`Backspace`, knappen **"🗑 Ta bort"** i inspektorn eller högerklicksmenyn (med fullt ångrastöd).
+- **Ritbara broar med start och mål (`Brush::Bridge`, `building::bridge_line`)**: nytt byggverktyg *Bro* (både i byggpanelen och via *"🌉 Rita bro härifrån"* i högerklicksmenyn) där man klickar ut start- och slutpunkt för att spänna en välvd träbro med räcken och bropelare över vatten eller dalar.
+- **Klickbara Presets, högerklicksmeny med slumpning/ångra och automatisk kartbefolkning (`presets.rs`, `build_ui.rs`, `editor.rs`, `settlement.rs`)**:
+  - 32 nya klickbara `Preset`-objekt i byggmenyn (referenshusen, bageri, värdshus, stubbkvarn, växthus, kapell, gruvor med vagnar, grottöppningar, passfästning, lägereld, vårdkase samt torg-/gårdsdetaljer).
+  - **Högerklicksmeny** på kartan (och knappar i byggpanelen) med **🎲 Slumpa byggnad/grotta/detalj här**, **🎲 Slumpa stil på senaste**, **↩ Ångra senaste** samt **✨ Befolka hela kartan** (`settlement::populate_map`).
 - **Olika stilar & byggnadstyper på byar och hus (`VillageStyle`, `HouseKind`, `VillageSize`)**:
   - 6 byggnadstyper: `Stuga`, `Långhus`, `Hydda` (runda hyddor med koniskt tak / kupol / pålhydda), `Vinkelhus` (med liten trädgård/gård), `Tornhus` (tvåvånings torn/spira) och `Smedja` (öppen verkstad med glödande ässja).
   - 5 by- & borgstorlekar: `Liten (5)`, `Mellan (10)`, `Stor (18)` (med rundad oval form), `Ringborg` (rund ringmur, vallgrav och fallbroar) samt `Citadell` (hörnbastioner, vallgrav och fallbroar).

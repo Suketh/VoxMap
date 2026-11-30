@@ -57,8 +57,35 @@ impl Editor {
         if s.brush != previous {
             self.line_start = None;
         }
+        let brush_label = s.brush.label();
         ui.separator();
-        heading(ui, s.brush.label());
+        ui.horizontal(|ui| {
+            if ui
+                .button("🎲 Slumpa stil")
+                .on_hover_text("Slumpa ny stil på senast placerade byggnad (eller välj ny variant)")
+                .clicked()
+            {
+                self.reroll_last_or_pick();
+            }
+            if ui
+                .add_enabled(!self.undo.is_empty(), egui::Button::new("↩ Ångra"))
+                .on_hover_text("Ångra senaste (Ctrl+Z)")
+                .clicked()
+            {
+                self.history(false);
+                self.last_placed = None;
+            }
+            if ui
+                .button("✨ Befolka")
+                .on_hover_text("Lägg automatiskt till byar, hus, gruvor och grottor på kartan")
+                .clicked()
+            {
+                self.populate_current_map();
+            }
+        });
+        ui.separator();
+        heading(ui, brush_label);
+        let s = &mut self.build_settings;
         if s.brush.line() || matches!(s.brush, Brush::Block | Brush::Erase) {
             ui.add(egui::Slider::new(&mut s.width, 1..=17).text("Bredd"));
         }
@@ -297,7 +324,14 @@ impl Editor {
             None
         };
         let road_from = self.line_start.filter(|_| s.brush == Brush::Road);
-        if s.brush.line() {
+        if s.brush == Brush::Bridge {
+            if self.line_start.is_none() {
+                self.line_start = Some(p);
+                self.status = "Bro: klicka på slutpunkten (Esc avbryter).".into();
+                return;
+            }
+            self.line_start = None;
+        } else if s.brush.line() {
             self.line_start = Some(p);
         }
         if !plan.is_empty() || marker.is_some() {
@@ -323,7 +357,304 @@ impl Editor {
             if matches!(&cmd,Command::Build(changes,None) if changes.is_empty()) {
                 return;
             }
+            if road_from.is_none()
+                && matches!(
+                    s.brush,
+                    Brush::Library | Brush::House | Brush::MarketStall | Brush::Village
+                )
+            {
+                self.last_placed = Some((p, s.clone()));
+            }
             self.record(cmd);
+        }
+    }
+    pub(super) fn reroll_last_or_pick(&mut self) {
+        self.random_seq = self.random_seq.wrapping_add(1);
+        let Some((spot, prev)) = self.last_placed.clone() else {
+            // Slumpa bara inställningarna om inget placerats än.
+            let buildings = crate::presets::Preset::GROUPS[0].1;
+            let idx = (building::noise(self.random_seq as i32, 17) as usize) % buildings.len();
+            self.build_settings.brush = Brush::Library;
+            self.build_settings.preset = buildings[idx];
+            self.build_settings.turn = (self.random_seq as i32) % 4;
+            self.status = format!("Valde {}.", self.build_settings.preset.label());
+            return;
+        };
+        if !self.undo.is_empty() {
+            self.history(false);
+        }
+        let mut next = prev.clone();
+        let seed = building::noise(spot.0 ^ (self.random_seq as i32 * 31), spot.1 + self.random_seq as i32);
+        next.turn = (seed as i32).rem_euclid(4);
+        match prev.brush {
+            Brush::House => {
+                let kinds = crate::building::HouseKind::ALL;
+                next.house_kind = kinds[(seed as usize) % kinds.len()];
+                next.slate = (seed >> 4) & 1 == 1;
+                next.dye = if (seed >> 5) & 1 == 0 {
+                    Dye::Madder
+                } else {
+                    Dye::Indigo
+                };
+            }
+            Brush::Library => {
+                let list = if crate::presets::Preset::GROUPS[1].1.contains(&prev.preset) {
+                    crate::presets::Preset::GROUPS[1].1
+                } else if crate::presets::Preset::GROUPS[3].1.contains(&prev.preset) {
+                    crate::presets::Preset::GROUPS[3].1
+                } else {
+                    crate::presets::Preset::GROUPS[0].1
+                };
+                next.preset = list[(seed as usize) % list.len()];
+            }
+            _ => {
+                let buildings = crate::presets::Preset::GROUPS[0].1;
+                next.brush = Brush::Library;
+                next.preset = buildings[(seed as usize) % buildings.len()];
+            }
+        }
+        self.build_settings = next.clone();
+        if let Ok(plan) = building::design(&self.world, &next, spot, None) {
+            let cmd = self.world.place_stamp(&next, spot, plan, None);
+            if !matches!(&cmd, Command::Build(changes, None) if changes.is_empty()) {
+                self.mesh = None;
+                self.record(cmd);
+                self.last_placed = Some((spot, next.clone()));
+                self.status = format!(
+                    "Slumpade ny stil: {}.",
+                    if next.brush == Brush::House {
+                        next.house_kind.label()
+                    } else {
+                        next.preset.label()
+                    }
+                );
+            }
+        }
+    }
+    fn stamp_random_group(&mut self, spot: Spot, group_idx: usize) {
+        self.random_seq = self.random_seq.wrapping_add(1);
+        let list = crate::presets::Preset::GROUPS[group_idx].1;
+        let seed = building::noise(spot.0 + self.random_seq as i32 * 19, spot.1 ^ 97);
+        let preset = list[(seed as usize) % list.len()];
+        let turn = (seed as i32).rem_euclid(4);
+        let s = Settings {
+            brush: Brush::Library,
+            preset,
+            turn,
+            ..self.build_settings.clone()
+        };
+        self.build_settings = s.clone();
+        match building::design(&self.world, &s, spot, None) {
+            Ok(plan) => {
+                let cmd = self.world.place_stamp(&s, spot, plan, None);
+                if !matches!(&cmd, Command::Build(changes, None) if changes.is_empty()) {
+                    self.mesh = None;
+                    self.record(cmd);
+                    self.last_placed = Some((spot, s));
+                    self.status = format!("Placerade {}.", preset.label());
+                }
+            }
+            Err(msg) => self.status = msg.to_string(),
+        }
+    }
+    pub(super) fn copy_selected_house(&mut self) {
+        let Some(h) = self.selection().cloned() else {
+            self.status = "Markera en byggnad eller asset först för att kopiera.".into();
+            return;
+        };
+        let mut s = self.build_settings.clone();
+        s.turn = h.turn;
+        s.slate = h.slate;
+        s.style = h.style;
+        let label = if let Some(preset) = h.preset {
+            s.brush = Brush::Library;
+            s.preset = preset;
+            preset.label()
+        } else if let Some(dye) = h.canopy {
+            s.brush = Brush::MarketStall;
+            s.dye = dye;
+            "Marknadsstånd"
+        } else {
+            s.brush = Brush::House;
+            s.house_kind = h.kind;
+            h.kind.label()
+        };
+        self.copied_settings = Some(s.clone());
+        self.build_settings = s;
+        self.status = format!("Kopierade {label} (Ctrl+V eller högerklick för att klistra in).");
+    }
+    pub(super) fn paste_copied_at(&mut self, spot: Spot) {
+        let Some(s) = self.copied_settings.clone() else {
+            self.status = "Ingen asset kopierad ännu (markera och tryck Ctrl+C).".into();
+            return;
+        };
+        self.build_settings = s.clone();
+        match building::design(&self.world, &s, spot, None) {
+            Ok(plan) => {
+                let cmd = self.world.place_stamp(&s, spot, plan, None);
+                if !matches!(&cmd, Command::Build(changes, None) if changes.is_empty()) {
+                    self.mesh = None;
+                    self.record(cmd);
+                    self.last_placed = Some((spot, s.clone()));
+                    let label = match s.brush {
+                        Brush::Library => s.preset.label(),
+                        Brush::House => s.house_kind.label(),
+                        _ => s.brush.label(),
+                    };
+                    self.status = format!("Klistrade in {label}.");
+                }
+            }
+            Err(msg) => self.status = msg.to_string(),
+        }
+    }
+    fn stamp_preset_at(&mut self, spot: Spot, preset: crate::presets::Preset) {
+        let s = Settings {
+            brush: Brush::Library,
+            preset,
+            ..self.build_settings.clone()
+        };
+        self.build_settings = s.clone();
+        match building::design(&self.world, &s, spot, None) {
+            Ok(plan) => {
+                let cmd = self.world.place_stamp(&s, spot, plan, None);
+                if !matches!(&cmd, Command::Build(changes, None) if changes.is_empty()) {
+                    self.mesh = None;
+                    self.record(cmd);
+                    self.last_placed = Some((spot, s));
+                    self.status = format!("Placerade {}.", preset.label());
+                }
+            }
+            Err(msg) => self.status = msg.to_string(),
+        }
+    }
+    pub(super) fn populate_current_map(&mut self) {
+        if let Some(cmd) = crate::settlement::populate_map(&mut self.world) {
+            self.mesh = None;
+            self.record(cmd);
+            self.suggestions = crate::settlement::suggest(&self.world);
+            self.status = "Befolkade kartan med nya byggnader, gruvor och grottor.".into();
+        } else {
+            self.status = "Hittade inga lediga platser att befolka på kartan.".into();
+        }
+    }
+    pub(super) fn show_context_menu(&mut self, ctx: &egui::Context) {
+        let Some((pos, spot)) = self.context_menu else {
+            return;
+        };
+        let mut close = false;
+        let area = egui::Area::new(egui::Id::new("voxmap_context_menu"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(185.);
+                    ui.label(egui::RichText::new("Snabbmeny · Bygg & slumpa").strong());
+                    ui.separator();
+                    if let Some(h) = self.selection().cloned() {
+                        let name = if let Some(p) = h.preset {
+                            p.label()
+                        } else if h.canopy.is_some() {
+                            "Marknadsstånd"
+                        } else {
+                            h.kind.label()
+                        };
+                        if ui.button(format!("📋 Kopiera {name} (Ctrl+C)")).clicked() {
+                            self.copy_selected_house();
+                            close = true;
+                        }
+                        if ui.button(format!("🗑 Ta bort {name} (Del)")).clicked() {
+                            self.delete_selected_house();
+                            close = true;
+                        }
+                    }
+                    if let Some(copied) = &self.copied_settings {
+                        let name = match copied.brush {
+                            Brush::Library => copied.preset.label(),
+                            Brush::House => copied.house_kind.label(),
+                            _ => copied.brush.label(),
+                        };
+                        if ui.button(format!("📌 Klistra in {name} (Ctrl+V)")).clicked() {
+                            self.paste_copied_at(spot);
+                            close = true;
+                        }
+                    }
+                    if self.selection().is_some() || self.copied_settings.is_some() {
+                        ui.separator();
+                    }
+                    ui.menu_button("➕ Lägg till asset (blomma → borg)", |ui| {
+                        for &(group_name, presets) in &crate::presets::Preset::GROUPS {
+                            ui.menu_button(group_name, |ui| {
+                                egui::ScrollArea::vertical().max_height(320.).show(ui, |ui| {
+                                    for &preset in presets {
+                                        if ui.button(preset.label()).clicked() {
+                                            self.stamp_preset_at(spot, preset);
+                                            close = true;
+                                            ui.close_menu();
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                    });
+                    ui.separator();
+                    if ui.button("🎲 Slumpa byggnad här").clicked() {
+                        self.stamp_random_group(spot, 0);
+                    }
+                    if ui.button("🏔 Slumpa grotta / gruva här").clicked() {
+                        self.stamp_random_group(spot, 1);
+                    }
+                    if ui.button("🌿 Slumpa gård / detalj här").clicked() {
+                        self.stamp_random_group(spot, 3);
+                    }
+                    if ui.button("🌉 Rita bro härifrån").clicked() {
+                        self.change_tool(Tool::Build);
+                        self.build_settings.brush = Brush::Bridge;
+                        self.line_start = Some(spot);
+                        self.status = "Bro: klicka på slutpunkten (Esc avbryter).".into();
+                        close = true;
+                    }
+                    if ui.button("✨ Befolka hela kartan").clicked() {
+                        self.populate_current_map();
+                        close = true;
+                    }
+                    ui.separator();
+                    let last_label = self.last_placed.as_ref().map(|(_, s)| match s.brush {
+                        Brush::House => format!("🎲 Slumpa stil ({})", s.house_kind.label()),
+                        Brush::Library => format!("🎲 Slumpa stil ({})", s.preset.label()),
+                        _ => format!("🎲 Slumpa stil ({})", s.brush.label()),
+                    });
+                    if ui
+                        .add_enabled(
+                            last_label.is_some(),
+                            egui::Button::new(last_label.unwrap_or_else(|| "🎲 Slumpa stil på senaste".into())),
+                        )
+                        .clicked()
+                    {
+                        self.reroll_last_or_pick();
+                    }
+                    if ui
+                        .add_enabled(!self.undo.is_empty(), egui::Button::new("↩ Ångra senaste"))
+                        .clicked()
+                    {
+                        self.history(false);
+                        self.last_placed = None;
+                    }
+                    ui.separator();
+                    if ui.button("Stäng").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        let fresh = std::mem::take(&mut self.context_menu_fresh);
+        let interacting_with_popup = ctx.is_pointer_over_area();
+        let clicked_outside = !fresh
+            && ctx.input(|i| i.pointer.button_pressed(PointerButton::Primary))
+            && !interacting_with_popup
+            && !area.response.rect.contains(
+                ctx.input(|i| i.pointer.interact_pos()).unwrap_or(pos),
+            );
+        if close || clicked_outside {
+            self.context_menu = None;
         }
     }
     fn build_dab(&mut self, at: Spot) {
@@ -551,6 +882,7 @@ impl Editor {
                     ("Byggexempel", Scene::Village),
                     ("Kusthamn", Scene::Harbor),
                     ("Borgfors", Scene::Borgfors),
+                    ("Referensby", Scene::ReferenceMap),
                 ] {
                     if ui.button(label).clicked() {
                         choice = Some(true);

@@ -26,12 +26,17 @@ struct Uniforms {
     camera: Option<glow::UniformLocation>,
     axes: Option<glow::UniformLocation>,
     air: Option<glow::UniformLocation>,
+    dusk_x: Option<glow::UniformLocation>,
+    light_count: Option<glow::UniformLocation>,
+    lights: Option<glow::UniformLocation>,
+    aspect: Option<glow::UniformLocation>,
 }
 
 const VERTEX: &str = "
 out vec2 uv;
 out float airLight;
 out float reliefShadow;
+out float worldX;
 uniform bool sunlight;
 uniform ivec2 grid;
 uniform sampler2D heights;
@@ -49,6 +54,10 @@ void main() {
     reliefShadow = 0.0;
     if (grid.x == 0) {
         uv = vec2((gl_VertexID == 1) ? 2.0 : 0.0, (gl_VertexID == 2) ? 2.0 : 0.0);
+        float across = (uv.x - 0.5) * camera.z;
+        float down = (0.5 - uv.y) * camera.w;
+        vec2 base = camera.xy + vec2(axes.x,-axes.y)*across + axes.yx*(down/axes.z);
+        worldX = base.x;
     } else {
         uv = vec2(gl_VertexID / 2, gl_InstanceID + (gl_VertexID % 2)) / vec2(grid);
         float across = (uv.x - 0.5) * camera.z;
@@ -68,8 +77,9 @@ void main() {
         }
         float depth = (down + lower*axes.w)/axes.z;
         airLight = air.y * 0.64 * smoothstep(1.8,29.0,air.x-depth);
+        vec2 hit = base + axes.yx * (lower*axes.w/axes.z);
+        worldX = hit.x;
         if (sunlight) {
-            vec2 hit = base + axes.yx * (lower*axes.w/axes.z);
             for (int i=1; i<=8; i++) {
                 float dist = 0.5*float(i*i);
                 vec2 upSun = hit + vec2(-dist,dist*0.55);
@@ -87,28 +97,50 @@ uniform sampler2D scene;
 in vec2 uv;
 in float airLight;
 in float reliefShadow;
+in float worldX;
 uniform bool sunlight;
+uniform float dusk_x;
+uniform int light_count;
+uniform vec4 lights[64];
+uniform float aspect;
 out vec4 color;
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 glowAt(vec2 p) {
     vec3 c = texture(scene, p).rgb;
-    return c * smoothstep(0.72, 0.98, luminance(c));
+    return c * smoothstep(0.66, 0.96, luminance(c));
 }
 void main() {
     vec3 c = texture(scene, uv).rgb;
-    vec3 sky = vec3(0.70, 0.80, 0.85);
+    float night = (dusk_x > 0.0) ? smoothstep(dusk_x - 3.5, dusk_x + 3.5, worldX) : 0.0;
+    vec3 sky = mix(vec3(0.70, 0.80, 0.85), vec3(0.08, 0.11, 0.19), night);
+    vec3 fireLight = vec3(0.0);
+    float fireCore = 0.0;
+    for (int i = 0; i < 64; i++) {
+        if (i >= light_count) break;
+        vec2 delta = (uv - lights[i].xy) * vec2(aspect, 1.0);
+        float d = length(delta) / max(lights[i].z, 0.001);
+        float falloff = exp(-d * d * 3.6) * smoothstep(1.6, 0.0, d);
+        fireLight += vec3(1.0, 0.56, 0.20) * falloff * lights[i].w;
+        fireCore = max(fireCore, smoothstep(0.16, 0.02, d) * min(lights[i].w, 1.4));
+    }
     if (!sunlight) {
-        color = vec4(mix(c, sky, airLight), 1.0);
+        vec3 base_c = mix(c, c * vec3(0.06, 0.08, 0.14), night * (1.0 - fireCore));
+        base_c += c * fireLight * 2.2 + fireLight * 0.10;
+        color = vec4(mix(clamp(base_c, 0.0, 1.0), sky, airLight), 1.0);
         return;
     }
     float l = luminance(c);
     float sun = smoothstep(0.18, 0.87, l);
     vec3 tint = mix(vec3(0.91, 0.96, 1.06), vec3(1.12, 1.053, 0.94), sun);
     vec3 lit = (mix(vec3(l), c, 1.075) - 0.42) * 1.055 + 0.42;
-    vec2 d = vec2(3.0) / vec2(textureSize(scene, 0));
-    vec3 glow = (glowAt(uv+d) + glowAt(uv-d) + glowAt(uv+vec2(d.x,-d.y)) + glowAt(uv+vec2(-d.x,d.y))) * 0.025;
+    vec2 d = vec2(3.5) / vec2(textureSize(scene, 0));
+    vec3 glow = (glowAt(uv+d) + glowAt(uv-d) + glowAt(uv+vec2(d.x,-d.y)) + glowAt(uv+vec2(-d.x,d.y))) * 0.025 * (1.0 - night);
     vec3 skylight = mix(vec3(1.0),vec3(0.76,0.83,0.91),reliefShadow);
-    color = vec4(mix(clamp(lit*tint*skylight + glow*(1.0-c), 0.0, 1.0), sky, airLight), 1.0);
+    vec3 dayColor = lit * tint * skylight;
+    vec3 nightColor = mix(lit * vec3(0.055, 0.075, 0.13), c * vec3(1.08, 1.02, 0.92), fireCore);
+    vec3 shaded = mix(dayColor, nightColor, night);
+    shaded += clamp(lit, 0.0, 1.0) * fireLight * 2.3 + fireLight * 0.11;
+    color = vec4(mix(clamp(shaded + glow*(1.0-c*0.55), 0.0, 1.0), sky, airLight), 1.0);
 }";
 
 impl Sunlight {
@@ -199,6 +231,10 @@ impl Sunlight {
                     camera: gl.get_uniform_location(program, "camera"),
                     axes: gl.get_uniform_location(program, "axes"),
                     air: gl.get_uniform_location(program, "air"),
+                    dusk_x: gl.get_uniform_location(program, "dusk_x"),
+                    light_count: gl.get_uniform_location(program, "light_count"),
+                    lights: gl.get_uniform_location(program, "lights"),
+                    aspect: gl.get_uniform_location(program, "aspect"),
                 },
                 vao,
                 scene,
@@ -216,6 +252,9 @@ impl Sunlight {
         sunlight: bool,
         haze: bool,
         air: Option<AirView>,
+        camera: crate::view::Camera,
+        night_after_x: Option<f32>,
+        fire_lights: Vec<[f32; 4]>,
     ) {
         let pass = Arc::clone(pass);
         painter.add(egui::PaintCallback {
@@ -260,6 +299,23 @@ impl Sunlight {
                     gl.bind_vertex_array(Some(pass.vao));
                     gl.disable(glow::BLEND);
                     gl.uniform_1_i32(pass.uniforms.sunlight.as_ref(), i32::from(sunlight));
+                    gl.uniform_1_f32(
+                        pass.uniforms.dusk_x.as_ref(),
+                        night_after_x.unwrap_or(-1.0),
+                    );
+                    let count = fire_lights.len().min(64);
+                    gl.uniform_1_i32(pass.uniforms.light_count.as_ref(), count as i32);
+                    gl.uniform_1_f32(
+                        pass.uniforms.aspect.as_ref(),
+                        v.width_px as f32 / (v.height_px.max(1) as f32),
+                    );
+                    if count > 0 {
+                        let flat: &[f32] = std::slice::from_raw_parts(
+                            fire_lights.as_ptr() as *const f32,
+                            count * 4,
+                        );
+                        gl.uniform_4_f32_slice(pass.uniforms.lights.as_ref(), flat);
+                    }
                     gl.uniform_1_i32(pass.uniforms.heights.as_ref(), 1);
                     gl.active_texture(glow::TEXTURE1);
                     gl.bind_texture(glow::TEXTURE_2D, Some(pass.relief));
@@ -316,6 +372,21 @@ impl Sunlight {
                         gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 2 * (grid_x + 1), grid_y);
                     } else {
                         gl.uniform_2_i32(pass.uniforms.grid.as_ref(), 0, 0);
+                        gl.uniform_4_f32(
+                            pass.uniforms.camera.as_ref(),
+                            camera.center[0],
+                            camera.center[1],
+                            rect.width() / camera.scale,
+                            rect.height() / (camera.scale * crate::view::TILT),
+                        );
+                        gl.uniform_4_f32(
+                            pass.uniforms.axes.as_ref(),
+                            crate::view::CS,
+                            crate::view::SN,
+                            crate::view::TILT,
+                            camera.relief(),
+                        );
+                        gl.uniform_3_f32(pass.uniforms.air.as_ref(), 0., 0., 0.);
                         gl.draw_arrays(glow::TRIANGLES, 0, 3);
                     }
                     gl.bind_texture(glow::TEXTURE_2D, None);

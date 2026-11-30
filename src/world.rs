@@ -387,11 +387,20 @@ pub struct World {
     pub edits: BTreeMap<usize, Edit>,
     pub villages: Vec<Village>,
     pub roads: Vec<crate::roads::Road>,
+    pub night_after_x: Option<f32>,
     pub(crate) painted_cells: usize,
     pub(crate) painted_water: usize,
     dirty: Option<Area>,
 }
 impl World {
+    /// Returnerar 0.0 i dagsljus och upp till 1.0 i mörkerzonen om kartan är delad.
+    pub fn darkness_at(&self, x: f32) -> f32 {
+        let Some(split) = self.night_after_x else {
+            return 0.0;
+        };
+        ((x - split) / 6.0 + 0.5).clamp(0.0, 1.0)
+    }
+
     pub fn new(base: Arc<Base>) -> Self {
         let mut levels = vec![base.level.clone()];
         while levels.len() < 3 || levels.last().unwrap().w.max(levels.last().unwrap().h) > 1 {
@@ -418,6 +427,7 @@ impl World {
             edits: BTreeMap::new(),
             villages: vec![],
             roads: Vec::new(),
+            night_after_x: None,
             painted_cells: 0,
             painted_water: 0,
             dirty: None,

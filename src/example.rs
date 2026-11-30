@@ -10,6 +10,7 @@ pub enum Scene {
     Village,
     Harbor,
     Borgfors,
+    ReferenceMap,
 }
 impl Scene {
     pub fn build(self) -> (World, Camera) {
@@ -17,6 +18,7 @@ impl Scene {
             Self::Village => village(),
             Self::Harbor => harbor(),
             Self::Borgfors => borgfors(),
+            Self::ReferenceMap => crate::reference_map::build(),
         }
     }
     pub fn title(self) -> &'static str {
@@ -24,6 +26,7 @@ impl Scene {
             Self::Village => "Lindeby · byggexempel",
             Self::Harbor => "Kusthamn",
             Self::Borgfors => "Borgfors",
+            Self::ReferenceMap => "Referensby · 7 byggnader",
         }
     }
 }
