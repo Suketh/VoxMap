@@ -25,7 +25,7 @@ För översikten samplar `cartography/regional.rs` tio filtrerade materialfamilj
 
 ## Strandassistentens ändringsförslag
 
-`editor/shore_ui.rs` håller en tillfällig markering, instruktionen och det pågående uppdraget. `shore/ollama.rs` skickar instruktion och områdets mått till Ollama på loopback. Svaret valideras mot två tillåtna placeringar och ett svar för uppdrag utanför verktygets stöd. Modellanropet körs på en egen tråd och kan avbrytas genom att släppa jobbet. [Ollamas strukturerade svar](https://docs.ollama.com/capabilities/structured-outputs)
+`editor/shore_ui.rs` håller en tillfällig markering, instruktionen och det pågående uppdraget. `shore/ollama.rs` skickar instruktion och områdets mått till Ollama på loopback. Svaret valideras mot tre tillåtna placeringar och ett svar för uppdrag utanför verktygets stöd. Modellanropet körs på en egen tråd och kan avbrytas genom att släppa jobbet. [Ollamas strukturerade svar](https://docs.ollama.com/capabilities/structured-outputs)
 
 `shore.rs` undersöker tomter inom det valda området i små omgångar. Sökningen provar befintliga biblioteksförlagor med `building::design` och kontrollerar vattenavstånd, befintliga byggceller och hela fotavtrycket mot regiongränsen. Samma byggplan används för den tillfälliga vyn och för placeringen. Vid godkännande beräknas och jämförs planen på nytt. `World::place_stamp` ger ett ordinarie ångrakommando och objektet följer sedan det befintliga sparformatet.
 

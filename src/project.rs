@@ -16,7 +16,7 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const SOURCE: &str = "Bellaria-sammansatt/4/v1";
-const LATEST_VERSION: u32 = 11;
+const LATEST_VERSION: u32 = 12;
 
 #[derive(Serialize, Deserialize)]
 struct Project {
@@ -99,19 +99,24 @@ struct Packed {
     runs: Vec<(i32, i32, i32, usize)>,
 }
 impl Packed {
-    fn material_version(&self) -> u32 {
-        let mut version = 5;
-        for c in &self.palette {
-            if c.cap == crate::building::Material::Wicker
-                || c.side == crate::building::Material::Wicker
-            {
-                return 11;
-            }
-            if c.cap.coastal() || c.side.coastal() {
-                version = 8;
-            }
-        }
-        version
+    fn material_version(&self, houses: &[crate::houses::House]) -> u32 {
+        use crate::building::Material::*;
+        self.palette
+            .iter()
+            .chain(
+                houses
+                    .iter()
+                    .flat_map(|h| h.underneath.iter().map(|(_, c)| c)),
+            )
+            .flat_map(|c| [c.side, c.cap])
+            .map(|m| match m {
+                ShoreRockDark | ShoreRock | ShoreRockLight => 12,
+                Wicker => 11,
+                m if m.coastal() => 8,
+                _ => 5,
+            })
+            .max()
+            .unwrap_or(5)
     }
     fn encode(layer: &Construction) -> Self {
         let mut packed = Self::default();
@@ -190,7 +195,10 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .iter()
         .filter_map(|h| h.preset)
         .map(|preset| preset.project_version())
-        .fold(version.max(construction.material_version()), u32::max);
+        .fold(
+            version.max(construction.material_version(&houses)),
+            u32::max,
+        );
     let data = Project {
         version,
         name: world.name.clone(),
@@ -243,8 +251,13 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     if !(1..=LATEST_VERSION).contains(&data.version) {
         return Err("Okänd projektversion.".into());
     }
-    if data.version < 11 && data.construction.material_version() == 11 {
-        return Err("Flätverk kräver projektformat 11.".into());
+    let materials = data.construction.material_version(&data.houses);
+    // Older writers sometimes left flätverk only in the ground restored under
+    // a house. Accept those files and upgrade them on their next save.
+    if (materials == 12 && data.version < 12)
+        || (data.version < 11 && data.construction.material_version(&[]) == 11)
+    {
+        return Err(format!("Byggmaterialet kräver projektformat {materials}.").into());
     }
     if data.version < 10
         && (data.name.is_some() || !data.regions.is_empty() || data.villages.iter().any(|v| v.city))

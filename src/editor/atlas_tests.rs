@@ -57,6 +57,10 @@ fn shoreline_request_through_the_editor_with_ollama() {
     win.button("Avbryt");
     assert_eq!(win.editor.world.houses, houses);
     assert!(win.editor.undo.is_empty());
+    win.type_below("Uppdrag", "Lägg en liten strandsten vid vattnet.");
+    create(&mut win);
+    assert!(win.labels.contains_key("Strandsten · 72 byggceller"));
+    win.button("Avbryt");
     win.type_below("Uppdrag", "Jag vill ha en liten sjöbod där, nära vattnet.");
     create(&mut win);
     win.button("Godkänn placering");

@@ -153,7 +153,7 @@ impl Editor {
         ui.small(format!("Lokal Ollama · {}", ollama::MODEL));
         match &self.shore.stage {
             Stage::Idle => {
-                ui.small("Välj mellan sjöbod och vassrugge.");
+                ui.small("Välj sjöbod, vassrugge eller strandsten.");
                 if ui
                     .add_enabled(
                         self.shore.area.is_some() && !self.shore.instruction.trim().is_empty(),

@@ -32,10 +32,10 @@ async fn interpret(text: &str, size: [u32; 2]) -> Result<Intent, String> {
     let payload = json!({
         "model": MODEL, "stream": false, "think": false, "keep_alive":"2m",
         "options":{"temperature":0,"seed":7,"num_ctx":2048,"num_predict":40},
-        "format":{"type":"object","properties":{"action":{"type":"string","enum":["boathouse","reed_bed","unsupported"]}},
+        "format":{"type":"object","properties":{"action":{"type":"string","enum":["boathouse","reed_bed","shore_stone","unsupported"]}},
             "required":["action"],"additionalProperties":false},
         "messages":[
-            {"role":"system","content":format!("You interpret a request for the VoxMap shore assistant. The user selected a {} by {} tile area. Return one JSON action. Use boathouse for a request to place one sjöbod, båthus or boathouse. Use reed_bed for one vassrugge, vass or reed bed. Both are shoreline assets. Use unsupported for anything else, negative instructions, questions, multiple objects or constraints beyond placement at the shore. Do not invent actions.",size[0],size[1])},
+            {"role":"system","content":format!("You interpret a request for the VoxMap shore assistant. The user selected a {} by {} tile area. Return one JSON action. Use boathouse for one sjöbod, båthus or boathouse. Use reed_bed for one vassrugge, vass or reed bed. Use shore_stone for one strandsten, liten sten or shore stone. Use unsupported for anything else, negative instructions, questions, multiple objects or constraints beyond placement at the shore. Do not invent actions.",size[0],size[1])},
             {"role":"user","content":text}
         ]
     });

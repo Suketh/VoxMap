@@ -19,7 +19,7 @@ I texturuppdateringen av 0.3.5 kan byggaren bedöma en förlaga i biblioteket, v
 
 ## Agentstödet i utvecklingsbygget
 
-Första prototypen omfattar lokal språktolkning, sökning i en vald strandremsa, visuell förhandsgranskning och ett godkänt byggkommando. Sjöbod och vassrugge använder befintliga förlagor. [Prova i Borgfors](USER_GUIDE.md#prova-strandassistenten)
+Första prototypen omfattar lokal språktolkning, sökning i en vald strandremsa, visuell förhandsgranskning och ett godkänt byggkommando. Sjöbod och vassrugge använder de procedurbyggda förlagorna. Strandstenen använder en konverterad VOX-modell. [Prova i Borgfors](USER_GUIDE.md#prova-strandassistenten)
 
 1. Utöka från ett objekt till en fiskeby efter att gruppvis ångring, skyddade objekt och godkännande av enskilda delar har verifierats.
 2. Inför beständiga referenser för orter och områden innan historiska händelser och godkänd lore länkas till dem. Prova namnbyte, radering och återöppning med en länkad händelse.

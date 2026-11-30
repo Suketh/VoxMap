@@ -37,6 +37,7 @@ fn village_objects_rotate_over_a_path_and_reopen_on_an_older_import() {
         Preset::Smithy,
         Preset::WattleFence,
         Preset::ReedBed,
+        Preset::ShoreStone,
     ] {
         let mut world = village_lot();
         let settings = Settings {
@@ -49,6 +50,28 @@ fn village_objects_rotate_over_a_path_and_reopen_on_an_older_import() {
         let street = world.build.cells().clone();
         let stamp = building::design(&world, &settings, start, None).unwrap();
         assert!(!stamp.is_empty() && stamp.values().flatten().all(|c| c.valid()));
+        if preset == Preset::ShoreStone {
+            assert_eq!(stamp.len(), 72);
+            let colors: std::collections::BTreeSet<_> = stamp
+                .values()
+                .flatten()
+                .flat_map(|c| [c.side.rgb(), c.cap.rgb()])
+                .collect();
+            assert_eq!(
+                colors,
+                [[109, 106, 103], [143, 139, 132], [178, 173, 164]].into()
+            );
+            let volume: usize = stamp
+                .values()
+                .flatten()
+                .map(|c| usize::from(c.top - c.bottom))
+                .sum();
+            assert_eq!(volume, 326);
+            assert_eq!(
+                stamp.values().flatten().filter(|c| c.bottom > 0).count(),
+                20
+            );
+        }
         let place = world.place_stamp(&settings, start, stamp.clone(), None);
         let id = *world.houses.keys().next().unwrap();
         let before = world.build.cells().clone();
@@ -82,8 +105,9 @@ fn village_objects_rotate_over_a_path_and_reopen_on_an_older_import() {
         let mut data: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(data["source"], "kartbild/v2");
-        assert_eq!(data["version"], 11);
-        data["version"] = 10.into();
+        let version = if preset == Preset::ShoreStone { 12 } else { 11 };
+        assert_eq!(data["version"], version);
+        data["version"] = (version - 1).into();
         std::fs::write(&path, data.to_string()).unwrap();
         assert!(project::load(&path, world.base.clone()).is_err());
         world.replay(&place, false);

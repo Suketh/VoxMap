@@ -33,7 +33,7 @@ fn shore_proposals_respect_area_occupation_and_one_step_history() {
     assert!(!polygon
         .region
         .encloses_build_box([503 * SUB, 384 * SUB], [511 * SUB, 389 * SUB]));
-    for preset in [Preset::Boathouse, Preset::ReedBed] {
+    for preset in [Preset::Boathouse, Preset::ReedBed, Preset::ShoreStone] {
         let cells = world.build.cells().clone();
         let houses = world.houses.clone();
         let proposal = find(&world, &area, preset);

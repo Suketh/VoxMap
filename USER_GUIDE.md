@@ -4,9 +4,13 @@
 
 1. Öppna **Ny värld → Borgfors** och välj **Agenter** i vänsterpanelen. Utvecklingsbygget kan också startas direkt i detta läge med `cargo run --release --locked -- --strandassistent`.
 2. Klicka på två motsatta hörn runt en strandremsa med både vatten och ledig mark. En markering får vara högst 64 × 64 terrängrutor. På en karta med namngivna atlasområden går det också att välja ett område från listan.
-3. Skriv till exempel *Placera en sjöbod nära vattnet* eller *Plantera en vassrugge vid stranden* och välj **Skapa förslag**. Assistenten använder lokal Ollama med modellen `qwen3.5:4b`. Om anslutningen saknas, starta Ollama och kontrollera modellen med `ollama list`.
+3. Skriv till exempel *Placera en sjöbod nära vattnet*, *Plantera en vassrugge vid stranden* eller *Lägg en liten strandsten vid vattnet* och välj **Skapa förslag**. Assistenten använder lokal Ollama med modellen `qwen3.5:4b`. Om anslutningen saknas, starta Ollama och kontrollera modellen med `ollama list`.
 4. Den ljusgröna modellen visar placeringen. Välj **Visa förslaget** för närbild. **Godkänn placering** gör objektet redigerbart med de vanliga byggverktygen. **Avbryt** tar bort förslaget. Ett byte till ett annat verktyg avslutar också uppdraget.
 5. **Ctrl+Z** ångrar placeringen och **Ctrl+Y** gör om den. Använd **Spara som** för att behålla en egen kopia av Borgfors.
+
+Du kan även välja **Bygg → Objektbibliotek → Förlaga → Strandsten**. Tryck **R** för att vrida stenen och klicka för att placera den. En sparad värld med strandstenen använder projektformat 12 och öppnas med utvecklingsbygget.
+
+Provvärlden öppnas vid sjöboden i Borgfors. Välj **Markera** och klicka på den grå stenen på stranden för att flytta eller vrida den. [Öppna provvärlden](assets/Borgfors-strandsten.voxmap) · [Se närbilden](assets/Borgfors-strandsten.png)
 
 ## Namnge världen, orter och områden
 

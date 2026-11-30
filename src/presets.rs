@@ -6,6 +6,8 @@ mod tests;
 mod village;
 
 type Section = (u8, u8, u8, Material, Material);
+const SHORE_STONE: [[Option<Section>; 9]; 9] =
+    include!(concat!(env!("OUT_DIR"), "/shore_stone.rs"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Preset {
@@ -24,6 +26,7 @@ pub enum Preset {
     Smithy,
     WattleFence,
     ReedBed,
+    ShoreStone,
 }
 
 impl Preset {
@@ -35,6 +38,7 @@ impl Preset {
     }
     pub fn project_version(self) -> u32 {
         match self {
+            Self::ShoreStone => 12,
             Self::TimberHall | Self::Smithy | Self::WattleFence | Self::ReedBed => 11,
             Self::Keep | Self::ArchBridge => 9,
             _ => 8,
@@ -59,7 +63,7 @@ impl Preset {
             &[Self::SilverBirch, Self::WindJuniper, Self::ReedBed],
         ),
         ("By- och gårdsdetaljer", &[Self::WattleFence]),
-        ("Sten", &[Self::Boulder, Self::Cairn]),
+        ("Sten", &[Self::Boulder, Self::Cairn, Self::ShoreStone]),
         (
             "Hamn och broar",
             &[Self::Barrels, Self::Crates, Self::Pier, Self::ArchBridge],
@@ -83,6 +87,7 @@ impl Preset {
             Self::Smithy => "Bysmedja",
             Self::WattleFence => "Flätgärde",
             Self::ReedBed => "Vassrugge",
+            Self::ShoreStone => "Strandsten",
         }
     }
     pub fn extent(self) -> Spot {
@@ -102,6 +107,7 @@ impl Preset {
             Self::Smithy => (12, 8),
             Self::WattleFence => (8, 1),
             Self::ReedBed => (6, 5),
+            Self::ShoreStone => (4, 4),
         }
     }
     pub fn stamp(self, plan: &mut Plan, at: Spot, turn: i32, floor: u16) {
@@ -144,6 +150,7 @@ impl Preset {
         let (a, b) = (x.abs(), y.abs());
         let radius = (x as f32).hypot(y as f32);
         let cell = match self {
+            Self::ShoreStone => return SHORE_STONE[(y + 4) as usize][(x + 4) as usize],
             Self::TimberHall => return village::timber_hall(x, y),
             Self::Smithy => return village::smithy(x, y),
             Self::WattleFence | Self::ReedBed => return crate::surroundings::section(self, x, y),

@@ -80,7 +80,10 @@ impl Surface {
             Material::Palm => Self::PalmFronds,
             Material::Broadleaf => Self::Tropical,
             Material::Sand => Self::Sand,
-            Material::Granite => Self::Granite,
+            Material::Granite
+            | Material::ShoreRockDark
+            | Material::ShoreRock
+            | Material::ShoreRockLight => Self::Granite,
             Material::Basalt => Self::Basalt,
             Material::Sandstone => Self::Sandstone,
             Material::IronOre => Self::IronOre,

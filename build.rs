@@ -1,5 +1,7 @@
 use image::imageops::{resize, FilterType};
 use std::{env, fs, path::PathBuf};
+#[path = "build/shore_stone.rs"]
+mod shore_stone;
 
 fn main() {
     let source = "assets/Bellaria-sammansatt.png";
@@ -14,6 +16,7 @@ fn main() {
         FilterType::Triangle,
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    shore_stone::bake(&out);
     atlas
         .save(out.join("bellaria.png"))
         .expect("Kunde inte bygga kartunderlaget");

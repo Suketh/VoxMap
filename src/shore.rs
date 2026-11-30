@@ -16,6 +16,7 @@ mod tests;
 pub enum Intent {
     Boathouse,
     ReedBed,
+    ShoreStone,
     Unsupported,
 }
 
@@ -24,8 +25,9 @@ impl Intent {
         match self {
             Self::Boathouse => Ok(Preset::Boathouse),
             Self::ReedBed => Ok(Preset::ReedBed),
+            Self::ShoreStone => Ok(Preset::ShoreStone),
             Self::Unsupported => {
-                Err("Beskriv en sjöbod eller en vassrugge som ska placeras vid vatten.")
+                Err("Beskriv en sjöbod, vassrugge eller strandsten som ska placeras vid vatten.")
             }
         }
     }

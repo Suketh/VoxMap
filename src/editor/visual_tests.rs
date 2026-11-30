@@ -14,6 +14,9 @@ const NAMED: &str = "Borgfors-atlas.png";
 const RESTORED: &str = "Borgfors-aterstalld.png";
 const STREET: &str = "Borgfors-gardsgatan.png";
 const STREET_CLEAR: &str = "Borgfors-gardsgatan-utan-dis.png";
+const BANK: &str = "Borgfors-strandtomt.png";
+const STONE: &str = "Borgfors-strandsten.png";
+const STONE_PROJECT: &str = "Borgfors-strandsten.voxmap";
 
 #[derive(Clone, Copy)]
 enum Framing {
@@ -115,6 +118,8 @@ const SHOTS: &[Shot] = &[
     Shot::plot("Borgfors-voxel-dal.png", 20., true),
     Shot::plot("Borgfors-karta-bygg.png", 165., false),
     Shot::plot("Borgfors-voxel-bygg.png", 165., true),
+    Shot::view(BANK, "Vid sjöboden"),
+    Shot::view(STONE, "Vid sjöboden"),
     Shot::island("Biomon-kartmaterial.png", false),
     Shot::island("Biomon-voxelmaterial.png", true),
     Shot::island("Biomon-original.png", false),
@@ -169,7 +174,49 @@ impl Probe {
                 .edit_settlement(0, "Älvhamn", true)
                 .unwrap();
         }
+        if shot.file == BANK {
+            let (mut world, mut camera) = crate::example::Scene::Borgfors.build();
+            let focus = pos2(515.5, 388.8);
+            let canvas = self.editor.canvas;
+            camera.scale = 236.;
+            camera.pin(
+                canvas,
+                canvas.center(),
+                focus,
+                world.surface(focus.x, focus.y).0 + 0.7,
+            );
+            world.bookmarks.push(crate::view::Bookmark {
+                name: "Vid sjöboden".into(),
+                camera,
+            });
+            self.editor.replace_world(ctx, world, camera, None);
+        }
         let camera = shot.view.camera(&self.editor);
+        if shot.file == STONE {
+            let settings = building::Settings {
+                brush: building::Brush::Library,
+                preset: crate::presets::Preset::ShoreStone,
+                ..Default::default()
+            };
+            let world = &mut self.editor.world;
+            // Walk up the bank by the boathouse until the entire rock rests on unoccupied land.
+            let (at, plan) = (66..=78)
+                .find_map(|dy| {
+                    let at = (512 * building::SUB + 66, 384 * building::SUB + dy);
+                    let plan = building::design(world, &settings, at, None).ok()?;
+                    plan.keys()
+                        .all(|&p| world.build.get(0, p).is_none())
+                        .then_some((at, plan))
+                })
+                .expect("Ledig torr strand vid sjöboden");
+            let cmd = world.place_stamp(&settings, at, plan, None);
+            self.editor.record(cmd);
+            let path = self.dir.join(STONE_PROJECT);
+            crate::project::save(&path, &self.editor.world, camera).unwrap();
+            let (copy, view) = crate::project::load(&path, self.editor.world.base.clone()).unwrap();
+            assert_eq!(copy.build.cells(), self.editor.world.build.cells());
+            self.editor.replace_world(ctx, copy, view, None);
+        }
         if matches!(shot.view, Framing::Island { .. }) && self.editor.world.base.imported.is_none()
         {
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Biomon.png");
@@ -262,6 +309,10 @@ fn verify_exports(dir: &Path, pixels_per_point: f32) {
             .filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > 3))
             .count()
     };
+    assert!(
+        changed(&load(BANK), &load(STONE)) > 300,
+        "Strandstenen syns inte i närbild"
+    );
     let clean = load(VALLEY);
     let count = clean.pixels().len();
     let baseline = load("with-overlays.png");
@@ -451,6 +502,7 @@ fn borgfors_native_exports() {
     );
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/visual-check");
     std::fs::create_dir_all(&target).unwrap();
+    std::fs::copy(dir.path().join(STONE_PROJECT), target.join(STONE_PROJECT)).unwrap();
     std::fs::copy(
         dir.path().join("Borgfors.voxmap"),
         target.join("Borgfors.voxmap"),
