@@ -350,7 +350,15 @@ pub enum Command {
     Build(crate::building::Changes, Option<Village>),
     Paint(Vec<(usize, Option<Edit>, Option<Edit>)>),
     Village(Village),
+    /// Gravel squares and the road lines they were drawn from. Each road edit
+    /// replaces the road at an index: `None` before inserts, `None` after removes.
+    Roads(crate::building::Changes, Vec<RoadEdit>),
 }
+pub type RoadEdit = (
+    usize,
+    Option<crate::roads::Road>,
+    Option<crate::roads::Road>,
+);
 /// Deterministic smooth mask in `0..=1`: ~95% of coastline is `0` (gentle slope), ~5% is `1` (cliff).
 fn smooth_cliff_mask(x: f32, y: f32) -> f32 {
     let a = x / 16.;
@@ -377,6 +385,7 @@ pub struct World {
     pub levels: Vec<Level>,
     pub edits: BTreeMap<usize, Edit>,
     pub villages: Vec<Village>,
+    pub roads: Vec<crate::roads::Road>,
     pub(crate) painted_cells: usize,
     pub(crate) painted_water: usize,
     dirty: Option<Area>,
@@ -407,6 +416,7 @@ impl World {
             levels,
             edits: BTreeMap::new(),
             villages: vec![],
+            roads: Vec::new(),
             painted_cells: 0,
             painted_water: 0,
             dirty: None,
@@ -761,6 +771,68 @@ impl World {
                     self.villages.pop();
                 }
             }
+            Command::Roads(changes, edits) => {
+                self.build.replay(changes, forward);
+                let mut step = |(i, before, after): &RoadEdit| {
+                    let (old, new) = if forward {
+                        (before, after)
+                    } else {
+                        (after, before)
+                    };
+                    match (old, new) {
+                        (None, Some(r)) => self.roads.insert(*i, r.clone()),
+                        (Some(_), None) => {
+                            self.roads.remove(*i);
+                        }
+                        (Some(_), Some(r)) => self.roads[*i] = r.clone(),
+                        (None, None) => {}
+                    }
+                };
+                if forward {
+                    edits.iter().for_each(&mut step);
+                } else {
+                    edits.iter().rev().for_each(&mut step);
+                }
+            }
         }
+    }
+    /// Lay a road leg from `a` to `b` with its gravel `plan`. A leg that starts
+    /// where a road of the same width ends continues that road.
+    pub fn place_road(
+        &mut self,
+        width: i32,
+        a: crate::building::Spot,
+        b: crate::building::Spot,
+        plan: crate::building::Plan,
+    ) -> Command {
+        use crate::roads::{Road, RoadClass};
+        let (pa, pb) = ([a.0 as f32, a.1 as f32], [b.0 as f32, b.1 as f32]);
+        let edit = match self.roads.iter().rposition(|r| {
+            !r.smooth && r.width == width as f32 && r.points.last() == Some(&pa)
+        }) {
+            Some(i) if self.roads[i].points.len() < Road::MAX_POINTS => {
+                let before = self.roads[i].clone();
+                let mut after = before.clone();
+                after.points.push(pb);
+                (i, Some(before), Some(after))
+            }
+            _ => (
+                self.roads.len(),
+                None,
+                Some(Road {
+                    class: RoadClass::for_width(width),
+                    width: width as f32,
+                    points: vec![pa, pb],
+                    smooth: false,
+                }),
+            ),
+        };
+        let changes = self.build.apply(plan);
+        match &edit {
+            (i, None, Some(r)) => self.roads.insert(*i, r.clone()),
+            (i, Some(_), Some(r)) => self.roads[*i] = r.clone(),
+            _ => {}
+        }
+        Command::Roads(changes, vec![edit])
     }
 }

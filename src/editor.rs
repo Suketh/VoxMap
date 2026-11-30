@@ -6,6 +6,8 @@ mod house_ui;
 mod import_ui;
 #[cfg(test)]
 mod pan_tests;
+#[cfg(all(test, unix))]
+mod playground_tests;
 mod terrain_ui;
 mod views_ui;
 #[cfg(all(test, windows))]
@@ -119,6 +121,7 @@ pub struct Editor {
     build_drag: Option<BuildDrag>,
     new_seed: Option<u32>,
     detail: crate::detail::Detail,
+    fine: crate::cartography::fine::FineMap,
     world: World,
     atlas: Atlas,
     materials: egui::TextureHandle,
@@ -256,6 +259,7 @@ impl Editor {
             build_drag: None,
             new_seed: None,
             detail: Default::default(),
+            fine: Default::default(),
             world,
             atlas,
             materials,
@@ -1623,6 +1627,12 @@ impl Editor {
                 );
             } else {
                 view::map(p, r, self.camera, &self.world, &self.atlas);
+                // Edits change the revision; a new world changes its base.
+                let key = self.revision
+                    ^ (Arc::as_ptr(&self.world.base) as u64).rotate_left(17)
+                    ^ (self.world.edits.len() as u64).rotate_left(41);
+                self.fine
+                    .paint(ctx, p, r, self.camera, &self.world, key);
             }
             if self.world.base.is_bellaria() {
                 self.detail.paint(
@@ -1697,6 +1707,7 @@ impl Editor {
             ));
             crate::ambient::paint(p, &self.emitters, ctx.input(|i| i.time));
         }
+        crate::roads::paint(p, r, self.camera, &self.world);
         if self.camera.voxel {
             if let Some(pass) = &self.sunlight {
                 let air = (self.atmosphere_enabled || self.sun_enabled)

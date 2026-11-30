@@ -2,6 +2,19 @@
 
 Alla ändringar i denna fork (`bjornkindstrom/VoxMap`) utöver uppströms `Suketh/VoxMap`.
 
+## [Unreleased]
+
+### Tillagt
+- **Vägar som linjer (`roads.rs`)**: en väg sparas nu som en polylinje (`World::roads`, projektformat v12) och inte bara som grusceller. Utzoomat ritas vägarna som mjuka band med kontur, som på en vägkarta. Landsvägar visas från kontinentvy, bygator från skala 1,5 och stigar från skala 3. Banden tonas ut mellan skala 24 och 40, där gruset självt blir läsbart, och går över i jordfärg i voxelvyn. Bandet ritas bara där det fortfarande ligger grus, så hus som byggs på vägen och suddade sträckor bryter det.
+- **Mjuka landsvägar mellan byar**: `Bygg vägar mellan byar` rätar ut A\*-ruttens trappsteg (Ramer–Douglas–Peucker), rundar kurvorna (Chaikin) och lägger gruset längs samma kurva som kartan ritar.
+- Vägverktyget fortsätter samma väglinje när en ny sträcka börjar där den förra slutade. Ångra och gör om gäller både grus och väglinje.
+- **Fint kartlager för mellanzoomen (`cartography/fine.rs`)**: från skala ~2,2 ritas det synliga området med 2–16 texlar per kartruta. Gränser mellan marktyper blir mjuka, organiska kurvor i stället för pixeltrappor, med en tunn kontur som på en målad karta. Små brusfläckar i tolkningen tar den omgivande marktypen. Ensamma träd står kvar, medan små öppna fläckar och vattenpölar försvinner.
+- **Vägband bakom hus**: i voxelvyn döljs vägbandet där ett hus eller träd närmare kameran står i vägen.
+- **Lekplatsen** (`editor/playground_tests.rs`): Borgfors, ett genererat vägnät och den importerade kartan `painted_kingdom` fotograferas på flera zoomnivåer under Xvfb på Linux, med `cargo test --release lekplats -- --ignored`. `VOXMAP_LEKPLATS_SCEN` väljer en scen.
+
+### Rättat
+- **Splittrade och dubbla vägar**: `Bygg vägar mellan byar` kände inte igen befintliga vägar, eftersom en 5 celler bred väg aldrig täcker halva kartrutan i den sammanslagna detaljnivån. Nya vägar lades därför parallellt bredvid gamla, och där kurvan genade blev det öglor. Nu räknas varje ruta med grus som väg. Rutten följer befintliga vägar, och bara nya sträckor byggs, anslutna till närmaste gruscell.
+
 ## [0.3.5-fork] - 2026-11-30
 
 ### Tillagt & Ändrat

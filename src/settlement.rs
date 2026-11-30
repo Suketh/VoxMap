@@ -2,7 +2,7 @@ use crate::building::{self, Plan, VillageStyle, SUB};
 use crate::import::Terrain;
 use crate::world::{Command, World};
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettlementKind {
@@ -305,8 +305,31 @@ impl PartialOrd for Node {
     }
 }
 
+/// Map squares with any gravel in them. A five-cell road never covers half a
+/// square, so the merged construction levels cannot answer this.
+pub fn road_squares(w: &World) -> HashSet<(i32, i32)> {
+    w.build
+        .cells()
+        .iter()
+        .filter(|(_, c)| c.is_path())
+        .map(|(q, _)| (q.0.div_euclid(SUB), q.1.div_euclid(SUB)))
+        .collect()
+}
+
 /// Finds a natural terrain-following path (avoiding steep slopes, water, and buildings) between two cell coordinates.
+#[cfg(test)]
 pub fn natural_path(w: &World, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32, i32)> {
+    natural_path_along(w, start, goal, &road_squares(w))
+}
+
+/// As `natural_path`, but following the squares in `roads` where it can, so a
+/// new route joins the roads that are already there instead of running beside them.
+fn natural_path_along(
+    w: &World,
+    start: (i32, i32),
+    goal: (i32, i32),
+    roads: &HashSet<(i32, i32)>,
+) -> Vec<(i32, i32)> {
     let (mw, mh) = (w.base.level.w as i32, w.base.level.h as i32);
     let mut open = BinaryHeap::new();
     let mut g_score: HashMap<(i32, i32), f32> = HashMap::new();
@@ -373,12 +396,10 @@ pub fn natural_path(w: &World, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32,
             if c_next.lake {
                 step_cost += 30.0 * dist;
             }
-            if let Some(col) = w.build.get(4, next) {
-                if col.is_path() {
-                    step_cost *= 0.35;
-                } else if col.owner != 0 {
-                    step_cost += 40.0;
-                }
+            if roads.contains(&next) {
+                step_cost *= 0.3;
+            } else if w.build.get(4, next).is_some_and(|col| col.owner != 0) {
+                step_cost += 40.0;
             }
             let ng = g + step_cost;
             if ng < *g_score.get(&next).unwrap_or(&f32::INFINITY) {
@@ -428,6 +449,27 @@ pub fn village_exit(w: &World, center: (i32, i32), target: (i32, i32)) -> (i32, 
     best
 }
 
+/// The gravel cell in map square `t` closest to `toward`, from the world or from
+/// roads planned earlier in the same network.
+fn nearest_gravel(w: &World, plan: &Plan, t: (i32, i32), toward: [f32; 2]) -> Option<[f32; 2]> {
+    let mut best: Option<(f32, [f32; 2])> = None;
+    for y in t.1 * SUB..(t.1 + 1) * SUB {
+        for x in t.0 * SUB..(t.0 + 1) * SUB {
+            let gravel = match plan.get(&(x, y)) {
+                Some(c) => c.is_some_and(|c| c.is_path()),
+                None => w.build.get(0, (x, y)).is_some_and(|c| c.is_path()),
+            };
+            if gravel {
+                let d = (x as f32 - toward[0]).hypot(y as f32 - toward[1]);
+                if best.is_none_or(|b| d < b.0) {
+                    best = Some((d, [x as f32, y as f32]));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// Connects all villages in `w` via a Minimum Spanning Tree of natural terrain-following roads.
 pub fn build_road_network(w: &mut World) -> Option<(Command, usize)> {
     let n = w.villages.len();
@@ -465,22 +507,61 @@ pub fn build_road_network(w: &mut World) -> Option<(Command, usize)> {
     }
 
     let mut plan = Plan::new();
+    let mut roads = Vec::new();
     let mut connected = 0usize;
+    let mut on_road = road_squares(w);
     for (u, v) in edges {
         let ca = (w.villages[u].x as i32, w.villages[u].y as i32);
         let cb = (w.villages[v].x as i32, w.villages[v].y as i32);
         let a = village_exit(w, ca, cb);
         let b = village_exit(w, cb, ca);
-        let path = natural_path(w, a, b);
+        let path = natural_path_along(w, a, b, &on_road);
         if path.len() < 2 {
             continue;
         }
+        // Only the stretches off the existing roads are new. Each one starts and
+        // ends on the gravel it branches from.
+        let mut stretches = Vec::new();
+        let mut stretch: Vec<(i32, i32)> = Vec::new();
+        for (i, &t) in path.iter().enumerate() {
+            if !on_road.contains(&t) {
+                if stretch.is_empty() && i > 0 {
+                    stretch.push(path[i - 1]);
+                }
+                stretch.push(t);
+            } else if !stretch.is_empty() {
+                stretch.push(t);
+                stretches.push(std::mem::take(&mut stretch));
+            }
+        }
+        if stretch.len() >= 2 {
+            stretches.push(stretch);
+        }
+        if stretches.is_empty() {
+            continue;
+        }
         connected += 1;
-        // Convert cell path to sub-cell road segments, skipping existing buildings/walls/water.
-        for pair in path.windows(2) {
-            let p0 = (pair[0].0 * SUB + SUB / 2, pair[0].1 * SUB + SUB / 2);
-            let p1 = (pair[1].0 * SUB + SUB / 2, pair[1].1 * SUB + SUB / 2);
-            building::line(&mut plan, p0, p1, 5, false, 0);
+        for stretch in stretches {
+            // The route steps from square to square. Straighten the staircase, round
+            // the bends and lay the gravel along the curve that the map draws.
+            let mut centres: Vec<[f32; 2]> = stretch
+                .iter()
+                .map(|c| [(c.0 * SUB + SUB / 2) as f32, (c.1 * SUB + SUB / 2) as f32])
+                .collect();
+            for (end, inner) in [(0, 1), (centres.len() - 1, centres.len() - 2)] {
+                if let Some(q) = nearest_gravel(w, &plan, stretch[end], centres[inner]) {
+                    centres[end] = q;
+                }
+            }
+            let road = crate::roads::Road {
+                class: crate::roads::RoadClass::Highway,
+                width: 5.,
+                points: crate::roads::simplify(&centres, SUB as f32 * 0.55),
+                smooth: true,
+            };
+            crate::roads::rasterize(&mut plan, &road.line(), road.width);
+            on_road.extend(stretch);
+            roads.push(road);
         }
     }
     plan.retain(|&q, _| {
@@ -492,5 +573,13 @@ pub fn build_road_network(w: &mut World) -> Option<(Command, usize)> {
     if plan.is_empty() {
         return None;
     }
-    Some((Command::Build(w.build.apply(plan), None), connected))
+    let changes = w.build.apply(plan);
+    let start = w.roads.len();
+    let edits: Vec<_> = roads
+        .into_iter()
+        .enumerate()
+        .map(|(k, r)| (start + k, None, Some(r)))
+        .collect();
+    w.roads.extend(edits.iter().filter_map(|e| e.2.clone()));
+    Some((Command::Roads(changes, edits), connected))
 }

@@ -296,6 +296,7 @@ impl Editor {
         } else {
             None
         };
+        let road_from = self.line_start.filter(|_| s.brush == Brush::Road);
         if s.brush.line() {
             self.line_start = Some(p);
         }
@@ -305,7 +306,10 @@ impl Editor {
                 self.village_name.clear();
             }
             self.status = format!("{} · klar", s.brush.label());
-            let cmd = self.world.place_stamp(s, p, plan, marker);
+            let cmd = match road_from {
+                Some(a) => self.world.place_road(s.width, a, p, plan),
+                None => self.world.place_stamp(s, p, plan, marker),
+            };
             if matches!(&cmd,Command::Build(changes,None) if changes.is_empty()) {
                 return;
             }

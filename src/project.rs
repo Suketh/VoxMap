@@ -16,7 +16,7 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const SOURCE: &str = "Bellaria-sammansatt/4/v1";
-const LATEST_VERSION: u32 = 11;
+const LATEST_VERSION: u32 = 12;
 
 #[derive(Serialize, Deserialize)]
 struct Project {
@@ -40,6 +40,8 @@ struct Project {
     seed: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     image: Option<EmbeddedImage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    roads: Vec<crate::roads::Road>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -165,7 +167,9 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .cloned()
         .collect();
     let construction = Packed::encode(&world.build);
-    let version = if world.name.is_some()
+    let version = if !world.roads.is_empty() {
+        12
+    } else if world.name.is_some()
         || !world.regions.is_empty()
         || world.villages.iter().any(|v| v.city)
     {
@@ -223,6 +227,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
             .transpose()?,
         construction,
         houses,
+        roads: world.roads.clone(),
     };
     let parent = path
         .parent()
@@ -351,6 +356,16 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         return Err("Okänd huscell i kartfilen.".into());
     }
     world.build.apply(plan);
+    if data.roads.len() > 100_000
+        || (!data.roads.is_empty() && data.version < 12)
+        || data
+            .roads
+            .iter()
+            .any(|r| !r.valid(world.base.level.w, world.base.level.h))
+    {
+        return Err("Ogiltiga vägar i kartfilen.".into());
+    }
+    world.roads = data.roads;
     if data.version < 3 {
         world.recognize_houses();
     }

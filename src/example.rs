@@ -138,7 +138,7 @@ fn borgfors() -> (World, Camera) {
             let p = at(bx, by);
             let plan =
                 building::design(&world, &road, p, Some(at(ax, ay))).expect("Borgfors bygata");
-            world.place_stamp(&road, p, plan, None);
+            world.place_road(road.width, at(ax, ay), p, plan);
         }
     }
     let mut place = |settings: Settings, dx, dy| {
@@ -247,7 +247,7 @@ fn harbor() -> (World, Camera) {
     ] {
         let plan =
             building::design(&world, &road, at(b.0, b.1), Some(at(a.0, a.1))).expect("Hamngata");
-        world.place_stamp(&road, at(b.0, b.1), plan, None);
+        world.place_road(road.width, at(a.0, a.1), at(b.0, b.1), plan);
     }
     for (preset, x, y, turn) in [
         (Beacon, 40, 16, 0),
@@ -307,7 +307,14 @@ pub fn village() -> (World, Camera) {
     let apply = |w: &mut World, s: &Settings, x, y, a: Option<(i32, i32)>| {
         let plan = building::design(w, s, at(x, y), a.map(|(xx, yy)| at(xx, yy)))
             .expect("Byggexemplets mark");
-        w.place_stamp(s, at(x, y), plan, None);
+        match a {
+            Some((ax, ay)) if s.brush == Brush::Road => {
+                w.place_road(s.width, at(ax, ay), at(x, y), plan);
+            }
+            _ => {
+                w.place_stamp(s, at(x, y), plan, None);
+            }
+        }
     };
     apply(&mut w, &s, 0, 0, None);
     let marker = building::village_name(&w, p, "Lindeby");

@@ -19,6 +19,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(windows)'.dev-dependencies]
 winit = { version = "=0.30.13", default-features = false }
 
+[target.'cfg(unix)'.dev-dependencies]
+winit = { version = "=0.30.13", default-features = false, features = ["x11"] }
+
 [profile.dev.package.png]
 opt-level = 2
 

@@ -17,6 +17,7 @@ mod landscape;
 mod materials;
 mod presets;
 mod project;
+mod roads;
 mod sculpt;
 mod settlement;
 mod sunlight;

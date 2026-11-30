@@ -1189,18 +1189,22 @@ pub(crate) fn line(plan: &mut Plan, a: Spot, b: Spot, width: i32, wall: bool, he
                     ..Column::solid(Material::Stone, height)
                 }
             } else {
-                Column::solid(
-                    if h % 9 < 2 {
-                        Material::Earth
-                    } else {
-                        Material::Gravel
-                    },
-                    2,
-                )
+                path_column(h)
             };
             plan.insert(q, Some(c));
         })
     });
+}
+/// One square of a gravel road, speckled with bare earth.
+pub(crate) fn path_column(h: u32) -> Column {
+    Column::solid(
+        if h % 9 < 2 {
+            Material::Earth
+        } else {
+            Material::Gravel
+        },
+        2,
+    )
 }
 pub fn design(
     w: &World,

@@ -181,6 +181,24 @@ pub(crate) fn generated_kind(rgb: [u8; 3], height: u8) -> Terrain {
     }
 }
 
+/// The land cover a map texel shows: painted biome, then the imported or
+/// generated interpretation.
+pub(crate) fn texel_kind(w: &World, c: Cell, x: usize, y: usize) -> Option<Terrain> {
+    c.biome.or_else(|| {
+        if c.lake && !w.base.level.cells[y * w.base.level.w + x].lake {
+            Some(Lake)
+        } else if let Some(m) = w.base.imported.as_ref() {
+            m.at(x as i32, y as i32)
+        } else if w.base.seed.is_none() {
+            None
+        } else if !c.land() {
+            Some(Sea)
+        } else {
+            Some(generated_kind(c.rgb, c.height))
+        }
+    })
+}
+
 pub(crate) fn map_texel(w: &World, c: Cell, x: usize, y: usize) -> Color32 {
     let imported = w.base.imported.as_ref();
     let alpha = if w.base.polar {
@@ -198,19 +216,7 @@ pub(crate) fn map_texel(w: &World, c: Cell, x: usize, y: usize) -> Color32 {
         && !c.lake
         && c.biome.is_none()
         && y.min(w.base.level.h - 1 - y) < 80;
-    let kind = c.biome.or_else(|| {
-        if c.lake && !w.base.level.cells[y * w.base.level.w + x].lake {
-            Some(Lake)
-        } else if let Some(m) = imported {
-            m.at(x as i32, y as i32)
-        } else if w.base.seed.is_none() {
-            None
-        } else if !c.land() {
-            Some(Sea)
-        } else {
-            Some(generated_kind(c.rgb, c.height))
-        }
-    });
+    let kind = texel_kind(w, c, x, y);
     let pos = eframe::egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
     let base = if ice || c.lake {
         c.rgb

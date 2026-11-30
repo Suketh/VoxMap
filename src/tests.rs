@@ -1848,8 +1848,19 @@ fn natural_road_network_routes_around_lakes_and_connects_villages() {
     let (cmd, count) = crate::settlement::build_road_network(&mut w).unwrap();
     assert_eq!(count, 1);
     assert!(!w.build.cells().is_empty());
+    assert_eq!(w.roads.len(), 1, "the route is kept as a road line");
+    assert!(w.roads[0].smooth && w.roads[0].points.len() < path.len());
     w.replay(&cmd, false);
     assert!(w.build.cells().is_empty());
+    assert!(w.roads.is_empty());
+    w.replay(&cmd, true);
+    assert_eq!(w.roads.len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vagar.voxmap");
+    crate::project::save(&file, &w, Camera::default()).unwrap();
+    let (back, _) = crate::project::load(&file, w.base.clone()).unwrap();
+    assert_eq!(back.roads, w.roads, "road lines survive save and load");
+    w.replay(&cmd, false);
 
     // `village_exit` picks the existing road exit facing the target village.
     let mut w2 = World::new(island());
@@ -1982,4 +1993,45 @@ fn settlement_suggestions_find_candidates_and_avoid_existing_villages() {
         }),
         "suggestions should stay clear of newly founded villages"
     );
+}
+
+#[test]
+fn road_network_joins_existing_roads_instead_of_running_beside_them() {
+    let mut w = World::new(island());
+    for (name, x, y) in [("Västby", 6, 8), ("Östby", 26, 8)] {
+        w.add_village(Village {
+            city: false,
+            name: name.into(),
+            x,
+            y,
+        })
+        .unwrap();
+    }
+    let (first, _) = crate::settlement::build_road_network(&mut w).unwrap();
+    let crate::world::Command::Roads(changes, _) = &first else {
+        panic!("vägnätet ska ge väglinjer");
+    };
+    assert!(!changes.is_empty());
+    assert!(
+        crate::settlement::build_road_network(&mut w).is_none(),
+        "a second run finds every village already connected"
+    );
+    // A third village south of the road branches off it.
+    let gravel = |w: &World| w.build.cells().values().filter(|c| c.is_path()).count();
+    let before = gravel(&w);
+    w.add_village(Village {
+        city: false,
+        name: "Söderby".into(),
+        x: 16,
+        y: 20,
+    })
+    .unwrap();
+    crate::settlement::build_road_network(&mut w).unwrap();
+    let added = gravel(&w) - before;
+    // A branch of about 12 squares at 5 cells wide, not a second road to both ends.
+    assert!(
+        added < 12 * 16 * 5 * 2,
+        "only the branch is new ({added} cells)"
+    );
+    assert_eq!(w.roads.len(), 2);
 }
