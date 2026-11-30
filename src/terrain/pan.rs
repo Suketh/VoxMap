@@ -9,8 +9,8 @@ pub struct PanCache {
 }
 
 impl PanCache {
-    /// Edits and world changes drop the cache. A zoom within build LOD can
-    /// still reuse the terrain samples, but faces and lighting depend on scale.
+    /// Edits and world changes drop the cache. Zoom may reuse samples at the
+    /// same terrain and canopy detail, but faces and lighting depend on scale.
     pub fn mesh(&mut self, rect: Rect, cam: Camera, w: &World) -> Mesh {
         let columns = if self.scale == Some(cam.scale) {
             Some(&mut self.columns)
@@ -122,15 +122,7 @@ impl Block {
         );
         true
     }
-    pub(super) fn store(
-        &mut self,
-        x: i32,
-        y: i32,
-        origin: Pos2,
-        mesh: &Mesh,
-        vertex: usize,
-        index: usize,
-    ) {
+    pub(super) fn store(&mut self, x: i32, y: i32, mesh: &Mesh, vertex: usize, index: usize) {
         let id = Self::span(x, y);
         self.spans[id] = Span {
             vertex: self.vertices.len() as u32,
@@ -138,11 +130,7 @@ impl Block {
             n_vertices: (mesh.vertices.len() - vertex) as u32,
             n_indices: (mesh.indices.len() - index) as u32,
         };
-        self.vertices
-            .extend(mesh.vertices[vertex..].iter().map(|v| Vertex {
-                pos: v.pos - origin.to_vec2(),
-                ..*v
-            }));
+        self.vertices.extend_from_slice(&mesh.vertices[vertex..]);
         self.indices
             .extend(mesh.indices[index..].iter().map(|i| i - vertex as u32));
     }

@@ -1194,7 +1194,8 @@ impl Editor {
             .is_some_and(|m| m.rect == r && m.camera == self.camera && m.generation == generation);
         if !fresh {
             self.emitters = crate::ambient::visible(r, self.camera, &self.world);
-            let mut pan = if self.camera.voxel && crate::terrain::lod(self.camera) == 0 {
+            // Sub-tile terrain uses the same projected columns at every detailed zoom.
+            let mut pan = if self.camera.voxel && crate::terrain::lod(self.camera) < 4 {
                 let previous = self.mesh.take().filter(|m| m.generation == generation);
                 Some(previous.and_then(|m| m.pan).unwrap_or_default())
             } else {

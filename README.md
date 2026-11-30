@@ -153,6 +153,8 @@ cargo run --release --locked -- --byggexempel
 
 Utelämna `-- --byggexempel` för att starta på Bellaria. För att bygga en fristående programfil, kör `cargo build --release --locked`. På Windows hamnar den i `target/release/voxmap.exe`.
 
+För att prova panoreringen i utvecklingsbygget, kör `cargo run --release --locked -- --borgfors` och välj **Vyer → Floddalen**. Granskningen beskriver vilka arbetsmoment som har verifierats och mätprotokollet visar hur samma kamerarörelse kan upprepas. [Teknisk granskning](AUDIT.md) · [Prestandaprov](PERFORMANCE.md)
+
 ### Hitta i koden
 
 | För att ändra | Börja här |

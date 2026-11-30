@@ -1270,6 +1270,9 @@ fn render(
     let origin = cam.project(rect, x0 as f32 * step, y0 as f32 * step, 0.);
     let ex = vec2(0.9063078, 0.4226183 * 0.68) * cam.scale * step;
     let ey = vec2(-0.4226183, 0.9063078 * 0.68) * cam.scale * step;
+    // Build each column in local coordinates. Cached and freshly drawn faces
+    // then round identically when placed at their current screen position.
+    let local_base = [Pos2::ZERO, ex.to_pos2(), (ex + ey).to_pos2(), ey.to_pos2()];
     let rise = cam.relief() * cam.scale;
     let mut mesh = Mesh::default();
     for y in y0..y1 {
@@ -1329,7 +1332,7 @@ fn render(
                 };
             let mut prism = Prism {
                 mesh: &mut mesh,
-                base: [o, o + ex, o + ex + ey, o + ey],
+                base: local_base,
                 rise,
                 world: pos2(x as f32 * step, y as f32 * step),
                 step,
@@ -1480,7 +1483,10 @@ fn render(
                 }
             }
             if let Some(block) = cached {
-                block.store(x, y, o, &mesh, first_vertex, first_index);
+                block.store(x, y, &mesh, first_vertex, first_index);
+            }
+            for vertex in &mut mesh.vertices[first_vertex..] {
+                vertex.pos += o.to_vec2();
             }
         }
     }

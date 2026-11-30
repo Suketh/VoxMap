@@ -1,5 +1,9 @@
 # Ändringshistorik
 
+## Under utveckling efter v0.3.5-texturer
+
+- I voxelvyn återanvänds nu den synliga terrängen under panorering även på avståndet där hela Borgfors floddal syns. Välj **Ny värld → Borgfors** och öppna sedan **Vyer → Floddalen**. [Mätningar och provscener](PERFORMANCE.md)
+
 ## 0.3.5 · Texturer från kontinent till byggzoom
 
 - Kartvyn, minikartan och voxelvyn använder samma regionala materialfamiljer. Målning och ångring uppdaterar materialfördelningen genom kartans detaljnivåer. Fröbaserade höjder övergår gradvis från gräs till berg och snö.

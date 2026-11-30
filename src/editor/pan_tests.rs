@@ -14,12 +14,7 @@ fn panning_keeps_visible_geometry_and_rebuilds_after_edits_and_zoom() {
         let cached = &ed.mesh.as_ref().unwrap().geometry;
         let direct = terrain::mesh(r, ed.camera, &ed.world);
         assert_eq!(cached.indices, direct.indices);
-        assert_eq!(cached.vertices.len(), direct.vertices.len());
-        for (a, b) in cached.vertices.iter().zip(&direct.vertices) {
-            assert_eq!((a.color, a.uv), (b.color, b.uv));
-            // Local-to-screen addition can round differently from a cold projection.
-            assert!((a.pos - b.pos).abs().max_elem() < 0.003);
-        }
+        assert_eq!(cached.vertices, direct.vertices);
     };
     paint(&mut editor, rect);
     for (dx, dy) in [(0.11, 0.07), (-0.05, 0.14), (0.63, -0.64), (-5.8, 3.1)] {
@@ -61,10 +56,14 @@ fn panning_keeps_visible_geometry_and_rebuilds_after_edits_and_zoom() {
     assert!(!stroke.original.is_empty());
     paint(&mut editor, rect);
     rect.max += vec2(28., 19.);
-    for scale in [128., 144., 64., 105.] {
+    // Cross all four detailed voxel levels and the boundary to the regional overview.
+    for scale in [128., 64., 30.5, 22.5, 18., 10.45, 10.35, 105.] {
         editor.camera.scale = scale;
         paint(&mut editor, rect);
-        editor.camera.center[1] -= 0.18;
-        paint(&mut editor, rect);
+        assert_eq!(editor.mesh.as_ref().unwrap().pan.is_some(), scale >= 10.4);
+        for delta in [-0.18, 0.37, -1.25] {
+            editor.camera.center[1] += delta;
+            paint(&mut editor, rect);
+        }
     }
 }

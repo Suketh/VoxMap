@@ -1,5 +1,24 @@
 # Prestanda och provscener
 
+## Panorering efter v0.3.5-texturer, 30 november 2026
+
+På Windows 11 Pro (26300), Core i7-12700F, 31,8 GiB RAM och GeForce RTX 3070 kördes `borgfors_native_exports` växelvis tre gånger vardera på `5da14e4` och utvecklingsbygget. Båda byggdes med Rust 1.99.1, MSVC och `--release --locked`. I **Floddalen** flyttas kameran tio skärmpunkter per steg i skala 22,5. Världsvyn var 1 068 × 700 pixlar vid 100 % skärmskala.
+
+| Mått | Publicerad källkod | Utvecklingsbygge |
+| --- | ---: | ---: |
+| Uppdateringar/s, tre körningar | 30,2 / 28,8 / 26,4 | 59,3 / 60,6 / 60,6 |
+| Medianintervall mellan uppdateringar | 33,98 ms | 16,65 ms |
+| P95 för intervallet | 39,37 ms | 17,01 ms |
+| Processens maximala arbetsmängd under hela exportprovet | 187,1 MiB | 191,6 MiB |
+
+Tidsmåtten sammanfattar 32 intervall per körning. Tabellen visar medianen av de tre körningarnas respektive median, P95 och minnestopp. Minnesprovet läste Windowsprocessens högsta arbetsmängd var 60:e ms. Det omfattar även projektläsning och PNG-export. GPU-minne och integrerad grafik återstår att mäta på denna version.
+
+I det separata CPU-provet vid 1 920 × 1 080 tog Floddalens geometri i samma utvecklingsbygge 60,82 ms i median vid full ombyggnad och 14,22 ms med återanvändning. Båda vägarna gav i snitt 298 425 trianglar. Första bilden med tom cache tog 61,43 ms. Ett annat kvarvarande tungt moment är kontinuerlig zoom i Lindeby, där Windowsprovet gav 31,9 uppdateringar/s vid 1 688 × 860.
+
+En ändring av avrundningen gör att geometrin kan jämföras exakt mellan nyberäknade och återanvända kolumner. I PNG-provet var alla 747 600 pixlar i Floddalen identiska efter återgång till samma vy. Vid jämförelse med den publicerade källkodens export skilde 6 pixlar mer än tre färgsteg i någon kanal. [Test av geometri och ångring](src/editor/pan_tests.rs) · [Kommandon för mätproven](#kör-om-proven)
+
+## Tidigare mätmiljö
+
 Mätningarna nedan gjordes lokalt på Windows 11 Home, bygge 26300, med Intel Core Ultra 9 285K, 63,4 GiB systemminne rapporterat av Windows och GeForce RTX 4090. OpenGL rapporterade NVIDIA GeForce RTX 4090/PCIe/SSE2. Rustprogrammet byggdes i releaseprofil med den låsta beroendefilen och MSVC för x86-64.
 
 ## Texturuppdateringen av 0.3.5

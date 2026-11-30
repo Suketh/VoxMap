@@ -1,5 +1,29 @@
 # Teknisk granskning av VoxMap
 
+## Nuläge vid v0.3.5-texturer, 30 november 2026
+
+Granskningen utgår från `5da14e4`. Arbetsprovet går från import eller frö till redigering, sparad värld och exporterad bild. På Windows gick de 58 ordinarie testerna igenom på denna revision. Det separata OpenGL-provet skapade Borgfors, sparade och öppnade världen och kontrollerade PNG-bilder från båda projektionerna. Tabellen anger vad som går att belägga i dagens editor och vilket steg som saknas för produktvisionen.
+
+| System | Bedömning | Verifierat underlag och återstående gap |
+| --- | --- | --- |
+| Kartimport och världsgenerering | Funktionellt men behöver förbättras | PNG/JPEG, färgprov, inbäddad bild och äldre generatorvarianter täcks av återläsningsprov. Importen begränsas till 2 048 rutor på längsta sidan. Styrbart klimat och låsta områden för omgenerering återstår. |
+| Terräng och vatten | Funktionellt men behöver förbättras | Tester täcker höjning, sänkning, utjämning, terrassering, lokala biomer, sjöar och dragna bergsryggar med ångra. Floddalen har en tydligt rak flodfåra. En redigerbar mittlinje, tillflöden och varierad strandbredd skulle ge större formfrihet. |
+| Rendering och visuell identitet | Funktionellt men behöver förbättras | De exporterade närbilderna visar takmaterial, trästomme och skuggor. I översikten skiljer diset bergsryggarna åt, medan lika breda skogsband och återkommande trädsilhuetter gör dalen regelbunden. Voxelgeometri byggs fortfarande på gränssnittstråden. Tema- och kvalitetsprofiler återstår. |
+| Kamera och arbetsyta | Funktionellt men behöver förbättras | Kartvy, isometrisk voxelvy, fokus och sparade kameror delar geografiskt läge. Tester driver pekarhändelser för hus, vägar, terräng och atlas. Fri orbit, användardefinierad paneluppsättning och fristående presentationsläge återstår. |
+| Hierarki och interiörer | Kräver arkitektonisk förändring | Atlaspolygoner och bokmärken ger geografisk kontext inom samma värld. En byggcell har en sammanhängande kolumn. Separat laddade lokaler och oberoende redigerbara våningar kräver nya representationer och länkar. |
+| Bosättningar och byggande | Funktionellt men behöver förbättras | Tester placerar, flyttar och roterar objekt, återställer underlaget och öppnar dem igen. Fri gruppering och terrängstyrd stadsplanering återstår. |
+| Asset Studio | Ofullständigt | Biblioteket har namnsökning och roterbar miniatyr från förlagans geometri. Modellerna definieras i Rust. Egna återanvändbara objektpaket, modellimport och versionshantering av användarobjekt saknas. [Tillgångarnas ursprung](ASSET_GUIDELINES.md#ursprung) |
+| Atlas, lore och civilisation | Ofullständigt | Ett gränssnittsprov namnger en ort och ritar ett land. Formatet bevarar orter och polygoner. Encyklopedi, tidslinje och beständiga relationer mellan artiklar och platser saknas. |
+| Projekt och historik | Funktionellt men behöver förbättras | Atomisk manuell sparning, inbäddat underlag och sessionsbunden ångra/gör om har återläsningsprov. Läsaren hanterar format 1–11. Återställning av osparat arbete efter krasch och strömmad projektläsning återstår. |
+| Spelledarläge | Saknas | Kartlager och atlasnamn kan visas i PNG. Spelarkopia, hemliga markörer och fog of war behöver en modell för synlighet som även används vid export. |
+| Export | Ofullständigt | Windowsprovet avkodar exporterad PNG och kontrollerar att redigeringsöverlägg försvinner. Bildstorleken följer världsvyn. Valfri upplösning, utskriftsskala och 3D-utbyte återstår. |
+| Test, distribution och skalbarhet | Funktionellt men behöver förbättras | Låsta Rustberoenden, Windowsprogram och separata CPU- och OpenGL-prov finns. Grundterräng och översiktsnivåer ligger i RAM. Uppmätt bildtid och minne på integrerad grafik återstår. |
+| Lokal AI och plugin-API | Saknas | Kärnan och exemplen kan köras lokalt. Tillägg och redigerbara AI-förslag ligger senare i planen. |
+
+Första åtgärden gäller kamerarörelsen i Floddalen. Den första baslinjekörningen gav 31 uppdateringar/s. Återanvändning av detaljgeometri gav sedan omkring 60 uppdateringar/s i tre jämförande körningar. Båda Windowsprogrammen startade med den spårade Borgfors-filen och stängdes via sina fönster. Alla 58 ordinarie tester och de tre separata mät- och exportproven gick igenom i utvecklingsbygget. Nästa etapp gäller återställning av osparat arbete. [Mätprotokoll](PERFORMANCE.md) · [Fortsatt utveckling](ROADMAP.md)
+
+## Historisk granskning före och under terrängverkstaden
+
 I utvecklingsversion 0.3.6-dev har Borgfors jämförts med referenspaketets dal-, by- och skogsmotiv. Den tidigare rombformade åkertexturen har riktats längs grödornas geometri. Två nya husmodeller ger byn en halmtäckt korsgavel och ett öppet arbetsbås. En genomlysning under takutsprången som syntes i den första Windows-exporten fångas nu av ett regressionstest. Bergens skiktning och atmosfäriska djup är fortfarande en synlig skillnad mot landskapsreferensen. [Närbild](assets/Borgfors-gardsgatan.png) · [Floddalen](assets/Borgfors-floddalen.png)
 
 Utgångspunkten är Windowsversion 0.4.1-dev, commit `6574223`. Granskningen omfattar de spårade källfilerna, byggskriptet, tillgångarna, projektformatet, exempelkartorna och de tidigare användarinstruktionerna. De 32 befintliga testerna passerade i releaseprofil före ändringarna. Bedömningen gäller den lokala editorn och skiljer mellan fungerande arbetsmoment och produktområden som återstår.

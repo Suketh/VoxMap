@@ -44,6 +44,7 @@ fn camera_route_1080p() {
     measure("Lindeby, byggpanorering", &village, cam, true);
     let (valley, cam) = Scene::Borgfors.build();
     measure("Borgfors, floddalen", &valley, cam, false);
+    measure("Borgfors, floddalen med panorering", &valley, cam, true);
     let street = valley
         .bookmarks
         .iter()
