@@ -23,6 +23,12 @@ För översikten samplar `cartography/regional.rs` tio filtrerade materialfamilj
 | Objekt | `presets.rs` ger form och material. `houses.rs` håller identitet, ankare, riktning, golv och tidigare underlag. | Flytt och rotation återställer exempelvis vägen som låg under ett stånd. Ett öppet brospann kan ritas. Separata våningsplan i samma cell kräver en utbyggd modell. |
 | Redigeringshistorik | Kommandon med före- och eftervärden samt revisionsnummer | Högst 80 steg per öppen session. Ett penseldrag är ett steg. Rörelse med kameran är fri, medan tillägg eller borttagning av sparade vyer kan ångras. |
 
+## Strandassistentens ändringsförslag
+
+`editor/shore_ui.rs` håller en tillfällig markering, instruktionen och det pågående uppdraget. `shore/ollama.rs` skickar instruktion och områdets mått till Ollama på loopback. Svaret valideras mot två tillåtna placeringar och ett svar för uppdrag utanför verktygets stöd. Modellanropet körs på en egen tråd och kan avbrytas genom att släppa jobbet. [Ollamas strukturerade svar](https://docs.ollama.com/capabilities/structured-outputs)
+
+`shore.rs` undersöker tomter inom det valda området i små omgångar. Sökningen provar befintliga biblioteksförlagor med `building::design` och kontrollerar vattenavstånd, befintliga byggceller och hela fotavtrycket mot regiongränsen. Samma byggplan används för den tillfälliga vyn och för placeringen. Vid godkännande beräknas och jämförs planen på nytt. `World::place_stamp` ger ett ordinarie ångrakommando och objektet följer sedan det befintliga sparformatet.
+
 ## Projektformat
 
 En `.voxmap` är JSON. `project.rs` bygger en ny värld vid läsning och validerar underlag, storlek, höjder, koordinater, ägarskap och kamera före byte av aktivt projekt. Sparning skriver och synkar en temporär fil i målkatalogen innan den ersätter målfilen.

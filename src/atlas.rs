@@ -67,6 +67,24 @@ fn intersect(a: Point, b: Point, c: Point, d: Point) -> bool {
 }
 
 impl Region {
+    /// A building must fit strictly inside the polygon, including at concave boundaries.
+    pub(crate) fn encloses_build_box(&self, min: [i32; 2], max: [i32; 2]) -> bool {
+        let sub = crate::building::SUB as u32;
+        if min.iter().any(|&n| n < 0) || min[0] >= max[0] || min[1] >= max[1] {
+            return false;
+        }
+        let [x, y] = min.map(|n| n as u32);
+        let [r, b] = max.map(|n| n as u32);
+        let corners = [[x, y], [r, y], [r, b], [x, b]];
+        self.contains(x as f32 / sub as f32, y as f32 / sub as f32)
+            && !edges(&self.border).any(|(a, z)| {
+                let a = a.map(|n| n * sub);
+                let z = z.map(|n| n * sub);
+                ((x..=r).contains(&a[0]) && (y..=b).contains(&a[1]))
+                    || edges(&corners).any(|(c, d)| intersect(a, z, c, d))
+            })
+    }
+
     pub fn validate(&self, world: &World) -> Result<(), &'static str> {
         name(&self.name)?;
         let n = self.border.len();

@@ -17,6 +17,14 @@ I texturuppdateringen av 0.3.5 kan byggaren bedöma en förlaga i biblioteket, v
 | 5. Spelbord och export, fas 5 | Behörighetsmärkta anteckningar, spelar- och spelledarvyer, rutnät, valbar upplösning och kalibrerad PDF för utskrift. | Lägg in en hemlig markering och kontrollera exporten pixelvis. Skriv ut en måttsatt provkarta och prova en VTT-bild med angiven rutstorlek. |
 | 6. Presentation och distribution, fas 6 | Kvalitetsprofiler, atmosfär, fler kameror, tangentbordsåtkomst, återställningstester och paketerad Windowsutgåva. Lokal AI kan därefter få ett eget redigerbart förslagsflöde. | Prova samma projekt på integrerad och separat grafik. Mät full bildtid och granska sparning, manövrering och export på båda systemen. |
 
+## Agentstödet i utvecklingsbygget
+
+Första prototypen omfattar lokal språktolkning, sökning i en vald strandremsa, visuell förhandsgranskning och ett godkänt byggkommando. Sjöbod och vassrugge använder befintliga förlagor. [Prova i Borgfors](USER_GUIDE.md#prova-strandassistenten)
+
+1. Utöka från ett objekt till en fiskeby efter att gruppvis ångring, skyddade objekt och godkännande av enskilda delar har verifierats.
+2. Inför beständiga referenser för orter och områden innan historiska händelser och godkänd lore länkas till dem. Prova namnbyte, radering och återöppning med en länkad händelse.
+3. Använd därefter ett nordiskt kustkungarike som sammanhängande prov för bosättningar, vägar och historia. Separata framtidsscenarier och egna agentarbetsflöden följer när den underliggande världsmodellen stöder dem.
+
 ## Historiskt utgångsläge i v0.3.3
 
 | Område | Går att prova i utgåvan |

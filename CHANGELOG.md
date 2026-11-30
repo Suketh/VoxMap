@@ -2,6 +2,8 @@
 
 ## Under utveckling efter v0.3.5-texturer
 
+- Strandassistenten föreslår en sjöbod eller en vassrugge inom en markerad strandremsa. Uppdraget tolkas med lokal Ollama. Förslaget kan granskas i båda vyerna, godkännas som ett redigerbart objekt och ångras i ett steg. [Prova strandassistenten](USER_GUIDE.md#prova-strandassistenten)
+
 - I voxelvyn återanvänds nu den synliga terrängen under panorering även på avståndet där hela Borgfors floddal syns. Välj **Ny värld → Borgfors** och öppna sedan **Vyer → Floddalen**. [Mätningar och provscener](PERFORMANCE.md)
 
 ## 0.3.5 · Texturer från kontinent till byggzoom

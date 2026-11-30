@@ -1,5 +1,13 @@
 # Bygg och spela i Borgfors
 
+## Prova strandassistenten
+
+1. Öppna **Ny värld → Borgfors** och välj **Agenter** i vänsterpanelen. Utvecklingsbygget kan också startas direkt i detta läge med `cargo run --release --locked -- --strandassistent`.
+2. Klicka på två motsatta hörn runt en strandremsa med både vatten och ledig mark. En markering får vara högst 64 × 64 terrängrutor. På en karta med namngivna atlasområden går det också att välja ett område från listan.
+3. Skriv till exempel *Placera en sjöbod nära vattnet* eller *Plantera en vassrugge vid stranden* och välj **Skapa förslag**. Assistenten använder lokal Ollama med modellen `qwen3.5:4b`. Om anslutningen saknas, starta Ollama och kontrollera modellen med `ollama list`.
+4. Den ljusgröna modellen visar placeringen. Välj **Visa förslaget** för närbild. **Godkänn placering** gör objektet redigerbart med de vanliga byggverktygen. **Avbryt** tar bort förslaget. Ett byte till ett annat verktyg avslutar också uppdraget.
+5. **Ctrl+Z** ångrar placeringen och **Ctrl+Y** gör om den. Använd **Spara som** för att behålla en egen kopia av Borgfors.
+
 ## Namnge världen, orter och områden
 
 - **Byt namn på en ort.** Öppna **Atlas** i sidopanelen eller tryck **6**. Välj orten i listan eller klicka på dess markör i kartan. Skriv namnet, välj **By** eller **Stad** och klicka på **Spara ändring**. En stad har en extra ring runt ortssymbolen. Via **Ny ort** kan du skapa en ny markör på torr mark.

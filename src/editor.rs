@@ -6,6 +6,7 @@ mod house_ui;
 mod import_ui;
 #[cfg(test)]
 mod pan_tests;
+mod shore_ui;
 mod terrain_ui;
 mod views_ui;
 #[cfg(all(test, windows))]
@@ -37,6 +38,7 @@ enum Tool {
     Build,
     Select,
     Atlas,
+    Shore,
 }
 impl Tool {
     fn label(self) -> &'static str {
@@ -49,6 +51,7 @@ impl Tool {
             Self::Build => "Bygg",
             Self::Select => "Markera objekt",
             Self::Atlas => "Atlas",
+            Self::Shore => "Agenter",
         }
     }
 }
@@ -88,6 +91,7 @@ pub struct Editor {
     show_regions: bool,
     export_names: bool,
     gazetteer: atlas_ui::Gazetteer,
+    shore: shore_ui::ShorePanel,
     line_start: Option<Spot>,
     build_drag: Option<BuildDrag>,
     new_seed: Option<u32>,
@@ -145,10 +149,12 @@ impl Editor {
         style.spacing.item_spacing = vec2(7., 8.);
         ctx.set_style(style);
         use crate::example::Scene;
-        let example = match initial.as_deref().and_then(|p| p.to_str()) {
+        let initial_name = initial.as_deref().and_then(|p| p.to_str());
+        let shore_demo = initial_name == Some("--strandassistent");
+        let example = match initial_name {
             Some("--byggexempel") => Some(Scene::Village),
             Some("--kusthamn") => Some(Scene::Harbor),
-            Some("--borgfors") => Some(Scene::Borgfors),
+            Some("--borgfors" | "--strandassistent") => Some(Scene::Borgfors),
             _ => None,
         };
         let import_dialog = initial
@@ -213,6 +219,7 @@ impl Editor {
             show_regions: true,
             export_names: false,
             gazetteer: Default::default(),
+            shore: Default::default(),
             line_start: None,
             build_drag: None,
             new_seed: None,
@@ -222,7 +229,9 @@ impl Editor {
             camera,
             fit,
             canvas: Rect::NOTHING,
-            tool: if example == Some(Scene::Village) {
+            tool: if shore_demo {
+                Tool::Shore
+            } else if example == Some(Scene::Village) {
                 Tool::Select
             } else {
                 Tool::Pan
@@ -429,6 +438,7 @@ impl Editor {
         self.atlas = Atlas::new(ctx, &world);
         self.detail = Default::default();
         self.world = world;
+        self.shore = Default::default();
         self.air.clear();
         self.gazetteer = Default::default();
         self.village_is_city = false;
@@ -453,6 +463,9 @@ impl Editor {
         self.finish();
         if self.tool != t {
             self.gazetteer = Default::default();
+            if self.tool == Tool::Shore {
+                self.shore = Default::default();
+            }
         }
         self.moving_house = false;
         self.house_drag = None;
@@ -736,12 +749,13 @@ impl Editor {
                 });
                 ui.add_space(4.);ui.separator();
                 ui.horizontal_wrapped(|ui|{
-                    if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select|Tool::Atlas),"Terräng").clicked(){self.change_tool(Tool::Pan);}
+                    if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select|Tool::Atlas|Tool::Shore),"Terräng").clicked(){self.change_tool(Tool::Pan);}
                     if ui.selectable_label(self.tool==Tool::Build,"Bygg").on_hover_text("Byggläge (B)").clicked(){self.change_tool(Tool::Build);}
                     if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera byggnader och objekt (V)").clicked(){self.change_tool(Tool::Select);}
                     if ui.selectable_label(self.tool==Tool::Atlas,"Atlas").on_hover_text("Namn på världen, orter och områden (6)").clicked(){self.change_tool(Tool::Atlas);}
+                    if ui.selectable_label(self.tool==Tool::Shore,"Agenter").on_hover_text("Föreslå en placering vid stranden").clicked(){self.change_tool(Tool::Shore);}
                 });
-                if self.tool==Tool::Atlas{self.atlas_panel(ui);}else if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
+                if self.tool==Tool::Shore{self.shore_panel(ui);}else if self.tool==Tool::Atlas{self.atlas_panel(ui);}else if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
                 for (tool,k) in [(Tool::Pan,"1"),(Tool::Sculpt,"2"),(Tool::Lake,"3"),(Tool::Village,"4"),(Tool::Biome,"5")] {
                     if tool_button(ui,tool,k,self.tool==tool) { self.change_tool(tool); }
                 }
@@ -756,7 +770,7 @@ impl Editor {
                         ui.small("Klicka på torr mark för att placera orten.");
                     }
                     Tool::Pan=>{ui.label(RichText::new("Dra för att panorera. Dubbelklicka för att utforska en plats i närbild.").color(MUTED));}
-                    Tool::Build|Tool::Select|Tool::Atlas=>{}
+                    Tool::Build|Tool::Select|Tool::Atlas|Tool::Shore=>{}
                 }
                 }
                 if self.tool != Tool::Atlas && !self.world.villages.is_empty() {
@@ -956,6 +970,13 @@ impl Editor {
                 let h = self.camera.display_height(hit, &self.world);
                 self.camera.pin(r, r.center(), hit, h);
                 self.camera.clamp(&self.world);
+            } else if self.tool == Tool::Shore && !space && !translating && response.clicked() {
+                self.shore_click(crate::terrain::pick_ground(
+                    self.camera,
+                    r,
+                    screen,
+                    &self.world,
+                ));
             } else if self.tool == Tool::Atlas && !space && !translating && response.clicked() {
                 self.atlas_click(r, screen);
             } else if !translating && self.tool == Tool::Village && response.clicked() {
@@ -1047,6 +1068,9 @@ impl Editor {
         }
         if self.tool == Tool::Select {
             self.house_overlay(&p, r, point);
+        }
+        if self.tool == Tool::Shore {
+            self.shore_overlay(&p, r, point);
         }
         if let Some(screen) = point {
             if self.tool == Tool::Build && !translating {
@@ -1443,7 +1467,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
             path(&[(-8., 0.), (0., -7.), (8., 0.)]);
             path(&[(-5., -1.), (-5., 6.), (5., 6.), (5., -1.)]);
         }
-        Tool::Build | Tool::Select | Tool::Atlas => {}
+        Tool::Build | Tool::Select | Tool::Atlas | Tool::Shore => {}
         Tool::Pan => {
             path(&[(-7., 0.), (7., 0.)]);
             path(&[(0., -7.), (0., 7.)]);

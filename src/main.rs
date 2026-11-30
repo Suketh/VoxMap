@@ -16,6 +16,7 @@ mod materials;
 mod presets;
 mod project;
 mod sculpt;
+mod shore;
 mod sunlight;
 mod surroundings;
 mod terrain;
