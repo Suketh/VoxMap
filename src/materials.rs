@@ -52,6 +52,7 @@ pub enum Surface {
     Thatch,
     BarrelStave,
     SeaIce,
+    Wicker,
 }
 impl Surface {
     pub fn for_material(m: Material) -> Self {
@@ -89,6 +90,7 @@ impl Surface {
             Material::Thatch => Self::Thatch,
             Material::BarrelStave => Self::BarrelStave,
             Material::SeaIce => Self::SeaIce,
+            Material::Wicker => Self::Wicker,
         }
     }
     pub fn for_terrain(kind: crate::import::Terrain) -> Self {
@@ -158,6 +160,7 @@ impl Surface {
             | Self::Needles
             | Self::Gravel
             | Self::Oak
+            | Self::Wicker
             | Self::Terracotta
             | Self::Slate => 0.5,
             Self::Water
@@ -193,6 +196,18 @@ impl Surface {
     }
 }
 
+const BIOME_SURFACES: [Surface; 9] = [
+    Surface::WetSand,
+    Surface::ShallowWater,
+    Surface::OpenWater,
+    Surface::JungleFloor,
+    Surface::NeedleFloor,
+    Surface::PalmFronds,
+    Surface::Snow,
+    Surface::Lava,
+    Surface::Furrows,
+];
+
 fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
     let source = image::load_from_memory(bytes)
         .expect("Materialatlas")
@@ -225,6 +240,13 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
             _ => 0.88,
         };
         fill_slot(atlas, skin, |x, y| {
+            // The source furrows run diagonally. Align them with the raised crop
+            // rows before mirrored tiling, so rows stay continuous in overview.
+            let (x, y) = if skin == Surface::Furrows {
+                ((x + y) / 2, (INNER - 1 + x - y) / 2)
+            } else {
+                (x, y)
+            };
             let px = tile.get_pixel(x as u32, y as u32).0;
             if skin == Surface::Lava {
                 return Color32::from_rgb(px[0], px[1], px[2]);
@@ -256,17 +278,7 @@ pub fn load(ctx: &egui::Context) -> TextureHandle {
     fill_sheet(
         &mut atlas,
         include_bytes!("../assets/biomytor.png"),
-        [
-            WetSand,
-            ShallowWater,
-            OpenWater,
-            JungleFloor,
-            NeedleFloor,
-            PalmFronds,
-            Snow,
-            Lava,
-            Furrows,
-        ],
+        BIOME_SURFACES,
     );
     fill_sheet(
         &mut atlas,
@@ -297,6 +309,22 @@ pub fn load(ctx: &egui::Context) -> TextureHandle {
         let weft = [4, 1, -3, -1][y % 4];
         Color32::from_gray((178 + warp + weft) as u8)
     });
+    fill_slot(&mut atlas, Surface::Wicker, |x, y| {
+        // Horizontal withies weave in front of alternating vertical stakes.
+        let u = x as f32 / (INNER - 1) as f32;
+        let v = y as f32 / (INNER - 1) as f32;
+        let course = v * 14.;
+        let stake = (u * std::f32::consts::TAU * 3.).cos();
+        let bend = if course.floor() as i32 % 2 == 0 {
+            stake
+        } else {
+            -stake
+        };
+        let round = (course.fract() * std::f32::consts::PI).sin();
+        let bark = (u * 58. + v * 16.).sin() * 3.;
+        let light = 154. + round * 33. + bend * 15. + bark;
+        Color32::from_gray(light as u8)
+    });
     ctx.load_texture(
         "Landskapsmaterial",
         atlas,
@@ -317,5 +345,38 @@ fn fill_slot(
                     y.saturating_sub(BORDER).min(INNER - 1),
                 );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_field_texture_runs_parallel_to_the_raised_crop_rows() {
+        let mut atlas = ColorImage::new([COLUMNS * TILE, ROWS * TILE], Color32::WHITE);
+        fill_sheet(
+            &mut atlas,
+            include_bytes!("../assets/biomytor.png"),
+            BIOME_SURFACES,
+        );
+        let slot = Surface::Furrows as usize;
+        let origin =
+            (slot / COLUMNS * TILE + BORDER) * atlas.size[0] + slot % COLUMNS * TILE + BORDER;
+        let light = |x, y| {
+            let p: Color32 = atlas.pixels[origin + y * atlas.size[0] + x];
+            i32::from(p.r()) + 2 * i32::from(p.g()) + i32::from(p.b())
+        };
+        let (mut across, mut along) = (0, 0);
+        for y in (8..INNER - 24).step_by(4) {
+            for x in (8..INNER - 24).step_by(4) {
+                let here = light(x, y);
+                across += (here - light(x + 16, y)).abs();
+                along += (here - light(x, y + 16)).abs();
+            }
+        }
+        // Crop geometry traces constant world X. The old diagonal tile had
+        // almost equal contrast on both axes and produced diamonds when mirrored.
+        assert!(across > along * 12 / 10);
     }
 }

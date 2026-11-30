@@ -17,6 +17,7 @@ mod presets;
 mod project;
 mod sculpt;
 mod sunlight;
+mod surroundings;
 mod terrain;
 #[cfg(test)]
 mod tests;

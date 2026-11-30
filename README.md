@@ -10,12 +10,14 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 
 ## Bygg en floddal i Borgfors
 
-Starta den lokala Windowsbyggnaden och välj **Ny värld → Borgfors**. Öppna **Vyer** och växla mellan **Floddalen**, **Bron och byn** och **Skogsbrynet**. Alla tre visar samma redigerbara plats på en kontinent med hav och två poler. Du kan också öppna [det sparade projektet](assets/Borgfors.voxmap).
+I utvecklingsversion **0.3.6-dev**, välj **Ny värld → Borgfors** och sedan **Vyer → Gårdsgatan**. Där står en korsvirkesgård med halmtak bredvid en smedja med öppet arbetsbås. De tre andra vyerna visar floddalen, bron och skogsbrynet på samma kontinent. Exempelfilen i den här grenen använder projektformat 11. [Öppna det redigerbara Borgfors](assets/Borgfors.voxmap)
+
+![Gårdsgatan i VoxMaps PNG-export med halmtak, smedja och marknadsstånd](assets/Borgfors-gardsgatan.png)
 
 ![VoxMaps egen PNG-export av Borgfors med tornborg, flod, valvbro och marknadsby](assets/Borgfors-floddalen.png)
 
 - **Forma mark** höjer, sänker, planar ut, jämnar till och terrasserar mark. **Måla biom** ändrar mark och vegetation lokalt, även på en importerad karta. **Sjö** kan dras som ett sammanhängande vattendrag.
-- Under **Bygg → Objektbibliotek** kan du söka efter namn eller kategori bland elva förlagor. Tornborgen och valvbron går att placera, flytta och vrida på egna kartor. **By / stad** kan sätta ut enbart ortnamnet på ett samhälle du har byggt själv.
+- Under **Bygg → Objektbibliotek** kan du söka bland femton förlagor. Välj exempelvis **Bysmedja**, vrid med **R** och se modellen i biblioteket före placering. **Flätgärde** ramar in en odling och **Vassrugge** går att sätta på land vid stranden. **By / stad** kan sätta ut enbart ortnamnet på ett samhälle du har byggt själv.
 - Med **Vyer → Exportera vy som PNG** får du ett utsnitt i världsvyns pixelstorlek. Här finns ytterligare två exporter från projektet. [Bron och byn](assets/Borgfors-byn.png) · [Skogsbrynet](assets/Borgfors-skogen.png)
 
 För att bygga scenen själv, följ [användarguiden](USER_GUIDE.md). För utveckling finns [arkitektur och projektformat](ARCHITECTURE.md), [riktlinjer för objekt och material](ASSET_GUIDELINES.md), [teknisk granskning och referensanalys](AUDIT.md), [prestandamätningar](PERFORMANCE.md), [utvecklingsplan](ROADMAP.md) och [ändringshistorik](CHANGELOG.md).

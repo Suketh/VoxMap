@@ -2,6 +2,44 @@ use super::*;
 use crate::building::{Dye, Material, Plan};
 use egui::{Event, PointerButton};
 
+pub(super) struct AssetPreview {
+    preset: crate::presets::Preset,
+    turn: i32,
+    rect: Rect,
+    mesh: Arc<egui::Mesh>,
+}
+
+impl AssetPreview {
+    fn show(cached: &mut Option<Self>, ui: &mut Ui, settings: &Settings, texture: egui::TextureId) {
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 108.), egui::Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        ui.painter()
+            .rect_filled(rect, 4., Color32::from_rgb(36, 49, 52));
+        if !cached.as_ref().is_some_and(|c| {
+            c.preset == settings.preset && c.turn == settings.turn && c.rect.size() == rect.size()
+        }) {
+            let mut mesh =
+                crate::terrain::preview::mesh(settings.preset, settings.turn, rect.shrink(7.));
+            mesh.texture_id = texture;
+            *cached = Some(Self {
+                preset: settings.preset,
+                turn: settings.turn,
+                rect,
+                mesh: Arc::new(mesh),
+            });
+        }
+        let preview = cached.as_mut().unwrap();
+        if preview.rect.min != rect.min {
+            Arc::make_mut(&mut preview.mesh).translate(rect.min - preview.rect.min);
+            preview.rect = rect;
+        }
+        ui.painter().add(egui::Shape::Mesh(preview.mesh.clone()));
+    }
+}
+
 impl Editor {
     pub(super) fn building_panel(&mut self, ui: &mut Ui) {
         let previous = self.build_settings.brush;
@@ -53,6 +91,7 @@ impl Editor {
                 (Material::Thatch, "Vasshalm"),
                 (Material::BarrelStave, "Laggek"),
                 (Material::SeaIce, "Havsis"),
+                (Material::Wicker, "Pilflätning"),
             ];
             egui::ComboBox::from_label("Material")
                 .selected_text(
@@ -101,13 +140,19 @@ impl Editor {
                         found = true;
                         ui.weak(category);
                         for &preset in matches {
-                            ui.selectable_value(&mut s.preset, preset, preset.label());
+                            if ui
+                                .selectable_value(&mut s.preset, preset, preset.label())
+                                .clicked()
+                            {
+                                ui.close_menu();
+                            }
                         }
                     }
                     if !found {
                         ui.weak("Inga förlagor matchar sökningen.");
                     }
                 });
+            AssetPreview::show(&mut self.asset_preview, ui, s, self.materials.id());
         }
         if matches!(
             s.brush,

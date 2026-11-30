@@ -17,6 +17,8 @@ En förlaga ska gå att hitta, förhandsvisa, placera, markera och flytta på an
 3. Prova markering, flytt, rotation och återställning av marken under objektet. Testa vid vatten och längs en väg. Öppna ett sparat projekt och kontrollera identitet och material.
 4. Lägg till versionsvillkor när äldre program saknar den nya representationen. Ta en referensbild med editorns PNG-export från en värld där förlagan kan väljas igen.
 
+Bibliotekets miniatyr använder förlagans byggkolumner, samma takprofil och samma materialatlas som voxelvyn. Granska en ny förlaga i alla fyra lägen. Vid ett takutsprång ska gaveln möta takets undersida, medan ett öppet arbetsbås behöver synligt mellanrum under taket. Kontrollera också riktade markmaterial i översikt. Åkerns jordtextur ska löpa längs de modellerade fårorna när den upprepas över flera rutor.
+
 ## Ursprung
 
 Tornborg och valvbro är egenskrivna procedurmodeller. Borgfors använder procedurterräng samt material och former som redan finns i programmet. Referenspaketets konceptbilder används för färg, komposition och läsbarhet. De tidigare egna texturarken beskrivs i README. Spara upphov, tillåtna användningsområden och licens för framtida externa tillgångar innan de förs in i biblioteket. Licensvillkor för publicering av Bellaria och äldre projektgrafik är fortfarande en öppen punkt i projektet. [Materialöversikt](README.md) · [Utvecklingsplan](ROADMAP.md)

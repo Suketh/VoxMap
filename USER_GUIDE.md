@@ -15,6 +15,10 @@
 3. Växla till **Skogsbrynet**. Under **Terräng → Måla biom** väljer du **Öppen mark** och en liten rund pensel. Dra en glänta genom skogen. Marken och trädkronorna ändras tillsammans. **Återställ grundbiom** återtar grundkartans biom där du målar. **Ctrl+Z** tar tillbaka senaste draget, även om platsen redan var handmålad.
 4. **Panorera** eller högerdra för att förflytta dig. Rulla över platsen du vill undersöka. **Tab** växlar projektion på samma plats. **Hela kartan** visar kontinenten, och **Vyer → Floddalen** tar dig till borgen igen.
 
+I **Vyer → Gårdsgatan** syns gårdens trappa och odlingslådor samt smedjans städ och öppna arbetsbås. För att prova dem på en egen karta väljer du **Bygg → Objektbibliotek** och söker efter **Korsvirkesgård** eller **Bysmedja**. **Rotera (R)** vrider både miniatyren och förlagan som placeras vid nästa klick. För ett fristående staket väljer du **Flätgärde**. Materialet **Pilflätning** finns även under **Byggblock → Material**.
+
+För en naturlig strand, dra en sjö genom ett gräs- eller skogsområde och zooma in. Fuktig jord, grus, småsten och växtlighet följer strandkanten. Placera en **Vassrugge** på den torra delen för att bestämma exakt var vassen ska stå. En rugge som placeras från biblioteket går att markera och flytta. Träd som uppstår vid biommålning redigeras med biompenseln.
+
 ## Bygg en egen dal från ett frö
 
 Följande recept utgår från scenens faktiska ankare och penselvärden. Positionsfältet visas längst ned när du pekar i kartan. Arbeta gärna uppifrån för att lägga ut terrängen och byt till voxelvy när du vill se höjd och proportioner.
@@ -26,7 +30,7 @@ Följande recept utgår från scenens faktiska ankare och penselvärden. Positio
 | Berg | Måla **Granit** vid **505, 375**. Välj **Höj**, styrka **13** och låg hårdhet. Lägg tre överlappande höjder kring **505, 374**, **502, 377** och **508, 373** med radie ungefär **6**, **4** och **4**. **Jämna till** rundar av en kant. **Terrassera** formar trappsteg. |
 | Floden | Välj **Sjö** med radie cirka **1,3**. Börja nära **512, 385,5** och dra ett sammanhängande slingrande stråk ungefär 21 rutor åt vardera hållet. Fortsätt från redan målat vatten för att behålla nivån. I provscenen ligger ytan på **12**. En enda vattennivå gäller per penseldrag. |
 | Bro och vägar | Under **Bygg → Väg**, välj bredd **5**, fäststeg **1/16** och lägg sträckor fram till stränderna. **Esc** avslutar vägdragningen. I **Objektbibliotek** söker du **Valvbro**. För provscenens riktning ligger första landfästet vid **512, 383,375** och det andra fyra rutor längre mot ökande Y. En grön förhandsvisning visar en giltig placering. |
-| Borg och by | Välj **Tornborg** och placera den kring **509, 380**. Söder om bron lägger du fem **Hus** längs väggrenarna. Växla mellan skiffer och tegel och vänd några trösklar mot vägen. Lägg till **Marknadsstånd**, **Sjöbod**, **Tunngrupp** och **Lastlådor**. Under **Terräng → By / stad** anger du ortnamnet och avmarkerar **Placera byhus** för att namnge din egen bebyggelse. |
+| Borg och by | Lägg en **Tornborg** kring **509, 380**. Sätt en **Korsvirkesgård** och en **Bysmedja** bredvid varandra söder om bron, ungefär vid **509, 388** och **511, 388**. Lägg fyra små hus, marknadsstånd, sjöbod, tunnor och lådor längs väggrenarna. Bygg ett flätgärde vid åkern och placera en vassrugge på vardera stranden. Under **Terräng → By / stad** anger du ortnamnet och avmarkerar **Placera byhus**. |
 
 Den som behöver exakt samma utgångsläge kan välja **Ny värld → Borgfors**. Då kör editorn det fullständiga receptet med samma terrängpenslar, vägverktyg och placeringskontroller. Kartan kan redigeras direkt. [Scenrecept i koden](src/example.rs)
 

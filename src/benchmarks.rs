@@ -31,6 +31,14 @@ fn camera_route_1080p() {
     measure("Kusthamn", &harbor, cam);
     let (village, cam) = Scene::Village.build();
     measure("Lindeby", &village, cam);
+    let (valley, cam) = Scene::Borgfors.build();
+    measure("Borgfors, floddalen", &valley, cam);
+    let street = valley
+        .bookmarks
+        .iter()
+        .find(|v| v.name == "Gårdsgatan")
+        .unwrap();
+    measure("Borgfors, gårdsgatan", &valley, street.camera);
     let map = World::new(crate::world::Base::bellaria());
     let mut overview = Camera {
         voxel: true,

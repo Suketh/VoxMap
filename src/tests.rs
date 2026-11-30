@@ -243,7 +243,7 @@ fn sculpt_modes_preserve_a_stroke_baseline_and_keep_water_out_of_land_brushes() 
 fn borgfors_uses_editable_assets_across_both_riverbanks() {
     use crate::{building, example::Scene, presets::Preset};
     let (mut world, cam) = Scene::Borgfors.build();
-    assert_eq!(world.bookmarks.len(), 3);
+    assert_eq!(world.bookmarks.len(), 4);
     let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Borgfors.voxmap");
     let (sample, camera) = project::load(&packaged, world.base.clone()).unwrap();
     assert_eq!(sample.edits, world.edits);
@@ -252,7 +252,14 @@ fn borgfors_uses_editable_assets_across_both_riverbanks() {
     assert_eq!(sample.villages, world.villages);
     assert_eq!(sample.bookmarks, world.bookmarks);
     assert_eq!(camera, cam);
-    for preset in [Preset::Keep, Preset::ArchBridge] {
+    for preset in [
+        Preset::Keep,
+        Preset::ArchBridge,
+        Preset::TimberHall,
+        Preset::Smithy,
+        Preset::WattleFence,
+        Preset::ReedBed,
+    ] {
         let obj = world
             .houses
             .values()
@@ -356,11 +363,8 @@ fn coastal_library_places_rotates_and_reopens_all_objects() {
     let dest = (512 * 16, 384 * 16);
     for (_, group) in crate::presets::Preset::GROUPS {
         for &preset in group {
-            if matches!(
-                preset,
-                crate::presets::Preset::Keep | crate::presets::Preset::ArchBridge
-            ) {
-                continue; // Both inland structures are exercised in the Borgfors scenario.
+            if preset.project_version() != 8 {
+                continue; // Kusthamn contains the original set of coastal objects.
             }
             let obj = world
                 .houses

@@ -1,5 +1,7 @@
 # Teknisk granskning av VoxMap
 
+I utvecklingsversion 0.3.6-dev har Borgfors jämförts med referenspaketets dal-, by- och skogsmotiv. Den tidigare rombformade åkertexturen har riktats längs grödornas geometri. Två nya husmodeller ger byn en halmtäckt korsgavel och ett öppet arbetsbås. En genomlysning under takutsprången som syntes i den första Windows-exporten fångas nu av ett regressionstest. Bergens skiktning och atmosfäriska djup är fortfarande en synlig skillnad mot landskapsreferensen. [Närbild](assets/Borgfors-gardsgatan.png) · [Floddalen](assets/Borgfors-floddalen.png)
+
 Utgångspunkten är Windowsversion 0.4.1-dev, commit `6574223`. Granskningen omfattar de spårade källfilerna, byggskriptet, tillgångarna, projektformatet, exempelkartorna och de tidigare användarinstruktionerna. De 32 befintliga testerna passerade i releaseprofil före ändringarna. Bedömningen gäller den lokala editorn och skiljer mellan fungerande arbetsmoment och produktområden som återstår.
 
 | System | Bedömning före terrängverkstaden | Belägg och viktigaste gap |

@@ -92,6 +92,8 @@ fn borgfors() -> (World, Camera) {
         &[(0, -10), (-5, -30), (-32, -40), (-49, -42)][..],
         &[(0, 54), (2, 75), (21, 91), (50, 91), (88, 102)][..],
         &[(2, 75), (-22, 82), (-58, 93), (-91, 89)][..],
+        &[(-46, 77), (-46, 89)][..],
+        &[(-17, 73), (-17, 81)][..],
     ] {
         for pair in line.windows(2) {
             let (ax, ay) = pair[0];
@@ -115,6 +117,12 @@ fn borgfors() -> (World, Camera) {
         (Preset::Cairn, -14, -33, 1),
         (Preset::Barrels, 29, 77, 0),
         (Preset::Crates, 15, 74, 1),
+        (Preset::TimberHall, -46, 66, 0),
+        (Preset::Smithy, -17, 66, 0),
+        (Preset::WattleFence, 46, 123, 0),
+        (Preset::WattleFence, 66, 123, 0),
+        (Preset::ReedBed, 145, 76, 0),
+        (Preset::ReedBed, 105, 9, 1),
     ] {
         place(
             Settings {
@@ -128,8 +136,7 @@ fn borgfors() -> (World, Camera) {
         );
     }
     for (dx, dy, turn, slate) in [
-        (-27, 68, 0, false),
-        (-55, 78, 0, true),
+        (-80, 75, 0, true),
         (-30, 100, 2, false),
         (22, 108, 2, true),
         (65, 108, 2, false),
@@ -158,9 +165,10 @@ fn borgfors() -> (World, Camera) {
         .expect("Byn vid bron");
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
     for (name, dx, dy, scale) in [
-        ("Floddalen", -1.1, -0.6, 38.),
+        ("Floddalen", -2.8, -4.4, 30.5),
         ("Bron och byn", 0.5, 4.2, 86.),
         ("Skogsbrynet", 7.5, 0.7, 100.),
+        ("Gårdsgatan", -2.3, 4.35, 165.),
     ] {
         let focus = pos2(x + dx, y + dy);
         let mut camera = Camera {

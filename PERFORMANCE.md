@@ -4,6 +4,22 @@ Mätningarna nedan gjordes lokalt på Windows 11 Home, bygge 26300, med Intel Co
 
 ## Ombyggnad vid panorering i 1 920 × 1 080
 
+### Utvecklingsversion 0.3.6-dev
+
+På datorn ovan gav den paketerade Borgfors-scenen följande resultat i CPU-provet. Varje rad omfattar 32 uppmätta ombyggnader av terrängens geometri efter uppvärmning.
+
+| Kamera, 1 920 × 1 080 | Median | P95 | Trianglar per vy i medeltal |
+| --- | ---: | ---: | ---: |
+| Borgfors, Floddalen | 28,88 ms | 29,73 ms | 181 053 |
+| Borgfors, Gårdsgatan | 33,64 ms | 34,50 ms | 158 368 |
+| Kusthamn | 26,00 ms | 28,39 ms | 186 625 |
+| Lindeby | 52,02 ms | 54,10 ms | 296 239 |
+| Bellaria, hela kontinenten | 2,80 ms | 3,44 ms | 52 322 |
+
+I det separata Windowsprovet vid 1 068 × 700, skala 30,5, gav panoreringen i Floddalen 59,5 uppdateringar/s i medeltal, median 16,69 ms och P95 18,02 ms. En isolerad jämförelse av skuggberäkningen längs samma sorts kamerarutt gav cirka 23 procent kortare tid för CPU-geometrin. Renderaren hämtar färre grannrutor och återanvänder strålstegen. Geometrins index, positioner, UV och färger var identiska i jämförelsen. VRAM och resultat på integrerad grafik har inte mätts för denna version.
+
+### Tidigare mätning i terrängverkstaden
+
 Provet flyttar kameran tio skärmpunkter per steg i en världsvy på 1 920 × 1 080. Efter tre uppvärmningssteg mäts 32 kompletta anrop till `terrain::mesh`. Tabellen anger CPU-tid samt genomsnittligt antal trianglar som skickas vidare per vy. Fönsterhantering, ljuspass, uppladdning och skärmens synkronisering ligger utanför det här provet.
 
 | Scen | Median före → efter | P95 före → efter | Trianglar före → efter |
@@ -29,7 +45,7 @@ En tät by i full HD överskrider fortfarande en bildbudget på 16,7 ms redan n�
 
 ## Kör om proven
 
-Kör i projektroten med Rust och Windows MSVC-verktyg installerade. Det grafiska provet kräver ett tillgängligt Windows-skrivbord och skriver tre rena vyer och en extra export med atlasnamn i `target/visual-check/`. Kör mätproven var för sig för att undvika konkurrens om processortid.
+Kör i projektroten med Rust och Windows MSVC-verktyg installerade. Det grafiska provet kräver ett tillgängligt Windows-skrivbord. Det bygger Borgfors, sparar och öppnar projektet och skriver fyra rena vyer samt en extra export med atlasnamn i `target/visual-check/`. Kör mätproven var för sig för att undvika konkurrens om processortid.
 
 ```powershell
 cargo +stable-x86_64-pc-windows-msvc test --release --locked camera_route_1080p -- --ignored --nocapture

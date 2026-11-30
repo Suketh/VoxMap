@@ -67,6 +67,7 @@ pub enum Material {
     BarrelStave,
     SeaIce,
     AmberGlass,
+    Wicker,
 }
 impl Material {
     pub fn coastal(self) -> bool {
@@ -128,6 +129,7 @@ impl Material {
             Self::Thatch => [187, 151, 88],
             Self::BarrelStave => [135, 94, 63],
             Self::SeaIce => [160, 210, 225],
+            Self::Wicker => [157, 114, 68],
         }
     }
 }

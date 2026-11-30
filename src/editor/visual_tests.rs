@@ -3,10 +3,11 @@ use eframe::{egui::ViewportCommand, glow, App};
 use std::{path::Path, time::Instant};
 use winit::platform::windows::EventLoopBuilderExtWindows;
 
-const SHOTS: [&str; 4] = [
+const SHOTS: [&str; 5] = [
     "Borgfors-floddalen.png",
     "Borgfors-byn.png",
     "Borgfors-skogen.png",
+    "Borgfors-gardsgatan.png",
     "Borgfors-atlas.png",
 ];
 
@@ -75,7 +76,9 @@ impl App for Probe {
                     .filter(|&(x, y)| baseline.get_pixel(x, y) != clean.get_pixel(x, y))
                     .count();
                 assert!(changed > 40, "the editor scale survived the clean export");
-                let named = image::open(self.dir.join(SHOTS[3])).unwrap().into_rgb8();
+                let named = image::open(self.dir.join(SHOTS[SHOTS.len() - 1]))
+                    .unwrap()
+                    .into_rgb8();
                 assert_eq!(named.dimensions(), clean.dimensions());
                 assert!(
                     clean
@@ -89,7 +92,7 @@ impl App for Probe {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
                 return;
             }
-            if self.capture_index == 3 {
+            if self.capture_index == SHOTS.len() - 1 {
                 use crate::atlas::{Region, RegionKind};
                 self.editor
                     .world
@@ -142,9 +145,11 @@ fn borgfors_native_exports() {
             println!("OpenGL: {}", unsafe {
                 gl.get_parameter_string(glow::RENDERER)
             });
-            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/Borgfors.voxmap");
+            let file = output.join("Borgfors.voxmap");
+            let (world, camera) = crate::example::Scene::Borgfors.build();
+            crate::project::save(&file, &world, camera).unwrap();
             let editor = crate::create_editor(cc, Some(file));
-            assert!(editor.sunlight.is_some() && editor.world.bookmarks.len() == 3);
+            assert!(editor.sunlight.is_some() && editor.world.bookmarks.len() == SHOTS.len() - 1);
             Ok(Box::new(Probe {
                 editor,
                 dir: output,
@@ -160,6 +165,11 @@ fn borgfors_native_exports() {
     .unwrap();
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/visual-check");
     std::fs::create_dir_all(&target).unwrap();
+    std::fs::copy(
+        dir.path().join("Borgfors.voxmap"),
+        target.join("Borgfors.voxmap"),
+    )
+    .unwrap();
     for name in SHOTS {
         let path = dir.path().join(name);
         let rgb = image::open(&path).unwrap().into_rgb8();

@@ -1,5 +1,6 @@
 use crate::{
     import::Terrain::{self, *},
+    materials::Surface,
     world::{Cell, World, OCEAN},
 };
 use image::RgbaImage;
@@ -114,30 +115,82 @@ fn ease(x: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 
-pub fn pebble(x: f32, y: f32, step: f32) -> Option<crate::building::Column> {
+// The same signed shoreline that shapes the water clips the vegetation on land.
+// Clumps stay attached to world coordinates when the brush reshapes a bank.
+pub fn bank_detail(
+    bank: &Bank,
+    painted: Option<Terrain>,
+    x: f32,
+    y: f32,
+    step: f32,
+) -> Option<crate::building::Column> {
     use crate::building::{noise, Column, Material, FOLLOW};
-    if step > 0.5 {
+    if step > 0.5 || !(-0.18..0.85).contains(&bank.distance) {
         return None;
     }
-    let seed = noise(x.floor() as i32, y.floor() as i32);
-    if !seed.is_multiple_of(6) {
+    if painted.is_some_and(|p| !matches!(p, Plain | Tree | Forest | Taiga | Jungle | Beach)) {
         return None;
     }
-    let dx = (x.fract() - 0.3 - (seed % 41) as f32 / 100.) / 0.29;
-    let dy = (y.fract() - 0.34 - ((seed >> 8) % 37) as f32 / 100.) / 0.20;
-    let r = dx * dx + dy * dy;
-    if r >= 1. {
+    if painted.is_none() && matches!(bank.terrain, Crops | Fire | Lava) {
         return None;
     }
-    let h = 1 + ((1. - r).sqrt() * (3. + (seed % 5) as f32)) as u8;
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let seed = noise(ix, iy);
+    // Each patch spans a few cells along a bank, with gaps between individual tufts.
+    let patch = noise((ix + iy.div_euclid(3)).div_euclid(4), iy.div_euclid(3));
+    let stone = seed.is_multiple_of(5);
+    let fertile = matches!(
+        painted.unwrap_or(bank.terrain),
+        Plain | Tree | Forest | Taiga | Jungle | Soil
+    );
+    if !stone && (!fertile || bank.distance <= 0. || (patch % 5) < 2 || seed % 4 == 1) {
+        return None;
+    }
+    let dx = x.fract() - (0.34 + (seed & 15) as f32 * 0.021);
+    let dy = y.fract() - (0.34 + ((seed >> 8) & 15) as f32 * 0.021);
+    let (u, v) = if seed & 64 == 0 { (dx, dy) } else { (dy, dx) };
+    let (top, side, cap) = if stone {
+        let slab = 1. - (u / 0.27).powi(2) - (v / 0.18).powi(2);
+        let chip = 1. - ((u - 0.20) / 0.11).powi(2) - ((v + 0.13) / 0.085).powi(2);
+        let shape = slab.max(chip * 0.43);
+        if shape <= 0. {
+            return None;
+        }
+        let exposed = ((bank.distance + 0.18) * 4.2).clamp(0., 1.);
+        let h = 1 + (shape.sqrt() * exposed * (4. + (seed % 6) as f32)) as u8;
+        let cap = if bank.distance > 0.08 && fertile {
+            Material::MossRock
+        } else {
+            Material::Stone
+        };
+        (h, Material::Stone, cap)
+    } else {
+        // Separate narrow blades are legible up close. Broader fans survive at
+        // intermediate mesh pitches without a second distribution of plants.
+        let blade = |x: f32, y: f32| (1. - x.abs() / 0.072 - y.abs() / 0.22).max(0.);
+        let middle = blade(u, v);
+        let left = blade(u + 0.12 + v * 0.30, v - 0.04) * 0.72;
+        let right = blade(u - 0.14 - v * 0.38, v + 0.06) * 0.81;
+        let tuft = middle.max(left).max(right);
+        if tuft <= 0. {
+            return None;
+        }
+        let h = 2 + (tuft * (11. + ((seed >> 5) % 8) as f32)) as u8;
+        let tip = if middle > 0.70 && (seed >> 4).is_multiple_of(3) {
+            Material::Thatch
+        } else {
+            Material::Juniper
+        };
+        (h, Material::Juniper, tip)
+    };
     Some(Column {
         owner: 0,
         floor: FOLLOW,
         bottom: 0,
-        eave: h,
-        top: h,
-        side: Material::Stone,
-        cap: Material::Granite,
+        eave: top.saturating_sub(2),
+        top,
+        side,
+        cap,
     })
 }
 
@@ -146,6 +199,31 @@ pub struct Bank {
     pub rgb: [u8; 3],
     pub terrain: Terrain,
     pub distance: f32,
+    pub sediment: Option<Surface>,
+}
+
+// Fine silt and gravel accumulate in pockets of a grass or woodland bank.
+// Interpolate world-space noise so the margin winds across the voxel grid.
+fn sediment(x: f32, y: f32, distance: f32, rgb: [u8; 3]) -> Option<(Surface, [u8; 3])> {
+    let (u, v) = (x * 0.43 + y * 0.17, y * 0.43 - x * 0.17);
+    let (ix, iy) = (u.floor() as i32, v.floor() as i32);
+    let (a, b) = (ease(u - u.floor()), ease(v - v.floor()));
+    let grain = |i, j| (crate::building::noise(i, j) & 255) as f32 / 255.;
+    let row = |j| grain(ix, j) * (1. - a) + grain(ix + 1, j) * a;
+    let patch = row(iy) * (1. - b) + row(iy + 1) * b;
+    let cover = ease(((patch - 0.31) * 0.61 - distance) / 0.16);
+    if cover <= 0.1 {
+        return None;
+    }
+    let (skin, color) = if patch > 0.55 {
+        (
+            Surface::Gravel,
+            blend([110, 119, 103], [139, 140, 114], ease(distance * 3.)),
+        )
+    } else {
+        (Surface::Soil, [119, 109, 86])
+    };
+    Some((skin, blend(rgb, color, 0.68 * cover)))
 }
 
 // A hand-painted channel has one water level per stroke. Resolve its banks between cell centres.
@@ -173,11 +251,15 @@ pub fn painted_bank(w: &World, x: f32, y: f32) -> Option<Bank> {
     let mut water_z = 0.;
     let mut bank_rgb = [0.; 3];
     let mut water_rgb = [0.; 3];
-    for (c, t) in cells.into_iter().zip(weights) {
+    let mut dominant = (i, -1.);
+    for ((c, t), n) in cells.into_iter().zip(weights).zip(indices) {
         let (z, rgb) = if c.lake {
             (&mut water_z, &mut water_rgb)
         } else {
             dry += t;
+            if t > dominant.1 {
+                dominant = (n, t);
+            }
             (&mut bank_z, &mut bank_rgb)
         };
         *z += f32::from(c.height) * t;
@@ -191,6 +273,7 @@ pub fn painted_bank(w: &World, x: f32, y: f32) -> Option<Bank> {
             rgb: water_rgb.map(|ch| (ch / (1. - dry)).round() as u8),
             terrain: Lake,
             distance: -1.,
+            sediment: None,
         });
     }
     if dry >= 0.999 {
@@ -216,11 +299,29 @@ pub fn painted_bank(w: &World, x: f32, y: f32) -> Option<Bank> {
             Lake,
         )
     };
+    let deposit = if distance > 0. && distance < 0.40 {
+        let cell = level.cells[dominant.0];
+        let kind = cell
+            .biome
+            .or_else(|| w.base.imported.as_ref().map(|m| m.terrain[dominant.0]));
+        let [r, g, b] = cell.rgb.map(i16::from);
+        let grassy = kind.map_or(g > b + 12 && g + 12 > r, |k| {
+            matches!(k, Plain | Tree | Forest | Taiga | Jungle)
+        });
+        if grassy {
+            sediment(x, y, distance, rgb)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     Some(Bank {
         height,
-        rgb,
+        rgb: deposit.map_or(rgb, |d| d.1),
         terrain,
         distance,
+        sediment: deposit.map(|d| d.0),
     })
 }
 
@@ -282,6 +383,7 @@ pub fn sandy_shore(world: &World, x: f32, y: f32) -> Option<Bank> {
         rgb,
         terrain,
         distance,
+        sediment: None,
     })
 }
 
@@ -468,6 +570,106 @@ impl Banks {
             rgb,
             terrain: if d <= 0. { water } else { dry },
             distance: d,
+            sediment: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::building::Material;
+
+    #[test]
+    fn a_painted_river_deposits_sediment_only_on_vegetated_banks() {
+        use crate::{
+            import::{interpret, Source, Swatch},
+            sculpt::{Brush, Operation},
+            world::Stroke,
+        };
+        use std::sync::Arc;
+        let source = Arc::new(Source {
+            name: "Åbrink".into(),
+            original_size: [48, 20],
+            image: image::RgbaImage::from_pixel(48, 20, image::Rgba([80, 125, 68, 255])),
+        });
+        for terrain in [Forest, Granite, Desert, Crops] {
+            let mut world = World::new(interpret(
+                source.clone(),
+                vec![Swatch {
+                    rgb: [80, 125, 68],
+                    terrain,
+                }],
+            ));
+            let brush = Brush {
+                radius: 1.28,
+                ..Brush::default()
+            };
+            let mut stroke = Stroke::default();
+            for x in 3..45 {
+                world.dab(&mut stroke, [x as f32 + 0.5, 10.5], brush, Operation::Lake);
+            }
+            let water = world.cell(24, 10).height as f32;
+            let (mut gravel, mut silt, mut gaps) = (0, 0, 0);
+            for x in 32..352 {
+                for y in 62..108 {
+                    let Some(b) =
+                        painted_bank(&world, (x as f32 + 0.5) / 8., (y as f32 + 0.5) / 8.)
+                    else {
+                        continue;
+                    };
+                    if b.distance <= 0. {
+                        assert!((b.height - water).abs() < 0.001 && b.sediment.is_none());
+                    } else if b.distance < 0.4 {
+                        match b.sediment {
+                            Some(Surface::Gravel) => gravel += 1,
+                            Some(Surface::Soil) => silt += 1,
+                            None => gaps += 1,
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+            }
+            assert!(gaps > 0);
+            assert_eq!(
+                (gravel > 0, silt > 0),
+                (terrain == Forest, terrain == Forest)
+            );
+        }
+    }
+
+    #[test]
+    fn shore_plants_grow_in_patches_on_dry_ground_and_respect_paint() {
+        let bank = |distance, terrain| Bank {
+            distance,
+            terrain,
+            rgb: [0; 3],
+            height: 1.,
+            sediment: None,
+        };
+        let dry = bank(0.24, Soil);
+        let wet = bank(-0.12, Lake);
+        let deep = bank(-0.40, Lake);
+        let mut tufts = 0;
+        let mut rocks = 0;
+        for i in 0..16 * 12 {
+            for j in 0..16 {
+                let (x, y) = ((i as f32 + 0.5) / 16., 7. + (j as f32 + 0.5) / 16.);
+                assert!(bank_detail(&dry, Some(Crops), x, y, 0.0625).is_none());
+                assert!(bank_detail(&deep, None, x, y, 0.0625).is_none());
+                assert!(bank_detail(&dry, None, x, y, 1.).is_none());
+                let here = bank_detail(&dry, Some(Forest), x, y, 0.0625);
+                assert_eq!(here, bank_detail(&dry, Some(Forest), x, y, 0.25));
+                if let Some(c) = here {
+                    assert!(c.valid());
+                    tufts += usize::from(c.side == Material::Juniper);
+                }
+                if let Some(c) = bank_detail(&wet, None, x, y, 0.0625) {
+                    assert!(c.valid() && c.side == Material::Stone && c.top <= 4);
+                    rocks += 1;
+                }
+            }
+        }
+        assert!(tufts > 10 && rocks > 10);
     }
 }

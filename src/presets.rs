@@ -1,6 +1,12 @@
 use crate::building::{noise, offset, Column, Material, Plan, Spot};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod tests;
+mod village;
+
+type Section = (u8, u8, u8, Material, Material);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Preset {
     Beacon,
@@ -14,18 +20,45 @@ pub enum Preset {
     Pier,
     Keep,
     ArchBridge,
+    TimberHall,
+    Smithy,
+    WattleFence,
+    ReedBed,
 }
 
 impl Preset {
     pub fn is_building(self) -> bool {
-        matches!(self, Self::Beacon | Self::Boathouse | Self::Keep)
+        matches!(
+            self,
+            Self::Beacon | Self::Boathouse | Self::Keep | Self::TimberHall | Self::Smithy
+        )
+    }
+    pub fn project_version(self) -> u32 {
+        match self {
+            Self::TimberHall | Self::Smithy | Self::WattleFence | Self::ReedBed => 11,
+            Self::Keep | Self::ArchBridge => 9,
+            _ => 8,
+        }
     }
     pub fn spans_water(self) -> bool {
         matches!(self, Self::Pier | Self::ArchBridge)
     }
-    pub const GROUPS: [(&'static str, &'static [Self]); 4] = [
-        ("Byggnader", &[Self::Beacon, Self::Boathouse, Self::Keep]),
-        ("Träd och buskar", &[Self::SilverBirch, Self::WindJuniper]),
+    pub const GROUPS: [(&'static str, &'static [Self]); 5] = [
+        (
+            "Byggnader",
+            &[
+                Self::TimberHall,
+                Self::Smithy,
+                Self::Beacon,
+                Self::Boathouse,
+                Self::Keep,
+            ],
+        ),
+        (
+            "Träd och buskar, strandväxter",
+            &[Self::SilverBirch, Self::WindJuniper, Self::ReedBed],
+        ),
+        ("By- och gårdsdetaljer", &[Self::WattleFence]),
         ("Sten", &[Self::Boulder, Self::Cairn]),
         (
             "Hamn och broar",
@@ -46,6 +79,10 @@ impl Preset {
             Self::Pier => "Träbrygga",
             Self::Keep => "Tornborg",
             Self::ArchBridge => "Valvbro",
+            Self::TimberHall => "Korsvirkesgård",
+            Self::Smithy => "Bysmedja",
+            Self::WattleFence => "Flätgärde",
+            Self::ReedBed => "Vassrugge",
         }
     }
     pub fn extent(self) -> Spot {
@@ -61,10 +98,19 @@ impl Preset {
             Self::Pier => (4, 17),
             Self::Keep => (17, 13),
             Self::ArchBridge => (5, 64),
+            Self::TimberHall => (16, 11),
+            Self::Smithy => (12, 8),
+            Self::WattleFence => (8, 1),
+            Self::ReedBed => (6, 5),
         }
     }
     pub fn stamp(self, plan: &mut Plan, at: Spot, turn: i32, floor: u16) {
         let (w, _) = self.extent();
+        let floor = if self == Self::ReedBed {
+            crate::building::FOLLOW
+        } else {
+            floor
+        };
         for y in self.depth_range() {
             for x in -w..=w {
                 if let Some((bottom, eave, top, side, cap)) = self.section(x, y) {
@@ -92,12 +138,15 @@ impl Preset {
             -depth..=depth
         }
     }
-    fn section(self, x: i32, y: i32) -> Option<(u8, u8, u8, Material, Material)> {
+    fn section(self, x: i32, y: i32) -> Option<Section> {
         use Material::*;
         let grain = (noise(x, y) % 4) as u8;
         let (a, b) = (x.abs(), y.abs());
         let radius = (x as f32).hypot(y as f32);
         let cell = match self {
+            Self::TimberHall => return village::timber_hall(x, y),
+            Self::Smithy => return village::smithy(x, y),
+            Self::WattleFence | Self::ReedBed => return crate::surroundings::section(self, x, y),
             Self::Keep => {
                 let (tx, ty) = ((a - 13) as f32, (b - 9) as f32);
                 let tower = tx.hypot(ty);

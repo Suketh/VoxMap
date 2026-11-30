@@ -1,5 +1,12 @@
 # Ändringshistorik
 
+## 0.3.6-dev · Gårdsgatan och skogsbrynet
+
+- Korsvirkesgård, bysmedja, flätgärde och vassrugge kan placeras från biblioteket. Alla femton förlagor har en roterbar miniatyr. Pilflätning kan också väljas för enskilda byggblock.
+- Åkern behåller fårornas riktning i översikt. Målade och importerade skogar får olika trädkronor och sammanhängande gläntor. Stranddetaljer följer vattenlinjen och kontaktskuggor förankrar hus och växtlighet i marken.
+- Gavelväggar fortsätter upp bakom takutsprång. Borgfors har fyra sparade vyer, däribland en närbild av gården och smedjan. [Gårdsgatan i editorns PNG-export](assets/Borgfors-gardsgatan.png)
+- Projektformat 11 används när de nya förlagorna eller pilflätningen sparas. Läsningen omfattar version 1–11. När äldre projekt öppnas visas skog, stränder och ljus med den nya renderingen.
+
 ## 0.3.5 · Atlas och geografiska namn
 
 - Namnge världen och redigera byar och städer från en sökbar atlas. En ort kan byta namn och typ med sina koordinater och hus bevarade.
