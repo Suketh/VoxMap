@@ -4,7 +4,7 @@ Målet är att en spelledare ska kunna börja med en egen karta, bygga en spelpl
 
 ## Prioriterade etapper efter 0.3.5
 
-I 0.3.6-dev kan byggaren bedöma en förlaga i biblioteket, vrida den, placera den och återöppna samma konstruktion i sitt projekt. Gårdsgatan och Skogsbrynet täcker nu olika hussilhuetter, strandens materialövergång och skuggorna vid marken. Nästa visuella prov är större sammanhängande bergsformer och atmosfäriskt djup mellan dalgångar. [Gårdsgatan](assets/Borgfors-gardsgatan.png) · [Skogsbrynet](assets/Borgfors-skogen.png)
+I 0.3.6-dev kan byggaren bedöma en förlaga i biblioteket, vrida den, placera den och återöppna samma konstruktion i sitt projekt. Gårdsgatan och Skogsbrynet visar olika hussilhuetter, strandens materialövergång och skuggorna vid marken. Floddalen visar tre bergsryggar, ett skogspass och avståndsdis. [Floddalen](assets/Borgfors-floddalen.png) · [Gårdsgatan](assets/Borgfors-gardsgatan.png) · [Skogsbrynet](assets/Borgfors-skogen.png)
 
 | Ordning och fas | Leverans | Godkännandeprov |
 | --- | --- | --- |

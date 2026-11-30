@@ -1,3 +1,6 @@
+mod air;
+pub use air::Air;
+use air::{AirView, HeightTile};
 use eframe::{
     egui, egui_glow,
     glow::{self, HasContext},
@@ -7,20 +10,84 @@ use std::sync::{Arc, Mutex};
 /// The pass only sees the world canvas. Labels, tools and selection outlines are painted afterwards.
 pub struct Sunlight {
     program: glow::Program,
+    uniforms: Uniforms,
     vao: glow::VertexArray,
     scene: glow::Texture,
+    relief: glow::Texture,
+    uploaded: Option<Arc<HeightTile>>,
     size: [i32; 2],
+}
+
+struct Uniforms {
+    sunlight: Option<glow::UniformLocation>,
+    heights: Option<glow::UniformLocation>,
+    grid: Option<glow::UniformLocation>,
+    tile: Option<glow::UniformLocation>,
+    camera: Option<glow::UniformLocation>,
+    axes: Option<glow::UniformLocation>,
+    air: Option<glow::UniformLocation>,
 }
 
 const VERTEX: &str = "
 out vec2 uv;
+out float airLight;
+out float reliefShadow;
+uniform bool sunlight;
+uniform ivec2 grid;
+uniform sampler2D heights;
+uniform vec4 tile; // xy = lower corner in world cells, z = inverse extent, w = highest elevation
+uniform vec4 camera; // xy = centre on the sea plane, zw = viewport span in world cells
+uniform vec4 axes; // cos, sin, tilt, relief
+uniform vec3 air; // near plane, haze strength and relief strength
+
+float elevation(vec2 base, float z) {
+    vec2 world = base + axes.yx * (z * axes.w / axes.z);
+    return textureLod(heights,(world-tile.xy)*tile.z,0.0).r * 127.5;
+}
 void main() {
-    uv = vec2((gl_VertexID == 1) ? 2.0 : 0.0, (gl_VertexID == 2) ? 2.0 : 0.0);
+    airLight = 0.0;
+    reliefShadow = 0.0;
+    if (grid.x == 0) {
+        uv = vec2((gl_VertexID == 1) ? 2.0 : 0.0, (gl_VertexID == 2) ? 2.0 : 0.0);
+    } else {
+        uv = vec2(gl_VertexID / 2, gl_InstanceID + (gl_VertexID % 2)) / vec2(grid);
+        float across = (uv.x - 0.5) * camera.z;
+        float down = (0.5 - uv.y) * camera.w;
+        vec2 base = camera.xy + vec2(axes.x,-axes.y)*across + axes.yx*(down/axes.z);
+        // March from the camera side to the first intersection. A near ridge
+        // can occupy the same screen row as a distant, lower valley.
+        float upper = tile.w, lower = 0.0;
+        for (int i=1; i<=20; i++) {
+            lower = tile.w * (1.0-float(i)/20.0);
+            if (lower <= elevation(base,lower)) break;
+            upper = lower;
+        }
+        for (int i=0; i<4; i++) {
+            float mid = 0.5*(upper+lower);
+            if (mid > elevation(base,mid)) upper=mid; else lower=mid;
+        }
+        float depth = (down + lower*axes.w)/axes.z;
+        airLight = air.y * 0.64 * smoothstep(1.8,29.0,air.x-depth);
+        if (sunlight) {
+            vec2 hit = base + axes.yx * (lower*axes.w/axes.z);
+            for (int i=1; i<=8; i++) {
+                float dist = 0.5*float(i*i);
+                vec2 upSun = hit + vec2(-dist,dist*0.55);
+                float ridge = textureLod(heights,(upSun-tile.xy)*tile.z,0.0).g*127.5;
+                float obstruction = ridge - (lower + dist*2.9);
+                reliefShadow = max(reliefShadow, smoothstep(0.4,2.7+0.13*dist,obstruction));
+            }
+            reliefShadow *= air.z;
+        }
+    }
     gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }";
 const FRAGMENT: &str = "
 uniform sampler2D scene;
 in vec2 uv;
+in float airLight;
+in float reliefShadow;
+uniform bool sunlight;
 out vec4 color;
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 glowAt(vec2 p) {
@@ -29,13 +96,19 @@ vec3 glowAt(vec2 p) {
 }
 void main() {
     vec3 c = texture(scene, uv).rgb;
+    vec3 sky = vec3(0.70, 0.80, 0.85);
+    if (!sunlight) {
+        color = vec4(mix(c, sky, airLight), 1.0);
+        return;
+    }
     float l = luminance(c);
     float sun = smoothstep(0.18, 0.87, l);
     vec3 tint = mix(vec3(0.91, 0.96, 1.06), vec3(1.12, 1.053, 0.94), sun);
     vec3 lit = (mix(vec3(l), c, 1.075) - 0.42) * 1.055 + 0.42;
     vec2 d = vec2(3.0) / vec2(textureSize(scene, 0));
     vec3 glow = (glowAt(uv+d) + glowAt(uv-d) + glowAt(uv+vec2(d.x,-d.y)) + glowAt(uv+vec2(-d.x,d.y))) * 0.025;
-    color = vec4(clamp(lit*tint + glow*(1.0-c), 0.0, 1.0), 1.0);
+    vec3 skylight = mix(vec3(1.0),vec3(0.76,0.83,0.91),reliefShadow);
+    color = vec4(mix(clamp(lit*tint*skylight + glow*(1.0-c), 0.0, 1.0), sky, airLight), 1.0);
 }";
 
 impl Sunlight {
@@ -87,26 +160,63 @@ impl Sunlight {
                 gl.delete_vertex_array(vao);
                 gl.delete_program(program);
             })?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(scene));
-            for (key, value) in [
-                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
-                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-            ] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
+            let relief = gl.create_texture().inspect_err(|_| {
+                gl.delete_texture(scene);
+                gl.delete_vertex_array(vao);
+                gl.delete_program(program);
+            })?;
+            for tex in [scene, relief] {
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                for (key, value) in [
+                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                ] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
+                }
             }
+            // Keep the sampler complete even when the first view has no haze.
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RG8 as i32,
+                1,
+                1,
+                0,
+                glow::RG,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
             gl.bind_texture(glow::TEXTURE_2D, None);
             Ok(Arc::new(Mutex::new(Self {
                 program,
+                uniforms: Uniforms {
+                    sunlight: gl.get_uniform_location(program, "sunlight"),
+                    heights: gl.get_uniform_location(program, "heights"),
+                    grid: gl.get_uniform_location(program, "grid"),
+                    tile: gl.get_uniform_location(program, "tile"),
+                    camera: gl.get_uniform_location(program, "camera"),
+                    axes: gl.get_uniform_location(program, "axes"),
+                    air: gl.get_uniform_location(program, "air"),
+                },
                 vao,
                 scene,
+                relief,
+                uploaded: None,
                 size: [0, 0],
             })))
         }
     }
 
-    pub fn paint(pass: &Arc<Mutex<Self>>, painter: &egui::Painter, rect: egui::Rect) {
+    pub fn paint(
+        pass: &Arc<Mutex<Self>>,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        sunlight: bool,
+        haze: bool,
+        air: Option<AirView>,
+    ) {
         let pass = Arc::clone(pass);
         painter.add(egui::PaintCallback {
             rect,
@@ -149,7 +259,67 @@ impl Sunlight {
                     gl.use_program(Some(pass.program));
                     gl.bind_vertex_array(Some(pass.vao));
                     gl.disable(glow::BLEND);
-                    gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                    gl.uniform_1_i32(pass.uniforms.sunlight.as_ref(), i32::from(sunlight));
+                    gl.uniform_1_i32(pass.uniforms.heights.as_ref(), 1);
+                    gl.active_texture(glow::TEXTURE1);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(pass.relief));
+                    if let Some(view) = &air {
+                        let tile = &view.tile;
+                        if !pass
+                            .uploaded
+                            .as_ref()
+                            .is_some_and(|prev| Arc::ptr_eq(prev, tile))
+                        {
+                            gl.tex_image_2d(
+                                glow::TEXTURE_2D,
+                                0,
+                                glow::RG8 as i32,
+                                air::SIDE as i32,
+                                air::SIDE as i32,
+                                0,
+                                glow::RG,
+                                glow::UNSIGNED_BYTE,
+                                glow::PixelUnpackData::Slice(Some(&tile.pixels)),
+                            );
+                            pass.uploaded = Some(tile.clone());
+                        }
+                        let grid_x = (v.width_px / 14).clamp(16, 160);
+                        let grid_y = (v.height_px / 14).clamp(12, 100);
+                        gl.uniform_2_i32(pass.uniforms.grid.as_ref(), grid_x, grid_y);
+                        gl.uniform_4_f32(
+                            pass.uniforms.tile.as_ref(),
+                            tile.origin[0] as f32,
+                            tile.origin[1] as f32,
+                            1. / (tile.step as f32 * air::SIDE as f32),
+                            tile.ceiling,
+                        );
+                        gl.uniform_4_f32(
+                            pass.uniforms.camera.as_ref(),
+                            view.camera.center[0],
+                            view.camera.center[1],
+                            view.span[0],
+                            view.span[1],
+                        );
+                        gl.uniform_4_f32(
+                            pass.uniforms.axes.as_ref(),
+                            crate::view::CS,
+                            crate::view::SN,
+                            crate::view::TILT,
+                            view.camera.relief(),
+                        );
+                        gl.uniform_3_f32(
+                            pass.uniforms.air.as_ref(),
+                            view.near_plane,
+                            if haze { view.strength } else { 0. },
+                            view.strength,
+                        );
+                        gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 2 * (grid_x + 1), grid_y);
+                    } else {
+                        gl.uniform_2_i32(pass.uniforms.grid.as_ref(), 0, 0);
+                        gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                    }
+                    gl.bind_texture(glow::TEXTURE_2D, None);
+                    gl.active_texture(glow::TEXTURE0);
                 }
                 // egui_glow restores its viewport, program, blend state and VAO after each callback.
             })),
@@ -158,6 +328,7 @@ impl Sunlight {
     pub fn destroy(&self, gl: &glow::Context) {
         unsafe {
             gl.delete_texture(self.scene);
+            gl.delete_texture(self.relief);
             gl.delete_vertex_array(self.vao);
             gl.delete_program(self.program);
         }

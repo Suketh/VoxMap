@@ -1,5 +1,7 @@
+mod alpine;
 #[cfg(test)]
 mod gable_tests;
+pub mod pan;
 pub mod preview;
 
 use crate::{
@@ -31,6 +33,7 @@ fn pitch(level: usize) -> f32 {
 #[derive(Clone, Copy, Default)]
 struct Sample {
     ice: bool,
+    natural_outcrop: bool,
     kind: Option<crate::import::Terrain>,
     sediment: Option<Surface>,
     land: bool,
@@ -92,7 +95,8 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
             .imported
             .as_ref()
             .is_some_and(|m| m.source.image.get_pixel(px as u32, py as u32).0[3] >= 80);
-    let object = w.build.get(level, (x, y)).or_else(|| {
+    let built = w.build.get(level, (x, y));
+    let object = built.or_else(|| {
         if let Some(b) = &bank {
             if let Some(detail) = crate::landscape::bank_detail(b, c.biome, px, py, step) {
                 return Some(detail);
@@ -128,6 +132,13 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
     });
     let over_water = !c.land() && object.is_some();
     Sample {
+        natural_outcrop: built.is_none()
+            && object.is_some_and(|c| {
+                matches!(
+                    c.cap,
+                    Material::Granite | Material::Basalt | Material::Sandstone
+                )
+            }),
         sediment: bank.as_ref().and_then(|b| b.sediment),
         ice: w.base.polar
             && paint.is_none()
@@ -974,6 +985,15 @@ fn bounds(cam: Camera, r: Rect, z0: f32, z1: f32) -> Rect {
     b
 }
 pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
+    render(rect, cam, w, &mut pan::Samples::default(), None)
+}
+fn render(
+    rect: Rect,
+    cam: Camera,
+    w: &World,
+    grid: &mut pan::Samples,
+    mut columns: Option<&mut pan::Columns>,
+) -> Mesh {
     let level = world_lod(cam, w);
     let step = pitch(level);
     let b = bounds(cam, rect, 0., CEILING);
@@ -1089,11 +1109,9 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
         1
     };
     let stride = (x1 - x0 + reach_x + 1) as usize;
-    let mut samples = Vec::with_capacity(stride * (y1 - y0 + reach_y + 1) as usize);
-    for y in y0 - 1..y1 + reach_y {
-        for x in x0 - reach_x..x1 + 1 {
-            samples.push(sample(w, level, x, y));
-        }
+    let samples = grid.fetch(w, level, x0 - reach_x..x1 + 1, y0 - 1..y1 + reach_y);
+    if let Some(columns) = columns.as_deref_mut() {
+        columns.begin(x0..x1, y0..y1, cast, canopy);
     }
     // The stride, ray rise and penumbra stay constant for the whole mesh.
     let cast_taps = CAST_SLOPES.map(|slope| {
@@ -1144,6 +1162,12 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
             if o.y - ceiling * rise > rect.bottom() {
                 continue;
             }
+            let cached = columns.as_deref_mut().map(|c| c.block(x, y));
+            if cached.as_ref().is_some_and(|b| b.reuse(x, y, o, &mut mesh)) {
+                continue;
+            }
+            let first_vertex = mesh.vertices.len();
+            let first_index = mesh.indices.len();
             let neighbors = [
                 samples[idx + 1],
                 samples[idx + stride],
@@ -1218,8 +1242,19 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
             let sun =
                 ((0.75 + 0.6 * dx - 0.33 * dy) / (1. + dx * dx + dy * dy).sqrt()).clamp(-0.28, 1.);
             let shade = (0.75 + sun * 0.39) * shadow(s.z);
-            let rgb = s.rgb;
-            let ground_skin = s.ground_skin(detailed);
+            let skin = s.ground_skin(detailed);
+            let rock = alpine::exposed(s, skin, prism.world, dx, dy);
+            let (ground_skin, rgb, side_skin, side_rgb, face_contrast) =
+                rock.as_ref()
+                    .map_or((skin, s.rgb, skin, s.rgb, 1.), |rock| {
+                        (
+                            rock.top,
+                            rock.top_rgb,
+                            rock.face,
+                            rock.face_rgb,
+                            1. - 0.78 * rock.exposure,
+                        )
+                    });
             prism.lit_top(
                 [s.z; 4],
                 Finish::new(ground_skin, rgb, shade),
@@ -1228,7 +1263,11 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
             );
             // Riverbed silt follows the bank's slope. Keep individual voxel
             // risers softer here while retaining pronounced faces on bare rock.
-            let ledge_contrast = if s.sediment.is_some() { 0.38 } else { 1. };
+            let ledge_contrast = if s.sediment.is_some() {
+                0.38
+            } else {
+                face_contrast
+            };
             for (edge, n) in neighbors[..2].iter().enumerate() {
                 let ledge = ((s.z - n.z) * rise / 5.).clamp(0., 1.) * ledge_contrast;
                 let side = if edge == 0 { 0.68 } else { 0.95 };
@@ -1236,11 +1275,31 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                     edge,
                     n.z,
                     s.z,
-                    Finish::new(ground_skin, rgb, shade + (side - shade) * ledge),
+                    Finish::new(side_skin, side_rgb, shade + (side - shade) * ledge),
                     None,
                 );
             }
-            if let Some(c) = s.object {
+            if let Some((c, outcrop)) = s.object.zip(rock.filter(|_| s.natural_outcrop)) {
+                // Loose stones weather with their parent cliff. Authored blocks keep the
+                // material selected by the builder, even on the same summit.
+                let top = c.heights(s.z)[2];
+                let light = shadow(top);
+                for (edge, &n) in neighbors[..2].iter().enumerate() {
+                    let gain = if edge == 0 { 0.78 } else { 0.96 };
+                    prism.exposed(
+                        edge,
+                        n,
+                        s.z,
+                        top,
+                        Finish::new(outcrop.face, outcrop.face_rgb, gain * light),
+                    );
+                }
+                prism.top(
+                    [top; 4],
+                    Finish::new(outcrop.top, outcrop.top_rgb, shade),
+                    false,
+                );
+            } else if let Some(c) = s.object {
                 let profile = pitched(c, level).then(|| {
                     roof_profile(c, x, y, |i, j| {
                         let index =
@@ -1254,6 +1313,9 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                 if seed.is_multiple_of(37) {
                     prism.tuft(s.z, rgb, shade, seed);
                 }
+            }
+            if let Some(block) = cached {
+                block.store(x, y, o, &mesh, first_vertex, first_index);
             }
         }
     }

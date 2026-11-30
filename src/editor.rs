@@ -4,6 +4,8 @@ mod atlas_ui;
 mod build_ui;
 mod house_ui;
 mod import_ui;
+#[cfg(test)]
+mod pan_tests;
 mod terrain_ui;
 mod views_ui;
 #[cfg(all(test, windows))]
@@ -54,6 +56,7 @@ struct Gesture {
     stroke: BrushStroke,
     last: Option<Pos2>,
     screen: Option<Pos2>,
+    ridge_plane: Option<f32>,
 }
 struct Entry {
     before: u64,
@@ -64,6 +67,8 @@ struct Entry {
 pub struct Editor {
     pub sunlight: Option<Arc<std::sync::Mutex<crate::sunlight::Sunlight>>>,
     sun_enabled: bool,
+    atmosphere_enabled: bool,
+    air: crate::sunlight::Air,
     bookmark_name: String,
     export_path: Option<PathBuf>,
     capture_started: Option<std::time::Instant>,
@@ -112,7 +117,14 @@ pub struct Editor {
     status: String,
     hovered: Option<Pos2>,
     close_ok: bool,
-    mesh: Option<(Rect, Camera, u64, Arc<egui::Mesh>)>,
+    mesh: Option<CachedMesh>,
+}
+struct CachedMesh {
+    rect: Rect,
+    camera: Camera,
+    generation: u64,
+    geometry: Arc<egui::Mesh>,
+    pan: Option<crate::terrain::pan::PanCache>,
 }
 #[derive(Default)]
 struct BuildDrag {
@@ -176,6 +188,8 @@ impl Editor {
             import_dialog,
             sunlight: None,
             sun_enabled: true,
+            atmosphere_enabled: true,
+            air: Default::default(),
             bookmark_name: String::new(),
             export_path: None,
             capture_started: None,
@@ -260,6 +274,9 @@ impl Editor {
                     }
                     Some(crate::sculpt::Operation::Biome(None)) => {
                         "Grundbiomen återställdes.".into()
+                    }
+                    Some(crate::sculpt::Operation::Shape(crate::sculpt::Mode::Ridge)) => {
+                        "Bergsryggen formades.".into()
                     }
                     _ => "Terrängens höjd ändrades.".into(),
                 };
@@ -412,6 +429,7 @@ impl Editor {
         self.atlas = Atlas::new(ctx, &world);
         self.detail = Default::default();
         self.world = world;
+        self.air.clear();
         self.gazetteer = Default::default();
         self.village_is_city = false;
         self.show_original = false;
@@ -763,16 +781,31 @@ impl Editor {
             return;
         }
         let prev = g.last.unwrap_or(point);
-        let steps = (prev.distance(point) / (self.land_brush.radius * 0.4).max(0.5))
-            .ceil()
-            .max(1.) as usize;
-        for n in 1..=steps {
-            let c = prev.lerp(point, n as f32 / steps as f32);
+        if matches!(
+            operation,
+            crate::sculpt::Operation::Shape(crate::sculpt::Mode::Ridge)
+        ) {
             self.world
-                .dab(&mut g.stroke, [c.x, c.y], self.land_brush, operation);
+                .ridge_segment(&mut g.stroke, prev, point, self.land_brush);
+        } else {
+            let steps = (prev.distance(point) / (self.land_brush.radius * 0.4).max(0.5))
+                .ceil()
+                .max(1.) as usize;
+            for n in 1..=steps {
+                let c = prev.lerp(point, n as f32 / steps as f32);
+                self.world
+                    .dab(&mut g.stroke, [c.x, c.y], self.land_brush, operation);
+            }
         }
         g.last = Some(point);
         g.screen = Some(screen);
+    }
+    fn terrain_brush_point(&self, rect: Rect, screen: Pos2) -> Pos2 {
+        if let Some(z) = self.gesture.as_ref().and_then(|g| g.ridge_plane) {
+            self.camera.plane(rect, screen, z)
+        } else {
+            crate::terrain::pick_ground(self.camera, rect, screen, &self.world)
+        }
     }
     fn brush_events(&mut self, rect: Rect, events: &[egui::Event], exposed: impl Fn(Pos2) -> bool) {
         use egui::{Event, PointerButton};
@@ -798,14 +831,27 @@ impl Editor {
                     stroke: BrushStroke::default(),
                     last: None,
                     screen: None,
+                    ridge_plane: None,
                 });
             }
             if self.gesture.is_some() && on_ground {
-                let point = crate::terrain::pick_ground(self.camera, rect, pos, &self.world);
+                let point = self.terrain_brush_point(rect, pos);
+                if self.camera.voxel
+                    && self.tool == Tool::Sculpt
+                    && self.sculpt_mode == crate::sculpt::Mode::Ridge
+                {
+                    // Keep the crest under a steady hand while the rock rises beneath it.
+                    self.gesture
+                        .as_mut()
+                        .unwrap()
+                        .ridge_plane
+                        .get_or_insert_with(|| self.world.surface(point.x, point.y).0);
+                }
                 self.paint_to(point, pos);
             } else if let Some(g) = self.gesture.as_mut() {
                 g.last = None;
                 g.screen = None;
+                g.ridge_plane = None;
             }
             if end {
                 self.finish();
@@ -814,6 +860,7 @@ impl Editor {
     }
     fn sync(&mut self) {
         if let Some(a) = self.world.flush() {
+            self.air.clear();
             self.atlas.update(&self.world, a);
             self.detail.update(&self.world, a);
             self.mesh = None;
@@ -853,6 +900,11 @@ impl Editor {
                 .on_hover_text(
                     "Varmare högdagrar, svalare skuggor och mjukt ljus runt ljusa ytor.",
                 );
+                ui.add_enabled(
+                    self.sunlight.is_some(),
+                    egui::Checkbox::new(&mut self.atmosphere_enabled, "Dis i fjärran"),
+                )
+                .on_hover_text("Ljusare berg och dalar på avstånd. Diset avtar när du zoomar in för att bygga.");
                 ui.label(
                     RichText::new("Rulla för zoom  ·  Högerdra för panorering")
                         .color(MUTED)
@@ -1004,7 +1056,7 @@ impl Editor {
                 && (self.camera.voxel || !self.show_original)
                 && !translating
             {
-                let hit = crate::terrain::pick_ground(self.camera, r, screen, &self.world);
+                let hit = self.terrain_brush_point(r, screen);
                 let z = self.world.surface(hit.x, hit.y).0;
                 let tint = match self.tool {
                     Tool::Biome => ACCENT,
@@ -1012,7 +1064,9 @@ impl Editor {
                     _ => GOLD,
                 };
                 let radius = self.land_brush.radius;
-                let corners = self.land_brush.square;
+                let ridge =
+                    self.tool == Tool::Sculpt && self.sculpt_mode == crate::sculpt::Mode::Ridge;
+                let corners = self.land_brush.square && !ridge;
                 let count = if corners { 4 } else { 48 };
                 let ring = (0..count)
                     .map(|i| {
@@ -1032,6 +1086,19 @@ impl Editor {
                     Stroke::new(3_f32, Color32::from_black_alpha(150)),
                 ));
                 p.add(egui::Shape::closed_line(ring, Stroke::new(1.3_f32, tint)));
+                if ridge && self.camera.voxel && self.gesture.is_none() {
+                    if let Some((point, peak)) = self.world.ridge_tip(hit, self.land_brush) {
+                        let tip = self.camera.project(r, point.x, point.y, peak);
+                        let base = self.camera.project(
+                            r,
+                            point.x,
+                            point.y,
+                            self.world.surface(point.x, point.y).0,
+                        );
+                        p.line_segment([base, tip], Stroke::new(1.3_f32, GOLD));
+                        p.circle_filled(tip, 3., GOLD);
+                    }
+                }
                 p.circle_filled(screen, 1.6, tint);
             }
             ctx.set_cursor_icon(if translating {
@@ -1121,35 +1188,56 @@ impl Editor {
                 }
             }
         }
-        let fresh = self.mesh.as_ref().is_some_and(|(rect, c, generation, _)| {
-            *rect == r
-                && c.voxel == self.camera.voxel
-                && c.center == self.camera.center
-                && c.scale == self.camera.scale
-                && *generation == self.world.build.generation
-        });
+        let generation = self.world.build.generation;
+        let fresh = self
+            .mesh
+            .as_ref()
+            .is_some_and(|m| m.rect == r && m.camera == self.camera && m.generation == generation);
         if !fresh {
             self.emitters = crate::ambient::visible(r, self.camera, &self.world);
-            let mut geometry = if self.camera.voxel {
+            let mut pan = if self.camera.voxel && crate::terrain::lod(self.camera) == 0 {
+                let previous = self.mesh.take().filter(|m| m.generation == generation);
+                Some(previous.and_then(|m| m.pan).unwrap_or_default())
+            } else {
+                None
+            };
+            let mut geometry = if let Some(cache) = &mut pan {
+                cache.mesh(r, self.camera, &self.world)
+            } else if self.camera.voxel {
                 view::voxel_mesh(r, self.camera, &self.world)
             } else {
                 crate::terrain::map_mesh(r, self.camera, &self.world)
             };
             geometry.texture_id = self.materials.id();
-            self.mesh = Some((
-                r,
-                self.camera,
-                self.world.build.generation,
-                Arc::new(geometry),
-            ));
+            self.mesh = Some(CachedMesh {
+                rect: r,
+                camera: self.camera,
+                generation,
+                geometry: Arc::new(geometry),
+                pan,
+            });
         }
         if self.camera.voxel || !self.show_original {
-            p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
+            p.add(egui::Shape::Mesh(
+                self.mesh.as_ref().unwrap().geometry.clone(),
+            ));
         }
         crate::ambient::paint(p, &self.emitters, ctx.input(|i| i.time));
-        if self.camera.voxel && self.sun_enabled {
+        if self.camera.voxel {
             if let Some(pass) = &self.sunlight {
-                crate::sunlight::Sunlight::paint(pass, p, r);
+                let air = (self.atmosphere_enabled || self.sun_enabled)
+                    .then(|| self.air.view(&self.world, r, self.camera))
+                    .flatten();
+                if self.sun_enabled || air.is_some() {
+                    crate::sunlight::Sunlight::paint(
+                        pass,
+                        p,
+                        r,
+                        self.sun_enabled,
+                        self.atmosphere_enabled,
+                        air,
+                    );
+                }
             }
         }
     }

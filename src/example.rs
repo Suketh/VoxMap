@@ -58,12 +58,49 @@ fn borgfors() -> (World, Camera) {
         (-3.2, -3.8, 3.2, 0.75, Terrain::Plain),
         (1., 5.3, 6.1, 0.78, Terrain::Plain),
         (4.7, 6.5, 2.6, 0.8, Terrain::Crops),
-        (-7., -9., 4.8, 0.3, Terrain::Granite),
     ] {
         dab(dx, dy, r, edge, Operation::Biome(Some(kind)));
     }
-    for (dx, dy, r) in [(-7., -10., 6.), (-10., -7., 4.), (-4., -11., 3.8)] {
-        dab(dx, dy, r, 0., Operation::Shape(Mode::Raise));
+    // Three brush strokes leave a pass behind the keep. The wider, higher
+    // range behind it and the nearer buttresses remain independently editable.
+    for (radius, strength, hardness, route) in [
+        (
+            5.9,
+            44,
+            0.37,
+            &[
+                (-8., -14.),
+                (-5.5, -16.),
+                (-2.5, -15.),
+                (0., -14.),
+                (3., -16.),
+                (7., -17.),
+                (12.5, -15.),
+            ][..],
+        ),
+        (
+            5.9,
+            35,
+            0.36,
+            &[(-16., -5.5), (-11.5, -8.), (-9., -6.5), (-6.5, -9.)][..],
+        ),
+        (4.8, 25, 0.31, &[(12., -4.5), (14., -7.), (17., -10.)][..]),
+    ] {
+        let brush = LandBrush {
+            radius,
+            strength,
+            hardness,
+            ..Default::default()
+        };
+        let mut ridge = Stroke::default();
+        for pair in route.windows(2) {
+            world.ridge_segment(
+                &mut ridge,
+                pos2(x + pair[0].0, y + pair[0].1),
+                pos2(x + pair[1].0, y + pair[1].1),
+                brush,
+            );
+        }
     }
     let mut river = Stroke::default();
     let water = LandBrush {
@@ -164,11 +201,11 @@ fn borgfors() -> (World, Camera) {
         .add_village(building::village_name(&world, at(14, 87), "Borgfors"))
         .expect("Byn vid bron");
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.));
-    for (name, dx, dy, scale) in [
-        ("Floddalen", -2.8, -4.4, 30.5),
-        ("Bron och byn", 0.5, 4.2, 86.),
-        ("Skogsbrynet", 7.5, 0.7, 100.),
-        ("Gårdsgatan", -2.3, 4.35, 165.),
+    for (name, dx, dy, scale, frame_y) in [
+        ("Floddalen", -2.6, -10.7, 22.5, 0.435),
+        ("Bron och byn", 0.5, 4.2, 86., 0.5),
+        ("Skogsbrynet", 7.5, 0.7, 100., 0.5),
+        ("Gårdsgatan", -2.3, 4.35, 165., 0.5),
     ] {
         let focus = pos2(x + dx, y + dy);
         let mut camera = Camera {
@@ -178,7 +215,7 @@ fn borgfors() -> (World, Camera) {
         };
         camera.pin(
             rect,
-            rect.center(),
+            pos2(rect.center().x, rect.top() + frame_y * rect.height()),
             focus,
             world.surface(focus.x, focus.y).0 + 0.6,
         );

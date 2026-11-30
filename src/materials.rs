@@ -176,6 +176,7 @@ impl Surface {
         match self {
             Self::Plain => 255.,
             Self::Lime => 226.,
+            Self::Snow => 230.,
             Self::Water => 206.,
             _ => 178.,
         }

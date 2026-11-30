@@ -5,9 +5,9 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 
-const CS: f32 = 0.9063078;
-const SN: f32 = 0.4226183;
-const TILT: f32 = 0.68;
+pub(crate) const CS: f32 = 0.9063078;
+pub(crate) const SN: f32 = 0.4226183;
+pub(crate) const TILT: f32 = 0.68;
 pub const SEA: Color32 = Color32::from_rgb(OCEAN[0], OCEAN[1], OCEAN[2]);
 
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]

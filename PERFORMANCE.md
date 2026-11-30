@@ -2,9 +2,26 @@
 
 Mätningarna nedan gjordes lokalt på Windows 11 Home, bygge 26300, med Intel Core Ultra 9 285K, 63,4 GiB systemminne rapporterat av Windows och GeForce RTX 4090. OpenGL rapporterade NVIDIA GeForce RTX 4090/PCIe/SSE2. Rustprogrammet byggdes i releaseprofil med den låsta beroendefilen och MSVC för x86-64.
 
-## Ombyggnad vid panorering i 1 920 × 1 080
+## Byggzoom i Windowseditorn, 0.3.6-dev
 
-### Utvecklingsversion 0.3.6-dev
+Samma sparade Borgfors från `b56c46c` öppnades före och efter ändringen. Lindeby genererades med samma scenrecept. Provet flyttar kameran i den vanliga OpenGL-editorn med en världsyta på 1 920 × 860 pixlar och mäter 36 intervall per kamerarörelse efter uppvärmning. Gårdsgatan börjar i skala 165 och Lindeby i 98. Varje zoomrutt går in och ut under förflyttning.
+
+| Rörelse | Uppdateringar/s före → efter | Median före → efter | P95 före → efter |
+| --- | ---: | ---: | ---: |
+| Gårdsgatan, panorering framåt | 28,8 → 60,0 | 34,81 → 16,66 ms | 36,86 → 16,94 ms |
+| Gårdsgatan, zoom | 34,1 → 59,3 | 28,54 → 16,72 ms | 33,81 → 19,50 ms |
+| Lindeby, panorering framåt | 19,3 → 55,3 | 51,51 → 16,82 ms | 53,50 → 20,43 ms |
+| Lindeby, zoom | 22,6 → 33,0 | 44,24 → 30,58 ms | 50,96 → 36,00 ms |
+
+Geometrin för synliga byggceller kan återanvändas mellan panoreringens steg. Kamerans skala avgör när ytorna behöver ritas om från terrängproverna. Ett separat prov längs samma rutter gav en maximal arbetsmängd i Windowsprocessen på 198,9 MiB före och 228,8 MiB efter ändringen. Prestandan på integrerad grafik och ändringen av VRAM-förbrukning är ännu omätta.
+
+I den nya, bredare **Floddalen** med tre bergsryggar, solljus och dis gav 32 uppdateringsintervall i Windowseditorn **36,3 uppdateringar/s**, median **27,54 ms** och P95 **28,62 ms** vid 1 068 × 700 pixlar och skala 22,5. Bergsöversikten använder en grövre detaljnivå än byggzoomen.
+
+I det separata CPU-provet vid 1 920 × 1 080 kostade en första vy av den nya Gårdsgatan 34,02 ms. Efter uppvärmning tog panoreringen 5,63 ms i median, jämfört med 33,84 ms för full ombyggnad av samma 163 964 trianglar. Motsvarande tider i Lindeby var 52,60 ms vid första vyn, därefter 13,06 respektive 51,83 ms för 296 239 trianglar. Ljuspass, uppladdning och fönsterhantering ingår i Windowsprovet ovan.
+
+## Tidigare mätningar vid panorering
+
+### Gårdsgatan före bergsuppdateringen
 
 På datorn ovan gav den paketerade Borgfors-scenen följande resultat i CPU-provet. Varje rad omfattar 32 uppmätta ombyggnader av terrängens geometri efter uppvärmning.
 
@@ -30,7 +47,7 @@ Provet flyttar kameran tio skärmpunkter per steg i en världsvy på 1 920 × 1 
 
 Baslinjen är commit `6574223` med samma mätkod. Den lägre triangelsumman i byggvyerna erhålls genom att avgränsa geometri nedanför fönstret även när tak och trädkronor kan skjuta upp över marken. Takprofilen använder redan inlästa grannceller. Bellarias översikt har oförändrat triangelantal. Tid varierar mellan körningar, särskilt P95. I en tidigare körning under utvecklingen fick Kusthamn och Lindeby 43,80 respektive 94,50 ms i P95.
 
-## Borgfors i Windowsfönstret
+## Äldre mätning i Borgfors Windowsfönster
 
 Ett separat prov öppnar [det sparade projektet](assets/Borgfors.voxmap) i den vanliga OpenGL-editorn med solljuset på. Det flyttar kameran genom Floddalen, återgår till den sparade kameran och exporterar alla tre vyer. Testet läser PNG-filerna och jämför också området för skalstocken med en vanlig redigeringsbild.
 
@@ -41,15 +58,16 @@ Ett separat prov öppnar [det sparade projektet](assets/Borgfors.voxmap) i den v
 | Minnesprov i den startade editorn efter export av Bron och byn | Arbetsmängd 195,4 MiB, maximal observerad arbetsmängd 212,4 MiB och privat allokering 218,7 MiB enligt Windowsprocessen. |
 | GPU-minne vid samma stickprov | 49,2 MiB dedikerat GPU-minne rapporterat för processen av Windows prestandaräknare. Delat GPU-minne och maskinens totala grafikminne ingår inte. |
 
-En tät by i full HD överskrider fortfarande en bildbudget på 16,7 ms redan när geometrin byggs. Visade bildrutor vid skärmens fysiska uppdatering och prestanda på integrerad grafik har ännu inte mätts. Tidsåtgången per förändrad chunk kan mätas när editorn kan lagra och uppdatera geometrin områdesvis.
+I den äldre versionen överskred en tät by i full HD en bildbudget på 16,7 ms redan när geometrin byggdes.
 
 ## Kör om proven
 
-Kör i projektroten med Rust och Windows MSVC-verktyg installerade. Det grafiska provet kräver ett tillgängligt Windows-skrivbord. Det bygger Borgfors, sparar och öppnar projektet och skriver fyra rena vyer samt en extra export med atlasnamn i `target/visual-check/`. Kör mätproven var för sig för att undvika konkurrens om processortid.
+Kör i projektroten med Rust och Windows MSVC-verktyg installerade. De grafiska proven kräver ett tillgängligt Windows-skrivbord. Exportprovet bygger Borgfors, sparar och öppnar projektet och jämför samma vy med solljus och dis på och av i `target/visual-check/`. För jämförelser mellan versioner kan `VOXMAP_BENCH_BORGFORS` sättas till samma sparade projekt med bokmärket Gårdsgatan. Kör mätproven var för sig för att undvika konkurrens om processortid.
 
 ```powershell
 cargo +stable-x86_64-pc-windows-msvc test --release --locked camera_route_1080p -- --ignored --nocapture
 cargo +stable-x86_64-pc-windows-msvc test --release --locked borgfors_native_exports -- --ignored --nocapture
+cargo +stable-x86_64-pc-windows-msvc test --release --locked build_zoom_native_routes -- --ignored --nocapture
 ```
 
 Ritanropen räknades separat med apitrace 14.0 för Windows x64. Kör `apitrace trace --api gl -o Borgfors.trace` följt av testsökvägen som Cargo visar och argumenten `borgfors_native_exports --ignored`. I `apitrace dump --grep="glDraw|SwapBuffers" Borgfors.trace` räknas ritkommandona mellan varje par av `wglSwapBuffers`. Använd körningen utan spårning för tidmätning. [apitrace 14.0](https://github.com/apitrace/apitrace/releases/tag/14.0)

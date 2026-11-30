@@ -1,7 +1,9 @@
 # Ändringshistorik
 
-## 0.3.6-dev · Gårdsgatan och skogsbrynet
+## 0.3.6-dev · Floddalen, Gårdsgatan och skogsbrynet
 
+- **Forma mark → Bergsrygg** bygger sammanhängande kammar. Tre redigerbara ryggar i Borgfors visar hur snöhyllor, klippband, terrängskuggor och valbart dis ger djup i samma voxelvy. [Floddalen](assets/Borgfors-floddalen.png)
+- Byggzoomen återanvänder geometri under panorering och terrängprover under zoomning. I Windowsprovet ökade uppdateringstakten vid panorering på Gårdsgatan från 29 till 60 per sekund. [Provscener och mätvillkor](PERFORMANCE.md)
 - Korsvirkesgård, bysmedja, flätgärde och vassrugge kan placeras från biblioteket. Alla femton förlagor har en roterbar miniatyr. Pilflätning kan också väljas för enskilda byggblock.
 - Åkern behåller fårornas riktning i översikt. Målade och importerade skogar får olika trädkronor och sammanhängande gläntor. Stranddetaljer följer vattenlinjen och kontaktskuggor förankrar hus och växtlighet i marken.
 - Gavelväggar fortsätter upp bakom takutsprång. Borgfors har fyra sparade vyer, däribland en närbild av gården och smedjan. [Gårdsgatan i editorns PNG-export](assets/Borgfors-gardsgatan.png)

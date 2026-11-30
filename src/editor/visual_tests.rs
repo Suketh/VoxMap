@@ -3,12 +3,57 @@ use eframe::{egui::ViewportCommand, glow, App};
 use std::{path::Path, time::Instant};
 use winit::platform::windows::EventLoopBuilderExtWindows;
 
-const SHOTS: [&str; 5] = [
-    "Borgfors-floddalen.png",
-    "Borgfors-byn.png",
-    "Borgfors-skogen.png",
-    "Borgfors-gardsgatan.png",
-    "Borgfors-atlas.png",
+#[path = "native_pan.rs"]
+mod native_pan;
+
+const VALLEY: &str = "Borgfors-floddalen.png";
+const CLEAR: &str = "Borgfors-utan-dis.png";
+const BASE: &str = "Borgfors-grundljus.png";
+const HAZE: &str = "Borgfors-dis-grundljus.png";
+const NAMED: &str = "Borgfors-atlas.png";
+const RESTORED: &str = "Borgfors-aterstalld.png";
+const STREET: &str = "Borgfors-gardsgatan.png";
+const STREET_CLEAR: &str = "Borgfors-gardsgatan-utan-dis.png";
+
+#[derive(Clone, Copy)]
+struct Shot {
+    file: &'static str,
+    view: &'static str,
+    sun: bool,
+    haze: bool,
+}
+impl Shot {
+    const fn view(file: &'static str, view: &'static str) -> Self {
+        Self {
+            file,
+            view,
+            sun: true,
+            haze: true,
+        }
+    }
+    const fn valley(file: &'static str, sun: bool, haze: bool) -> Self {
+        Self {
+            file,
+            view: "Floddalen",
+            sun,
+            haze,
+        }
+    }
+}
+const SHOTS: [Shot; 10] = [
+    Shot::view(VALLEY, "Floddalen"),
+    Shot::view("Borgfors-byn.png", "Bron och byn"),
+    Shot::view("Borgfors-skogen.png", "Skogsbrynet"),
+    Shot::view(STREET, "Gårdsgatan"),
+    Shot {
+        haze: false,
+        ..Shot::view(STREET_CLEAR, "Gårdsgatan")
+    },
+    Shot::valley(CLEAR, true, false),
+    Shot::valley(BASE, false, false),
+    Shot::valley(HAZE, false, true),
+    Shot::valley(NAMED, true, true),
+    Shot::valley(RESTORED, true, true),
 ];
 
 struct Probe {
@@ -21,7 +66,40 @@ struct Probe {
     capture_index: usize,
     started: Instant,
 }
-
+impl Probe {
+    fn capture(&mut self, shot: Shot) {
+        use crate::atlas::{Region, RegionKind};
+        if shot.file == NAMED {
+            self.editor
+                .world
+                .edit_region(
+                    None,
+                    Region {
+                        name: "Västerlid".into(),
+                        kind: RegionKind::Landscape,
+                        border: vec![[503, 373], [514, 374], [514, 381], [507, 382]],
+                    },
+                )
+                .unwrap();
+            self.editor
+                .world
+                .edit_settlement(0, "Älvhamn", true)
+                .unwrap();
+        }
+        self.editor.camera = self
+            .editor
+            .world
+            .bookmarks
+            .iter()
+            .find(|b| b.name == shot.view)
+            .unwrap()
+            .camera;
+        self.editor.sun_enabled = shot.sun;
+        self.editor.atmosphere_enabled = shot.haze;
+        self.editor.export_names = shot.file == NAMED;
+        self.editor.export_path = Some(self.dir.join(shot.file));
+    }
+}
 impl App for Probe {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if self.capture_index == SHOTS.len() || self.started.elapsed().as_secs() > 60 {
@@ -55,66 +133,24 @@ impl App for Probe {
                 })
             });
             if let Some(screen) = shot {
-                let path = self.dir.join("with-overlays.png");
-                super::views_ui::Capture::new(path, self.editor.canvas, ctx)
-                    .save(&screen)
-                    .unwrap();
+                super::views_ui::Capture::new(
+                    self.dir.join("with-overlays.png"),
+                    self.editor.canvas,
+                    ctx,
+                )
+                .save(&screen)
+                .unwrap();
                 self.have_baseline = true;
-                self.editor.export_path = Some(self.dir.join(SHOTS[0]));
+                self.capture(SHOTS[0]);
             }
-        } else if self.dir.join(SHOTS[self.capture_index]).is_file() {
+        } else if self.dir.join(SHOTS[self.capture_index].file).is_file() {
             self.capture_index += 1;
-            if self.capture_index == SHOTS.len() {
-                let baseline = image::open(self.dir.join("with-overlays.png"))
-                    .unwrap()
-                    .into_rgb8();
-                let clean = image::open(self.dir.join(SHOTS[0])).unwrap().into_rgb8();
-                assert_eq!(baseline.dimensions(), clean.dimensions());
-                // The scale bar at the lower left belongs to the editor.
-                let changed = (clean.height() - 38..clean.height())
-                    .flat_map(|y| (6..160).map(move |x| (x, y)))
-                    .filter(|&(x, y)| baseline.get_pixel(x, y) != clean.get_pixel(x, y))
-                    .count();
-                assert!(changed > 40, "the editor scale survived the clean export");
-                let named = image::open(self.dir.join(SHOTS[SHOTS.len() - 1]))
-                    .unwrap()
-                    .into_rgb8();
-                assert_eq!(named.dimensions(), clean.dimensions());
-                assert!(
-                    clean
-                        .pixels()
-                        .zip(named.pixels())
-                        .filter(|(a, b)| a != b)
-                        .count()
-                        > 300,
-                    "ort- och områdesnamnen saknas i atlasexporten"
-                );
+            if let Some(&shot) = SHOTS.get(self.capture_index) {
+                self.capture(shot);
+            } else {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
                 return;
             }
-            if self.capture_index == SHOTS.len() - 1 {
-                use crate::atlas::{Region, RegionKind};
-                self.editor
-                    .world
-                    .edit_region(
-                        None,
-                        Region {
-                            name: "Västerlid".into(),
-                            kind: RegionKind::Landscape,
-                            border: vec![[503, 373], [514, 374], [514, 381], [507, 382]],
-                        },
-                    )
-                    .unwrap();
-                self.editor
-                    .world
-                    .edit_settlement(0, "Älvhamn", true)
-                    .unwrap();
-                self.editor.camera = self.editor.world.bookmarks[0].camera;
-                self.editor.export_names = true;
-            } else {
-                self.editor.camera = self.editor.world.bookmarks[self.capture_index].camera;
-            }
-            self.editor.export_path = Some(self.dir.join(SHOTS[self.capture_index]));
         }
         self.last = now;
         self.frame += 1;
@@ -126,8 +162,76 @@ impl App for Probe {
     }
 }
 
+fn verify_exports(dir: &Path) {
+    let load = |name| image::open(dir.join(name)).unwrap().into_rgb8();
+    let changed = |a: &image::RgbImage, b: &image::RgbImage| {
+        assert_eq!(a.dimensions(), b.dimensions());
+        a.pixels()
+            .zip(b.pixels())
+            .filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > 3))
+            .count()
+    };
+    let clean = load(VALLEY);
+    let count = clean.pixels().len();
+    let baseline = load("with-overlays.png");
+    assert_eq!(baseline.dimensions(), clean.dimensions());
+    // The scale bar at the lower left belongs to the editor.
+    let scale_pixels = (clean.height() - 38..clean.height())
+        .flat_map(|y| (6..160).map(move |x| (x, y)))
+        .filter(|&(x, y)| baseline.get_pixel(x, y) != clean.get_pixel(x, y))
+        .count();
+    assert!(
+        scale_pixels > 40,
+        "the editor scale survived the clean export"
+    );
+
+    let clear = load(CLEAR);
+    let base = load(BASE);
+    let haze = load(HAZE);
+    assert!(
+        changed(&clean, &clear) > count / 100,
+        "diset saknas när solljuset är tänt"
+    );
+    // The far ridgeline occupies the upper third of this fixed camera.
+    let band = (clean.height() / 3 * clean.width() * 3) as usize;
+    let color_shift = |offset: usize| -> u64 {
+        clean.as_raw()[offset..offset + band]
+            .iter()
+            .zip(&clear.as_raw()[offset..offset + band])
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum()
+    };
+    assert!(
+        color_shift(0) > color_shift(clean.as_raw().len() - band) * 2,
+        "fjärrberget behöver mer dis än förgrunden"
+    );
+    assert!(
+        changed(&haze, &base) > count / 100,
+        "diset saknas när solljuset är släckt"
+    );
+    assert!(
+        changed(&base, &clear) > count / 100,
+        "solljuset saknas utan dis"
+    );
+    assert_eq!(
+        changed(&load(STREET), &load(STREET_CLEAR)),
+        0,
+        "byggzoom färgas av diset"
+    );
+    let restored = load(RESTORED);
+    assert!(
+        changed(&restored, &load(NAMED)) > 300,
+        "ort- och områdesnamnen saknas"
+    );
+    assert_eq!(
+        changed(&restored, &clean),
+        0,
+        "ren export återställs inte efter lägesbyte"
+    );
+}
+
 #[test]
-#[ignore = "Öppnar ett riktigt Windowsfönster och verifierar PNG med och utan kartnamn"]
+#[ignore = "Verifierar luftperspektiv, grundljus, atlas och ren PNG-export i Windowsfönstret"]
 fn borgfors_native_exports() {
     use glow::HasContext;
     let dir = tempfile::tempdir().unwrap();
@@ -149,7 +253,7 @@ fn borgfors_native_exports() {
             let (world, camera) = crate::example::Scene::Borgfors.build();
             crate::project::save(&file, &world, camera).unwrap();
             let editor = crate::create_editor(cc, Some(file));
-            assert!(editor.sunlight.is_some() && editor.world.bookmarks.len() == SHOTS.len() - 1);
+            assert!(editor.sunlight.is_some() && editor.atmosphere_enabled);
             Ok(Box::new(Probe {
                 editor,
                 dir: output,
@@ -163,6 +267,7 @@ fn borgfors_native_exports() {
         }),
     )
     .unwrap();
+    verify_exports(dir.path());
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/visual-check");
     std::fs::create_dir_all(&target).unwrap();
     std::fs::copy(
@@ -170,14 +275,14 @@ fn borgfors_native_exports() {
         target.join("Borgfors.voxmap"),
     )
     .unwrap();
-    for name in SHOTS {
-        let path = dir.path().join(name);
+    for shot in SHOTS {
+        let path = dir.path().join(shot.file);
         let rgb = image::open(&path).unwrap().into_rgb8();
         assert!(rgb.width() > 500 && rgb.height() > 300);
         assert!(rgb
             .pixels()
             .step_by(100)
             .any(|px| px != rgb.get_pixel(0, 0)));
-        std::fs::copy(path, target.join(name)).unwrap();
+        std::fs::copy(path, target.join(shot.file)).unwrap();
     }
 }
