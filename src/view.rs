@@ -5,9 +5,18 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 
-pub(crate) const CS: f32 = 0.9063078;
-pub(crate) const SN: f32 = 0.4226183;
 pub(crate) const TILT: f32 = 0.68;
+/// The voxel view's original heading: turned 25° so two house walls show.
+pub const SKEW: f32 = 25.;
+fn default_turn() -> f32 {
+    SKEW
+}
+fn one() -> f32 {
+    1.
+}
+fn is_default_turn(turn: &f32) -> bool {
+    *turn == SKEW
+}
 pub const SEA: Color32 = Color32::from_rgb(OCEAN[0], OCEAN[1], OCEAN[2]);
 
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
@@ -15,6 +24,12 @@ pub struct Camera {
     pub center: [f32; 2],
     pub scale: f32,
     pub voxel: bool,
+    /// Voxel view heading in degrees, clockwise on screen. 0 keeps north up.
+    #[serde(default = "default_turn", skip_serializing_if = "is_default_turn")]
+    pub turn: f32,
+    /// How far the voxel view has tipped from the flat map: 0 = map, 1 = voxel view.
+    #[serde(skip, default = "one")]
+    pub blend: f32,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Bookmark {
@@ -27,23 +42,42 @@ impl Default for Camera {
             center: [0., 0.],
             scale: 1.,
             voxel: false,
+            turn: SKEW,
+            blend: 1.,
         }
     }
 }
 impl Camera {
     pub fn valid(self) -> bool {
-        self.center.into_iter().all(f32::is_finite)
+        self.turn.is_finite()
+            && (0.0..=1.0).contains(&self.blend)
+            && self.center.into_iter().all(f32::is_finite)
             && (0.06..=crate::building::MAX_ZOOM).contains(&self.scale)
     }
     pub(crate) fn relief(self) -> f32 {
-        (0.86 / self.scale.max(1.).powf(0.34)).max(0.25)
+        (0.86 / self.scale.max(1.).powf(0.34)).max(0.25) * self.blend
+    }
+    /// Heading actually drawn, in degrees within (-180, 180], tipping back to 0 with `blend`.
+    pub(crate) fn heading(self) -> f32 {
+        let t = (self.turn + 180.).rem_euclid(360.) - 180.;
+        let t = if t <= -180. { 180. } else { t };
+        t * self.blend
+    }
+    /// (cos, sin) of the drawn heading.
+    pub(crate) fn axes(self) -> (f32, f32) {
+        let (s, c) = self.heading().to_radians().sin_cos();
+        (c, s)
+    }
+    pub(crate) fn tilt(self) -> f32 {
+        1. + (TILT - 1.) * self.blend
     }
     pub fn project(self, rect: Rect, x: f32, y: f32, z: f32) -> Pos2 {
         let (dx, dy) = (x - self.center[0], y - self.center[1]);
         let offset = if self.voxel {
+            let (c, s) = self.axes();
             vec2(
-                CS * dx - SN * dy,
-                (SN * dx + CS * dy) * TILT - z * self.relief(),
+                c * dx - s * dy,
+                (s * dx + c * dy) * self.tilt() - z * self.relief(),
             )
         } else {
             vec2(dx, dy)
@@ -53,8 +87,9 @@ impl Camera {
     pub(crate) fn plane(self, rect: Rect, p: Pos2, z: f32) -> Pos2 {
         let v = (p - rect.center()) / self.scale;
         let d = if self.voxel {
-            let depth = (v.y + z * self.relief()) / TILT;
-            vec2(CS * v.x + SN * depth, -SN * v.x + CS * depth)
+            let (c, s) = self.axes();
+            let depth = (v.y + z * self.relief()) / self.tilt();
+            vec2(c * v.x + s * depth, -s * v.x + c * depth)
         } else {
             v
         };
@@ -73,9 +108,11 @@ impl Camera {
         self.center = [(b.x0 + b.x1) as f32 * 0.5, (b.y0 + b.y1) as f32 * 0.5];
         let (w, h) = ((b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32);
         let (w, h) = if self.voxel {
+            let (c, s) = self.axes();
+            let (c, s) = (c.abs(), s.abs());
             (
-                CS * w + SN * h,
-                (SN * w + CS * h) * TILT + MAX_HEIGHT as f32,
+                c * w + s * h,
+                (s * w + c * h) * self.tilt() + MAX_HEIGHT as f32 * self.blend,
             )
         } else {
             (w, h)
@@ -101,6 +138,7 @@ impl Camera {
     pub fn pick(self, r: Rect, screen: Pos2, world: &World) -> (Pos2, f32) {
         crate::terrain::pick(self, r, screen, world)
     }
+    #[cfg(test)]
     pub fn toggle(&mut self, r: Rect, world: &World) {
         let (p, _) = self.pick(r, r.center(), world);
         self.voxel = !self.voxel;
@@ -116,6 +154,15 @@ impl Camera {
     }
 }
 
+/// Heading (radians, as in `firstperson::Walker`) of the direction the view looks into.
+pub fn looking(cam: Camera) -> f32 {
+    if cam.voxel {
+        let (c, s) = cam.axes();
+        (-c).atan2(-s)
+    } else {
+        -std::f32::consts::FRAC_PI_2
+    }
+}
 // Make the minimap from the same premultiplied texels as the main map.
 // Align dirty rectangles to complete 4x4 blocks, including odd-sized imports.
 fn map_images(world: &World, area: Area) -> ([usize; 2], ColorImage, ColorImage) {

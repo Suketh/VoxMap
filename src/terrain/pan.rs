@@ -5,21 +5,33 @@ use std::{collections::HashMap, ops::Range};
 pub struct PanCache {
     samples: Samples,
     columns: Columns,
-    scale: Option<f32>,
+    projection: Option<(f32, f32, f32)>,
 }
 
 impl PanCache {
     /// Edits and world changes drop the cache. Zoom may reuse samples at the
     /// same terrain and canopy detail, but faces and lighting depend on scale.
     pub fn mesh(&mut self, rect: Rect, cam: Camera, w: &World) -> Mesh {
-        let columns = if self.scale == Some(cam.scale) {
+        self.mesh_with_mapping(rect, cam, w, &crate::drape::Mapping::plain())
+    }
+    pub fn mesh_with_mapping(
+        &mut self,
+        rect: Rect,
+        cam: Camera,
+        w: &World,
+        paint: &crate::drape::Mapping,
+    ) -> Mesh {
+        let projection = (cam.scale, cam.heading(), cam.blend);
+        let columns = if paint.drapes() || paint.material != eframe::egui::vec2(1., 1.) {
+            None
+        } else if self.projection == Some(projection) {
             Some(&mut self.columns)
         } else {
-            self.scale = Some(cam.scale);
+            self.projection = Some(projection);
             self.columns = Columns::default();
             None
         };
-        super::render(rect, cam, w, &mut self.samples, columns)
+        super::render(rect, cam, w, paint, &mut self.samples, columns)
     }
 }
 
@@ -27,6 +39,7 @@ impl PanCache {
 pub(super) struct Samples {
     level: usize,
     canopy: u8,
+    quadrant: i32,
     x: Range<i32>,
     y: Range<i32>,
     cells: Vec<Sample>,
@@ -38,13 +51,15 @@ impl Samples {
         w: &World,
         level: usize,
         canopy: u8,
+        frame: super::Frame,
         x: Range<i32>,
         y: Range<i32>,
     ) -> &[Sample] {
-        if self.level != level || self.canopy != canopy {
+        if self.level != level || self.canopy != canopy || self.quadrant != frame.q {
             *self = Self {
                 level,
                 canopy,
+                quadrant: frame.q,
                 ..Default::default()
             };
         }
@@ -53,15 +68,19 @@ impl Samples {
             let end = self.x.end.clamp(first, x.end);
             let mut cells = Vec::with_capacity(x.len() * y.len());
             for row in y.clone() {
+                let at = |col| {
+                    let (wx, wy) = frame.cell(col, row);
+                    sample(w, level, wx, wy, canopy)
+                };
                 if !self.y.contains(&row) || first == end {
-                    cells.extend(x.clone().map(|col| sample(w, level, col, row, canopy)));
+                    cells.extend(x.clone().map(at));
                     continue;
                 }
-                cells.extend((x.start..first).map(|col| sample(w, level, col, row, canopy)));
+                cells.extend((x.start..first).map(at));
                 let start =
                     (row - self.y.start) as usize * self.x.len() + (first - self.x.start) as usize;
                 cells.extend_from_slice(&self.cells[start..start + (end - first) as usize]);
-                cells.extend((end..x.end).map(|col| sample(w, level, col, row, canopy)));
+                cells.extend((end..x.end).map(at));
             }
             self.x = x;
             self.y = y;
@@ -97,7 +116,7 @@ impl Default for Block {
 }
 impl Block {
     fn span(x: i32, y: i32) -> usize {
-        ((y % SIDE) * SIDE + x % SIDE) as usize
+        (y.rem_euclid(SIDE) * SIDE + x.rem_euclid(SIDE)) as usize
     }
     pub(super) fn reuse(&self, x: i32, y: i32, origin: Pos2, mesh: &mut Mesh) -> bool {
         let span = self.spans[Self::span(x, y)];
@@ -155,6 +174,8 @@ impl Columns {
         });
     }
     pub(super) fn block(&mut self, x: i32, y: i32) -> &mut Block {
-        self.blocks.entry((x / SIDE, y / SIDE)).or_default()
+        self.blocks
+            .entry((x.div_euclid(SIDE), y.div_euclid(SIDE)))
+            .or_default()
     }
 }

@@ -77,6 +77,7 @@ impl Editor {
             }
             if let Some(camera) = go {
                 self.finish();
+                self.motion = None;
                 self.camera = camera;
                 self.fit = false;
             }
@@ -102,7 +103,10 @@ impl Editor {
             {
                 let entry = Bookmark {
                     name: name.to_owned(),
-                    camera: self.camera,
+                    camera: Camera {
+                        blend: 1.,
+                        ..self.camera
+                    },
                 };
                 self.finish();
                 self.record(Command::Bookmark(

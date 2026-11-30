@@ -4,6 +4,12 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 
 **[Hämta VoxMap 0.3.6 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/VoxMap.exe)** · [Hämta Borgfors med fiskebyn](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/Borgfors-fiskeby.voxmap) · [Hämta Borgfors i grundutförande](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/Borgfors.voxmap) · [Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap) · [Roadmap](ROADMAP.md)
 
+## Prova Björns tillägg i integrationsgrenen
+
+Bygg den här grenen med `cargo run --release --locked -- --borgfors`. Välj **Gubbe** med **7** och klicka på marken för att promenera i förstaperson. **Esc** öppnar kartan igen och **F** tar dig tillbaka till figuren. I voxelvyn vrider **Q** och **E** kameran. I sidopanelen finns bystilar, platsförslag och vägar mellan orterna. [Björns utvecklingsgren](https://github.com/bjornkindstrom/VoxMap/tree/vidare-v0.3)
+
+Integrationsbygget läser både 0.3.6-projekt och projekt från `vidare-v0.3`. En ändrad kamerariktning, Björns hustyper och bystilar eller den äldre forkens kustgenerator gör att en sparad värld får **projektformat 15**. Använd **Spara som** för att behålla en kopia som går att öppna i det ursprungliga programmet.
+
 ## Från kontinent till byggzoom
 
 Starta `VoxMap.exe` och öppna `Borgfors-fiskeby.voxmap` med **Ctrl+O** för att utforska den färdiga byn. Vill du själv välja vilka hus och stigar som byggs, starta med `.\VoxMap.exe --fiskeby` i PowerShell. För ett mindre fiskeläge använder du `--fiskelage`. Båda går även att planera i panelen **Agenter**. [Bygg en fiskeby](USER_GUIDE.md#bygg-en-fiskeby) · [Närbild från Borgfors](assets/Borgfors-fiskeby.png)
@@ -156,6 +162,24 @@ cargo run --release --locked -- --byggexempel
 Utelämna `-- --byggexempel` för att starta på Bellaria. För att bygga en fristående programfil, kör `cargo build --release --locked`. På Windows hamnar den i `target/release/voxmap.exe`.
 
 För att prova panoreringen i utvecklingsbygget, kör `cargo run --release --locked -- --borgfors` och välj **Vyer → Floddalen**. Granskningen beskriver vilka arbetsmoment som har verifierats och mätprotokollet visar hur samma kamerarörelse kan upprepas. [Teknisk granskning](AUDIT.md) · [Prestandaprov](PERFORMANCE.md)
+
+### Linux
+
+Björns fork har provats på Arch Linux under Wayland (Hyprland). Bygget har stöd för Wayland och X11. Du behöver Git, Rust via rustup och en C-kompilator för att bygga. För att köra behövs libxkbcommon, OpenGL (Mesa eller grafikkortets drivrutin) och xdg-desktop-portal, som visar dialogerna för **Öppna** och **Spara**. På Arch installeras de med:
+
+```bash
+sudo pacman -S --needed git base-devel libxkbcommon mesa xdg-desktop-portal
+```
+
+Andra distributioner har paket med motsvarande namn. Bygg och starta sedan som på Windows:
+
+```bash
+git clone https://github.com/Suketh/VoxMap.git
+cd VoxMap
+cargo run --release --locked -- --byggexempel
+```
+
+Programfilen hamnar i `target/release/voxmap`. Kartunderlag och material är inbyggda i den, så den kan startas från vilken mapp som helst. Efter en ändring i koden bygger `cargo build --release --locked` bara om det som har ändrats.
 
 ### Hitta i koden
 

@@ -250,6 +250,9 @@ const BIOME_SURFACES: [Surface; 9] = [
     Surface::Furrows,
 ];
 
+pub fn options() -> TextureOptions {
+    TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear))
+}
 fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
     let source = image::load_from_memory(bytes)
         .expect("Materialatlas")
@@ -344,7 +347,7 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
         });
     }
 }
-pub fn load(ctx: &egui::Context) -> TextureHandle {
+pub fn image() -> ColorImage {
     use Surface::*;
     let mut atlas = ColorImage::new([TILE * COLUMNS, TILE * ROWS], Color32::WHITE);
     fill_sheet(
@@ -425,11 +428,10 @@ pub fn load(ctx: &egui::Context) -> TextureHandle {
         let light = 154. + round * 33. + bend * 15. + bark;
         Color32::from_gray(light as u8)
     });
-    ctx.load_texture(
-        "Landskapsmaterial",
-        atlas,
-        TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear)),
-    )
+    atlas
+}
+pub fn load(ctx: &egui::Context) -> TextureHandle {
+    ctx.load_texture("Voxelatlas", image(), options())
 }
 fn fill_slot(
     image: &mut ColorImage,

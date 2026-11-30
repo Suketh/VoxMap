@@ -217,6 +217,7 @@ impl Window {
             center: [512., 384.],
             scale: 22.,
             voxel: false,
+            ..Camera::default()
         };
         let mut win = Self {
             ctx,
@@ -336,6 +337,7 @@ fn rename_a_town_and_draw_a_country_through_the_editor() {
         center: [512., 384.],
         scale: 12.,
         voxel: false,
+        ..Camera::default()
     };
     let buildings = editor.world.houses.clone();
     let mut win = Window {

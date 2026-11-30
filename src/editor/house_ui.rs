@@ -76,6 +76,7 @@ impl Editor {
                 center: [x, y],
                 scale,
                 voxel,
+                ..Camera::default()
             };
             camera.pin(rect, rect.center(), pos2(x, y), h.floor as f32 / 16. + 2.2);
             let mut mesh = if voxel {
@@ -149,10 +150,8 @@ impl Editor {
                 preset.label()
             } else if stall {
                 "Marknadsstånd"
-            } else if h.long {
-                "Långhus"
             } else {
-                "Stuga"
+                h.kind.label()
             },
         );
         self.preview_house(ui, &h);
@@ -224,6 +223,24 @@ impl Editor {
                 for (slate, label) in [(false, "Tegel"), (true, "Skiffer")] {
                     if ui.selectable_label(h.slate == slate, label).clicked() {
                         self.commit_house(h.door, h.turn, slate);
+                    }
+                }
+            });
+            ui.label("Byggnadsstil");
+            ui.horizontal_wrapped(|ui| {
+                for style in building::VillageStyle::CONCRETE {
+                    if ui
+                        .selectable_label(h.style == style, style.label())
+                        .clicked()
+                    {
+                        match self.world.restyle_house(h.id, style) {
+                            Ok(Some(cmd)) => {
+                                self.record(cmd);
+                                self.status = format!("Ändrade stil till {}.", style.label());
+                            }
+                            Ok(None) => {}
+                            Err(e) => self.status = e.into(),
+                        }
                     }
                 }
             });

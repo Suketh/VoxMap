@@ -38,6 +38,7 @@ impl Framing {
                 center: [128., 88.],
                 scale: 3.,
                 voxel,
+                ..Camera::default()
             },
             Self::Bookmark(name) => {
                 editor
@@ -54,6 +55,7 @@ impl Framing {
                     center: [point.x, point.y],
                     scale,
                     voxel,
+                    ..Camera::default()
                 };
                 let z = editor.world.surface(point.x, point.y).0 + 0.6;
                 let frame = Rect::from_min_max(Pos2::ZERO, Pos2::ZERO);

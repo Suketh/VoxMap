@@ -107,7 +107,7 @@ impl Air {
         let estimate = w.surface(cam.center[0], cam.center[1]).0;
         let foot = cam.plane(rect, center, estimate);
         let elevation = w.surface(foot.x, foot.y).0;
-        let near_plane = elevation * cam.relief() / crate::view::TILT + (span[1] * 0.34).min(11.);
+        let near_plane = elevation * cam.relief() / cam.tilt() + (span[1] * 0.34).min(11.);
         Some(AirView {
             tile,
             camera: cam,

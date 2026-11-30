@@ -5,6 +5,8 @@ mod build_ui;
 mod house_ui;
 mod import_ui;
 #[cfg(test)]
+mod integration_tests;
+#[cfg(test)]
 mod pan_tests;
 mod shore_ui;
 mod terrain_ui;
@@ -13,6 +15,7 @@ mod views_ui;
 mod visual_tests;
 use crate::{
     building::{self, Brush, Settings, Spot},
+    firstperson::{self, Walker},
     project,
     view::{self, Atlas, Camera},
     world::{Base, Command, Stroke as BrushStroke, Village, World},
@@ -35,6 +38,7 @@ enum Tool {
     Biome,
     Lake,
     Village,
+    Figure,
     Build,
     Select,
     Atlas,
@@ -48,6 +52,7 @@ impl Tool {
             Self::Biome => "Måla biom",
             Self::Lake => "Sjö",
             Self::Village => "By / stad",
+            Self::Figure => "Gubbe",
             Self::Build => "Bygg",
             Self::Select => "Markera objekt",
             Self::Atlas => "Atlas",
@@ -60,6 +65,27 @@ struct Gesture {
     last: Option<Pos2>,
     screen: Option<Pos2>,
     ridge_plane: Option<f32>,
+}
+/// Camera motion between map and voxel view, or between voxel headings.
+#[derive(Clone, Copy)]
+struct Motion {
+    start: f64,
+    /// Ground point held at `anchor` on screen while the camera moves.
+    focus: Pos2,
+    /// Height of the held point; a wall hit is lower than the roof above it.
+    z: f32,
+    anchor: Pos2,
+    turn: (f32, f32),
+    blend: (f32, f32),
+}
+const MOTION_SECONDS: f64 = 0.45;
+const ZOOM_TILT_START: f32 = 6.0;
+const ZOOM_TILT_END: f32 = 16.0;
+
+fn zoom_blend(scale: f32) -> f32 {
+    let t = ((scale.ln() - ZOOM_TILT_START.ln()) / (ZOOM_TILT_END.ln() - ZOOM_TILT_START.ln()))
+        .clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 struct Entry {
     before: u64,
@@ -92,9 +118,14 @@ pub struct Editor {
     export_names: bool,
     gazetteer: atlas_ui::Gazetteer,
     shore: shore_ui::ShorePanel,
+    show_suggestions: bool,
+    show_wildlife: bool,
+    suggestions: Vec<crate::settlement::Suggestion>,
+    suggestions_dirty: bool,
     line_start: Option<Spot>,
     build_drag: Option<BuildDrag>,
     new_seed: Option<u32>,
+    populate_landscape: bool,
     detail: crate::detail::Detail,
     world: World,
     atlas: Atlas,
@@ -121,6 +152,11 @@ pub struct Editor {
     status: String,
     hovered: Option<Pos2>,
     close_ok: bool,
+    show_changelog: bool,
+    walker: Option<Walker>,
+    first_person: bool,
+    view_image: Option<(Walker, [usize; 2], u64, egui::TextureHandle)>,
+    motion: Option<Motion>,
     mesh: Option<CachedMesh>,
 }
 struct CachedMesh {
@@ -196,6 +232,8 @@ impl Editor {
         let (world, camera) =
             loaded.unwrap_or_else(|| (World::new(base.unwrap()), Camera::default()));
         let atlas = Atlas::new(ctx, &world);
+        let materials = crate::materials::load(ctx);
+        let suggestions = crate::settlement::suggest(&world);
         Self {
             import_dialog,
             sunlight: None,
@@ -215,8 +253,10 @@ impl Editor {
             },
             moving_house: false,
             house_drag: None,
-            materials: crate::materials::load(ctx),
-            build_settings: Settings::default(),
+            build_settings: Settings {
+                style: building::VillageStyle::Auto,
+                ..Settings::default()
+            },
             show_build_grid: false,
             show_grid: false,
             show_coast: true,
@@ -230,12 +270,18 @@ impl Editor {
             } else {
                 Default::default()
             },
+            show_suggestions: true,
+            show_wildlife: true,
+            suggestions,
+            suggestions_dirty: false,
             line_start: None,
             build_drag: None,
             new_seed: None,
+            populate_landscape: true,
             detail: Default::default(),
             world,
             atlas,
+            materials,
             camera,
             fit,
             canvas: Rect::NOTHING,
@@ -268,7 +314,12 @@ impl Editor {
             status,
             hovered: None,
             close_ok: false,
+            show_changelog: false,
             mesh: None,
+            walker: None,
+            first_person: false,
+            view_image: None,
+            motion: None,
         }
     }
     fn finish(&mut self) {
@@ -304,7 +355,18 @@ impl Editor {
             }
         }
     }
+    fn invalidate_suggestions(&mut self, cmd: &Command) {
+        self.suggestions_dirty |= matches!(
+            cmd,
+            Command::Region(_, _, _)
+                | Command::Paint(_)
+                | Command::Village(_)
+                | Command::Build(_, Some(_))
+                | Command::Houses(_, _, _, Some(_))
+        );
+    }
     fn record(&mut self, cmd: Command) {
+        self.invalidate_suggestions(&cmd);
         self.serial += 1;
         self.undo.push(Entry {
             before: self.revision,
@@ -326,6 +388,7 @@ impl Editor {
         };
         if let Some(e) = entry {
             self.world.replay(&e.cmd, forward);
+            self.invalidate_suggestions(&e.cmd);
             self.gazetteer = Default::default();
             if self.selected_house.is_some() && self.selection().is_none() {
                 self.selected_house = None;
@@ -452,6 +515,12 @@ impl Editor {
         self.air.clear();
         self.gazetteer = Default::default();
         self.village_is_city = false;
+        self.suggestions = crate::settlement::suggest(&self.world);
+        self.suggestions_dirty = false;
+        self.walker = None;
+        self.first_person = false;
+        self.motion = None;
+        self.view_image = None;
         self.show_original = false;
         self.house_preview = None;
         self.selected_house = None;
@@ -477,6 +546,7 @@ impl Editor {
                 self.shore = Default::default();
             }
         }
+        self.first_person = false;
         self.moving_house = false;
         self.house_drag = None;
         self.line_start = None;
@@ -485,44 +555,133 @@ impl Editor {
             && !self.camera.voxel
             && self.canvas.is_positive()
         {
-            self.camera.toggle(self.canvas, &self.world);
+            self.toggle();
         }
         self.tool = t;
         if self.terrain_operation().is_some() {
             self.show_original = false;
         }
     }
+    /// Tips between map and voxel view. The view animates; the point at the centre stays.
     fn toggle(&mut self) {
         self.finish();
         self.house_drag = None;
-        if self.canvas.is_positive() {
-            if let Some(h) = self.selection().filter(|_| self.tool == Tool::Select) {
-                let (x, y) = building::center(h.center());
-                let focus = pos2(x, y);
-                let at = self.camera.project(
-                    self.canvas,
-                    x,
-                    y,
-                    self.camera.display_height(focus, &self.world),
-                );
-                if self.canvas.contains(at) {
-                    self.camera.voxel = !self.camera.voxel;
-                    self.camera.pin(
-                        self.canvas,
-                        at,
-                        focus,
-                        self.camera.display_height(focus, &self.world),
-                    );
-                    self.camera.clamp(&self.world);
-                    return;
-                }
-            }
-            self.camera.toggle(self.canvas, &self.world);
+        if !self.canvas.is_positive() {
+            return;
         }
+        // A selected house stays where it is on screen; otherwise the centre of the view.
+        let r = self.canvas;
+        let house = self
+            .selection()
+            .filter(|_| self.tool == Tool::Select)
+            .map(|h| {
+                let (x, y) = building::center(h.center());
+                pos2(x, y)
+            })
+            .and_then(|focus| {
+                let z = self.camera.display_height(focus, &self.world);
+                let at = self.camera.project(r, focus.x, focus.y, z);
+                r.contains(at).then_some((at, focus))
+            });
+        let blend = self.camera.blend;
+        let to_voxel = !self.camera.voxel || self.motion.is_some_and(|m| m.blend.1 == 0.);
+        if to_voxel && !self.camera.voxel {
+            let hold = house
+                .unwrap_or_else(|| (r.center(), self.camera.pick(r, r.center(), &self.world).0));
+            self.camera.voxel = true;
+            self.camera.blend = 0.;
+            self.camera.pin(r, hold.0, hold.1, 0.);
+            self.motion = None;
+            self.animate(self.camera.turn, (0., 1.), Some(hold));
+        } else {
+            let target = if to_voxel { 1. } else { 0. };
+            self.animate(self.camera.turn, (blend, target), house);
+        }
+    }
+    /// Turns the voxel view to the heading `target` (degrees).
+    fn turn_view(&mut self, target: f32) {
+        if !self.camera.voxel {
+            return;
+        }
+        let blend = self.motion.map_or(1., |m| m.blend.1);
+        self.animate(target, (self.camera.blend, blend), None);
+    }
+    /// Starts a camera motion holding the ground point `hold.1` at screen point `hold.0`;
+    /// by default whatever is at the centre (or what a running motion already holds).
+    fn animate(&mut self, turn: f32, blend: (f32, f32), hold: Option<(Pos2, Pos2)>) {
+        let r = self.canvas;
+        let (anchor, focus, z) = match (hold, self.motion) {
+            (Some((anchor, focus)), _) => (
+                anchor,
+                focus,
+                self.camera.display_height(focus, &self.world),
+            ),
+            (None, Some(m)) => (m.anchor, m.focus, m.z),
+            (None, None) => {
+                let (focus, z) = self.camera.pick(r, r.center(), &self.world);
+                let z = if self.camera.voxel && self.camera.relief() > 1e-4 {
+                    z
+                } else {
+                    self.camera.display_height(focus, &self.world)
+                };
+                (r.center(), focus, z)
+            }
+        };
+        self.motion = Some(Motion {
+            start: f64::NAN,
+            focus,
+            z,
+            anchor,
+            turn: (self.camera.turn, turn),
+            blend,
+        });
+    }
+    /// Advances the camera motion one frame and keeps the centre of the view in place.
+    fn step_motion(&mut self, ctx: &egui::Context, r: Rect) {
+        let Some(m) = &mut self.motion else { return };
+        let now = ctx.input(|i| i.time);
+        if m.start.is_nan() {
+            m.start = now;
+        }
+        let m = *m;
+        let t = ((now - m.start) / MOTION_SECONDS).clamp(0., 1.) as f32;
+        let ease = if t < 0.5 {
+            4. * t * t * t
+        } else {
+            1. - (-2. * t + 2.).powi(3) / 2.
+        };
+        let focus = m.focus;
+        self.camera.turn = m.turn.0 + (m.turn.1 - m.turn.0) * ease;
+        self.camera.blend = m.blend.0 + (m.blend.1 - m.blend.0) * ease;
+        if t >= 1. {
+            self.motion = None;
+            self.camera.turn = m.turn.1.rem_euclid(360.);
+            if m.blend.1 == 0. {
+                self.camera.voxel = false;
+                self.camera.blend = 1.;
+            }
+        } else {
+            ctx.request_repaint();
+        }
+        self.camera.pin(r, m.anchor, focus, m.z);
+        self.camera.clamp(&self.world);
     }
     fn zoom(&mut self, r: Rect, screen: Pos2, scale: f32) {
         let (point, _) = self.camera.pick(r, screen, &self.world);
+        self.motion = None;
+        let old_scale = self.camera.scale;
         self.camera.scale = scale.clamp(0.06, building::MAX_ZOOM);
+        if !self.camera.voxel && self.camera.scale > ZOOM_TILT_START {
+            self.camera.voxel = true;
+            self.camera.blend = zoom_blend(self.camera.scale);
+        } else if self.camera.voxel && (self.camera.blend < 1. || old_scale >= ZOOM_TILT_START) {
+            if self.camera.scale <= ZOOM_TILT_START {
+                self.camera.voxel = false;
+                self.camera.blend = 1.;
+            } else {
+                self.camera.blend = zoom_blend(self.camera.scale);
+            }
+        }
         let z = self.camera.display_height(point, &self.world);
         self.camera.pin(r, screen, point, z);
         self.camera.clamp(&self.world);
@@ -545,6 +704,12 @@ impl Editor {
         if focused.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some()) {
             return;
         }
+        if self.first_person {
+            if key(Key::Escape) || key(Key::F) {
+                self.first_person = false;
+            }
+            return;
+        }
         if command {
             if key(Key::Z) {
                 self.history(shift);
@@ -560,6 +725,7 @@ impl Editor {
             (Key::Num4, Tool::Village),
             (Key::Num5, Tool::Biome),
             (Key::Num6, Tool::Atlas),
+            (Key::Num7, Tool::Figure),
         ] {
             if key(k) {
                 self.change_tool(t);
@@ -567,6 +733,15 @@ impl Editor {
         }
         if key(Key::Tab) {
             self.toggle();
+        }
+        if self.camera.voxel {
+            let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
+            if key(Key::Q) {
+                self.turn_view(base - 90.);
+            }
+            if key(Key::E) {
+                self.turn_view(base + 90.);
+            }
         }
         if key(Key::V) {
             self.change_tool(Tool::Select);
@@ -584,8 +759,16 @@ impl Editor {
                 if key(Key::R) {
                     self.commit_house(h.door, h.turn + 1, h.slate);
                 }
-                let dx = i32::from(key(Key::ArrowRight)) - i32::from(key(Key::ArrowLeft));
-                let dy = i32::from(key(Key::ArrowDown)) - i32::from(key(Key::ArrowUp));
+                let sx = i32::from(key(Key::ArrowRight)) - i32::from(key(Key::ArrowLeft));
+                let sy = i32::from(key(Key::ArrowDown)) - i32::from(key(Key::ArrowUp));
+                // Arrows follow the screen, also when the voxel view is turned.
+                let (c, s) = if self.camera.voxel {
+                    let q = (self.camera.heading() / 90.).round() as i32;
+                    [(1, 0), (0, 1), (-1, 0), (0, -1)][q.rem_euclid(4) as usize]
+                } else {
+                    (1, 0)
+                };
+                let (dx, dy) = (sx * c + sy * s, -sx * s + sy * c);
                 if dx != 0 || dy != 0 {
                     self.commit_house((h.door.0 + dx, h.door.1 + dy), h.turn, h.slate);
                 }
@@ -613,6 +796,9 @@ impl Editor {
         if key(Key::Home) {
             self.fit = true;
         }
+        if key(Key::F) && self.walker.is_some() {
+            self.first_person = true;
+        }
     }
     fn top(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("verktygsrad")
@@ -636,11 +822,20 @@ impl Editor {
                         ));
                     }
                     ui.label(RichText::new("VoxMap").size(23.).strong());
-                    ui.label(
-                        RichText::new(env!("CARGO_PKG_VERSION"))
-                            .size(14.)
-                            .color(MUTED),
-                    );
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(env!("CARGO_PKG_VERSION"))
+                                    .size(14.)
+                                    .color(if self.show_changelog { ACCENT } else { MUTED }),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Visa ändringslogg (CHANGELOG)")
+                        .clicked()
+                    {
+                        self.show_changelog = !self.show_changelog;
+                    }
                     ui.separator();
                     ui.add_space(5.);
                     let title = self.map_title();
@@ -690,6 +885,24 @@ impl Editor {
                     });
                 });
             });
+        if self.show_changelog {
+            let mut open = self.show_changelog;
+            egui::Window::new("Ändringslogg – VoxMap")
+                .open(&mut open)
+                .default_size([520., 420.])
+                .resizable(true)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(include_str!("../CHANGELOG.md")).size(13.),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+            self.show_changelog = open;
+        }
     }
     fn navigator(&mut self, ui: &mut Ui) {
         let (r, resp) =
@@ -734,6 +947,7 @@ impl Editor {
         if resp.is_pointer_button_down_on() || resp.clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
                 self.finish();
+                self.motion = None;
                 let target = pos2((pos.x - min.x) / nav.scale, (pos.y - min.y) / nav.scale);
                 let height = self.camera.display_height(target, &self.world);
                 if self.canvas.is_positive() {
@@ -766,7 +980,7 @@ impl Editor {
                     if ui.selectable_label(self.tool==Tool::Shore,"Agenter").on_hover_text("Föreslå en placering vid stranden").clicked(){self.change_tool(Tool::Shore);}
                 });
                 if self.tool==Tool::Shore{self.shore_panel(ui);}else if self.tool==Tool::Atlas{self.atlas_panel(ui);}else if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
-                for (tool,k) in [(Tool::Pan,"1"),(Tool::Sculpt,"2"),(Tool::Lake,"3"),(Tool::Village,"4"),(Tool::Biome,"5")] {
+                for (tool,k) in [(Tool::Pan,"1"),(Tool::Sculpt,"2"),(Tool::Lake,"3"),(Tool::Village,"4"),(Tool::Biome,"5"),(Tool::Figure,"7")] {
                     if tool_button(ui,tool,k,self.tool==tool) { self.change_tool(tool); }
                 }
                 ui.add_space(4.);ui.separator();
@@ -777,19 +991,66 @@ impl Editor {
                         atlas_ui::settlement_type(ui, &mut self.village_is_city);
                         ui.add(egui::TextEdit::singleline(&mut self.village_name).char_limit(64).hint_text("Ortnamn"));
                         ui.checkbox(&mut self.village_buildings, "Placera byhus");
-                        ui.small("Klicka på torr mark för att placera orten.");
+                        if self.village_buildings {
+                        ui.label("Bystorlek");
+                        ui.horizontal_wrapped(|ui| {
+                            for size in building::VillageSize::ALL {
+                                ui.selectable_value(&mut self.build_settings.village_size, size, size.label());
+                            }
+                        });
+                        ui.checkbox(&mut self.build_settings.enclosure, "Mur / staket / pålar");
+                        ui.label("Bystil");
+                        ui.horizontal_wrapped(|ui| {
+                            for style in building::VillageStyle::ALL {
+                                ui.selectable_value(&mut self.build_settings.style, style, style.label());
+                            }
+                        });
+                        }
+                        ui.small("Klicka på torr mark eller på ett byförslag för att placera orten.");
                     }
                     Tool::Pan=>{ui.label(RichText::new("Dra för att panorera. Dubbelklicka för att utforska en plats i närbild.").color(MUTED));}
+                    Tool::Figure=>{
+                        heading(ui,"Gubbe");
+                        ui.label(RichText::new("Klicka där gubben ska stå. Vyn växlar till förstapersonsvy och gubben tittar åt samma håll som kartan.").color(MUTED));
+                    }
                     Tool::Build|Tool::Select|Tool::Atlas|Tool::Shore=>{}
                 }
                 }
+                if self.walker.is_some() {
+                    ui.add_space(4.);
+                    if ui.button("Förstapersonsvy").on_hover_text("Se världen genom gubbens ögon (F)").clicked() {self.first_person=true;}
+                }
+                if matches!(self.tool, Tool::Pan | Tool::Village) && !self.suggestions.is_empty() {
+                    ui.add_space(4.);
+                    if ui
+                        .button(format!("Bygg alla byförslag ({})", self.suggestions.len()))
+                        .on_hover_text("Bygger hus och torg på alla föreslagna platser")
+                        .clicked()
+                    {
+                        self.build_all_suggestions();
+                    }
+                }
                 if self.tool != Tool::Atlas && !self.world.villages.is_empty() {
                     ui.add_space(4.);ui.separator();heading(ui,"Orter");
+                    if self.world.villages.len() >= 2
+                        && ui
+                            .button("Bygg vägar mellan byar")
+                            .on_hover_text("Anlägger naturliga vägar längs terrängen mellan alla byar")
+                            .clicked()
+                    {
+                        if let Some((cmd, count)) = crate::settlement::build_road_network(&mut self.world) {
+                            self.mesh = None;
+                            self.record(cmd);
+                            self.status = format!("Byggde {count} naturliga landsvägar mellan byarna.");
+                        } else {
+                            self.status = "Kunde inte hitta någon ny landväg mellan byarna.".into();
+                        }
+                    }
                     let mut go=None;
                     for v in &self.world.villages {
                         if ui.selectable_label(false,&v.name).on_hover_text("Visa orten i närbild").clicked() { go=Some(pos2(v.x as f32+0.5,v.y as f32+0.5)); }
                     }
-                    if let Some(pt)=go { self.camera.scale=if self.tool==Tool::Build{building::BUILD_ZOOM}else{8.};self.camera.pin(self.canvas,self.canvas.center(),pt,self.camera.display_height(pt,&self.world)); }
+                    if let Some(pt)=go { self.motion=None; self.camera.scale=if self.tool==Tool::Build{building::BUILD_ZOOM}else{8.};self.camera.pin(self.canvas,self.canvas.center(),pt,self.camera.display_height(pt,&self.world)); }
                 }
             });
         });
@@ -891,6 +1152,11 @@ impl Editor {
         }
     }
     fn canvas(&mut self, ui: &mut Ui) {
+        if self.first_person && self.walker.is_some() {
+            self.first_person_canvas(ui);
+            return;
+        }
+        self.first_person = false;
         ui.horizontal_wrapped(|ui| {
             ui.add_space(9.);
             self.views_menu(ui);
@@ -915,8 +1181,37 @@ impl Editor {
                 ui.checkbox(&mut self.show_relief, "Höjdrelief");
                 ui.checkbox(&mut self.show_places, "Orter");
                 ui.checkbox(&mut self.show_regions, "Områden");
+                ui.checkbox(&mut self.show_suggestions, "Byförslag");
+                if ui.checkbox(&mut self.show_wildlife, "Djurliv").changed() {
+                    self.mesh = None;
+                }
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
+                let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
+                if ui
+                    .button("⟲")
+                    .on_hover_text("Vrid vyn åt vänster (Q)")
+                    .clicked()
+                {
+                    self.turn_view(base - 90.);
+                }
+                if ui
+                    .button("⟳")
+                    .on_hover_text("Vrid vyn åt höger (E)")
+                    .clicked()
+                {
+                    self.turn_view(base + 90.);
+                }
+                let skew = base.rem_euclid(90.);
+                let mut slanted = skew > 1.;
+                if ui
+                    .checkbox(&mut slanted, "Snett")
+                    .on_hover_text("Vrid vyn 25° så att två husväggar syns. Av: norr rakt upp.")
+                    .changed()
+                {
+                    let square = base - skew;
+                    self.turn_view(if slanted { square + view::SKEW } else { square });
+                }
                 ui.add_enabled(
                     self.sunlight.is_some(),
                     egui::Checkbox::new(&mut self.sun_enabled, "Solljus"),
@@ -930,7 +1225,7 @@ impl Editor {
                 )
                 .on_hover_text("Ljusare berg och dalar på avstånd. Diset avtar när du zoomar in för att bygga.");
                 ui.label(
-                    RichText::new("Rulla för zoom  ·  Högerdra för panorering")
+                    RichText::new("Rulla för zoom  ·  Högerdra för panorering  ·  Q/E vrider")
                         .color(MUTED)
                         .size(12.),
                 );
@@ -939,16 +1234,19 @@ impl Editor {
         let (r, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.canvas = r;
         if self.fit {
+            self.motion = None;
             self.camera.fit(r, self.world.base.bounds);
             self.camera.clamp(&self.world);
             self.fit = false;
+        } else {
+            self.step_motion(ui.ctx(), r);
         }
         let ctx = ui.ctx();
         let exposed = |p| ctx.layer_id_at(p) == Some(ui.layer_id());
         let point = ctx.input(|i| i.pointer.hover_pos()).filter(|p| {
             r.contains(*p) && exposed(*p) && self.new_seed.is_none() && self.import_dialog.is_none()
         });
-        let (primary, right, middle, delta, origin, scroll, space) = ctx.input(|i| {
+        let (primary, right, middle, delta, origin, scroll, pinch, space) = ctx.input(|i| {
             (
                 i.pointer.primary_down(),
                 i.pointer.secondary_down(),
@@ -956,6 +1254,7 @@ impl Editor {
                 i.pointer.delta(),
                 i.pointer.press_origin(),
                 i.raw_scroll_delta.y,
+                i.zoom_delta(),
                 i.key_down(egui::Key::Space),
             )
         });
@@ -964,22 +1263,86 @@ impl Editor {
             && origin.is_some_and(|p| r.contains(p) && exposed(p));
         let translating = right || middle || (primary && (space || self.tool == Tool::Pan));
         if translating && began_here {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             self.finish();
+            self.motion = None;
             self.camera.pan(r, delta);
             self.camera.clamp(&self.world);
+        } else if point.is_some() && self.tool == Tool::Pan {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
         }
         if let Some(screen) = point {
-            if scroll != 0. {
+            if scroll != 0. || (pinch - 1.).abs() > 1e-4 {
                 self.finish();
-                self.zoom(r, screen, self.camera.scale * (scroll * 0.0024).exp());
+                self.zoom(
+                    r,
+                    screen,
+                    self.camera.scale * (scroll * 0.0045).exp() * pinch,
+                );
             }
             let (hit, _) = self.camera.pick(r, screen, &self.world);
             self.hovered = Some(hit);
+            let hovered_suggestion = if !self.camera.voxel
+                && self.camera.scale < 6.0
+                && self.show_suggestions
+                && matches!(self.tool, Tool::Pan | Tool::Village)
+            {
+                self.suggestions
+                    .iter()
+                    .find(|s| {
+                        let at = self
+                            .camera
+                            .project(r, s.x as f32 + 0.5, s.y as f32 + 0.5, 0.);
+                        at.distance(screen) < 14.
+                    })
+                    .cloned()
+            } else {
+                None
+            };
+            if let Some(sugg) = hovered_suggestion {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                egui::show_tooltip_at_pointer(
+                    ctx,
+                    ui.layer_id(),
+                    egui::Id::new("suggestion_tip"),
+                    |ui| {
+                        ui.label(format!(
+                            "{} {} – {} ({})",
+                            sugg.kind.icon(),
+                            sugg.name,
+                            sugg.kind.label(),
+                            sugg.style.label()
+                        ));
+                        ui.small(sugg.reason);
+                        ui.small("Klicka för att grunda by här.");
+                    },
+                );
+                if !translating && response.clicked() {
+                    self.found_suggested_village(
+                        &sugg,
+                        self.tool != Tool::Village || self.village_buildings,
+                    );
+                    return;
+                }
+            }
             if self.tool == Tool::Pan && response.double_clicked() {
-                self.camera.scale = (self.camera.scale * 3.).clamp(6., building::MAX_ZOOM);
-                let h = self.camera.display_height(hit, &self.world);
-                self.camera.pin(r, r.center(), hit, h);
-                self.camera.clamp(&self.world);
+                self.zoom(
+                    r,
+                    screen,
+                    (self.camera.scale * 3.).clamp(ZOOM_TILT_END, building::MAX_ZOOM),
+                );
+            } else if !translating && self.tool == Tool::Figure && response.clicked() {
+                let (w, h) = (
+                    self.world.base.level.w as f32,
+                    self.world.base.level.h as f32,
+                );
+                if (0. ..w).contains(&hit.x) && (0. ..h).contains(&hit.y) {
+                    self.walker = Some(Walker::new(hit, view::looking(self.camera)));
+                    self.first_person = true;
+                    self.status = "Gubben står på plats. Esc går tillbaka till kartan.".into();
+                } else {
+                    self.status = "Ställ gubben inom kartan.".into();
+                }
             } else if self.tool == Tool::Shore && !space && !translating && response.clicked() {
                 self.shore_click(crate::terrain::pick_ground(
                     self.camera,
@@ -1006,33 +1369,9 @@ impl Editor {
                         x: hit.x.floor() as u32,
                         y: hit.y.floor() as u32,
                     };
-                    match self.world.add_village(village.clone()) {
-                        Ok(marker) if !self.village_buildings => {
-                            self.record(marker);
-                            self.status = format!("{} fick en ortmarkör.", village.name);
-                            self.village_name.clear();
-                        }
-                        Ok(marker) => {
-                            let spot = building::snapped(hit.x, hit.y, 1);
-                            let s = Settings {
-                                brush: Brush::Village,
-                                ..Settings::default()
-                            };
-                            match building::design(&self.world, &s, spot, None) {
-                                Ok(plan) => {
-                                    let cmd = self.world.place_stamp(&s, spot, plan, Some(village));
-                                    self.mesh = None;
-                                    self.record(cmd);
-                                    self.status = "Orten och husen placerades.".into();
-                                }
-                                Err(_) => {
-                                    self.record(marker);
-                                    self.status="Orten markerades. Placera hus på den torra marken i byggläget.".into();
-                                }
-                            }
-                            self.village_name.clear();
-                        }
-                        Err(msg) => self.status = msg.into(),
+                    let spot = building::snapped(hit.x, hit.y, 1);
+                    if self.found_settlement(village, spot, self.village_buildings, None) {
+                        self.village_name.clear();
                     }
                 } else {
                     self.status = "Placera orten på torr mark.".into();
@@ -1073,9 +1412,14 @@ impl Editor {
         } else {
             Vec::new()
         };
-        if self.camera.voxel || self.show_places || self.tool == Tool::Atlas {
+        if self.camera.voxel
+            || self.show_places
+            || self.show_suggestions
+            || self.tool == Tool::Atlas
+        {
             self.markers(&p, r, false, occupied);
         }
+        self.figure_marker(&p, r);
         if self.tool == Tool::Select {
             self.house_overlay(&p, r, point);
         }
@@ -1165,6 +1509,137 @@ impl Editor {
             Color32::WHITE,
         );
     }
+    fn figure_marker(&self, p: &Painter, r: Rect) {
+        let Some(me) = self.walker else { return };
+        let z = self.camera.display_height(me.at(), &self.world);
+        let feet = self.camera.project(r, me.pos[0], me.pos[1], z);
+        if !r.expand(20.).contains(feet) {
+            return;
+        }
+        let [fx, fy] = me.forward();
+        let ahead = self.camera.project(r, me.pos[0] + fx, me.pos[1] + fy, z) - feet;
+        let ahead = ahead.normalized() * 15.;
+        let ink = Color32::from_rgb(43, 48, 48);
+        let line = |a: Pos2, b: Pos2| {
+            p.line_segment([a, b], Stroke::new(4.5_f32, ink));
+            p.line_segment([a, b], Stroke::new(2.2_f32, GOLD));
+        };
+        line(feet, feet + ahead);
+        let hip = feet - vec2(0., 9.);
+        let neck = hip - vec2(0., 9.);
+        line(hip, neck);
+        line(hip, feet + vec2(-4., 0.));
+        line(hip, feet + vec2(4., 0.));
+        line(neck + vec2(0., 2.), neck + vec2(-5., 7.));
+        line(neck + vec2(0., 2.), neck + vec2(5., 7.));
+        p.circle(neck - vec2(0., 4.), 4., GOLD, Stroke::new(1.5_f32, ink));
+    }
+    fn first_person_canvas(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.add_space(9.);
+            ui.label(RichText::new("Förstapersonsvy").strong());
+            ui.separator();
+            ui.label(
+                RichText::new(
+                    "W A S D går  ·  Skift springer  ·  Dra för att se dig om  ·  Esc avslutar",
+                )
+                .color(MUTED)
+                .size(12.),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Tillbaka till kartan").clicked() {
+                    self.first_person = false;
+                }
+            });
+        });
+        let (r, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        self.canvas = r;
+        let Some(mut me) = self.walker else { return };
+        let ctx = ui.ctx().clone();
+        use egui::Key;
+        let (dt, ahead, right, turn, run, delta) = ctx.input(|i| {
+            let down = |k| f32::from(u8::from(i.key_down(k)));
+            (
+                i.stable_dt.min(0.1),
+                down(Key::W) + down(Key::ArrowUp) - down(Key::S) - down(Key::ArrowDown),
+                down(Key::D) - down(Key::A),
+                down(Key::ArrowRight) - down(Key::ArrowLeft),
+                i.modifiers.shift,
+                i.pointer.delta(),
+            )
+        });
+        if response.dragged() {
+            me.yaw += delta.x * 0.005;
+            me.pitch = (me.pitch - delta.y * 0.005).clamp(-1.2, 1.2);
+        }
+        if turn != 0. {
+            me.yaw += turn * 1.8 * dt;
+        }
+        if ahead != 0. || right != 0. {
+            let speed = firstperson::WALK * if run { 6. } else { 1. } * dt;
+            let norm = ahead.hypot(right);
+            me.walk(&self.world, ahead / norm * speed, right / norm * speed);
+        }
+        if ahead != 0. || right != 0. || turn != 0. {
+            ctx.request_repaint();
+        }
+        self.walker = Some(me);
+        if !self.first_person {
+            return;
+        }
+        // Render at reduced resolution and let the GPU scale it up.
+        let width = ((r.width() / 1.6) as usize).clamp(160, 800);
+        let height = ((width as f32 * r.height() / r.width().max(1.)) as usize).max(90);
+        let stamp = self.revision ^ self.world.build.generation.rotate_left(32);
+        let fresh = self
+            .view_image
+            .as_ref()
+            .is_some_and(|(m, size, s, _)| *m == me && *size == [width, height] && *s == stamp);
+        if !fresh {
+            let image = firstperson::render(&self.world, &me, width, height);
+            match &mut self.view_image {
+                Some((m, size, s, texture)) => {
+                    texture.set(image, egui::TextureOptions::LINEAR);
+                    (*m, *size, *s) = (me, [width, height], stamp);
+                }
+                None => {
+                    let texture =
+                        ctx.load_texture("Förstapersonsvy", image, egui::TextureOptions::LINEAR);
+                    self.view_image = Some((me, [width, height], stamp, texture));
+                }
+            }
+        }
+        let p = ui.painter_at(r);
+        let texture = &self.view_image.as_ref().unwrap().3;
+        p.image(
+            texture.id(),
+            r,
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+        let c = r.center();
+        for (a, b) in [(vec2(-7., 0.), vec2(7., 0.)), (vec2(0., -7.), vec2(0., 7.))] {
+            p.line_segment(
+                [c + a, c + b],
+                Stroke::new(1.2_f32, Color32::from_white_alpha(170)),
+            );
+        }
+        p.text(
+            r.left_top() + vec2(14., 12.),
+            Align2::LEFT_TOP,
+            format!("{}   X {:.2}   Y {:.2}", me.compass(), me.pos[0], me.pos[1]),
+            FontId::monospace(13.),
+            Color32::WHITE,
+        );
+        if response.hovered() {
+            ctx.set_cursor_icon(if response.dragged() {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::Grab
+            });
+        }
+        self.hovered = None;
+    }
     fn paint_world(&mut self, p: &Painter, r: Rect, ctx: &egui::Context, exporting: bool) {
         p.rect_filled(r, 0., view::SEA);
         if self.show_grid {
@@ -1227,7 +1702,12 @@ impl Editor {
             .as_ref()
             .is_some_and(|m| m.rect == r && m.camera == self.camera && m.generation == generation);
         if !fresh {
-            self.emitters = crate::ambient::visible(r, self.camera, &self.world);
+            self.emitters = crate::ambient::visible_with_wildlife(
+                r,
+                self.camera,
+                &self.world,
+                self.show_wildlife,
+            );
             // Sub-tile terrain uses the same projected columns at every detailed zoom.
             let mut pan = if self.camera.voxel && crate::terrain::lod(self.camera) < 4 {
                 let previous = self.mesh.take().filter(|m| m.generation == generation);
@@ -1255,7 +1735,12 @@ impl Editor {
             p.add(egui::Shape::Mesh(
                 self.mesh.as_ref().unwrap().geometry.clone(),
             ));
-            crate::ambient::paint(p, &self.emitters, ctx.input(|i| i.time));
+            let time = if exporting {
+                0.0
+            } else {
+                ctx.input(|i| i.time)
+            };
+            crate::ambient::paint(p, &self.emitters, time);
         }
         if self.camera.voxel {
             if let Some(pass) = &self.sunlight {
@@ -1276,12 +1761,13 @@ impl Editor {
         }
     }
     fn markers(&self, p: &Painter, r: Rect, exporting: bool, mut occupied: Vec<Rect>) {
-        if !self.camera.voxel && self.camera.scale < 12. {
+        let places = exporting || self.show_places || self.camera.voxel || self.tool == Tool::Atlas;
+        if places && !self.camera.voxel && self.camera.scale < 12. {
             self.homesteads(p, r);
         }
         let ivory = Color32::from_rgb(255, 235, 191);
         let ink = Color32::from_rgb(43, 48, 48);
-        for v in &self.world.villages {
+        for v in self.world.villages.iter().filter(|_| places) {
             let xy = pos2(v.x as f32 + 0.5, v.y as f32 + 0.5);
             let at =
                 self.camera
@@ -1350,6 +1836,134 @@ impl Editor {
                 p.galley(bounds.min, label, ivory);
             }
         }
+        if !exporting && !self.camera.voxel && self.camera.scale < 6.0 && self.show_suggestions {
+            let teal = Color32::from_rgb(132, 206, 224);
+            let bg = Color32::from_rgba_unmultiplied(21, 32, 38, 190);
+            for s in &self.suggestions {
+                let xy = pos2(s.x as f32 + 0.5, s.y as f32 + 0.5);
+                let at = self.camera.project(r, xy.x, xy.y, 0.);
+                if !r.expand(8.).contains(at) {
+                    continue;
+                }
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        at + vec2(0., -7.),
+                        at + vec2(7., 0.),
+                        at + vec2(0., 7.),
+                        at + vec2(-7., 0.),
+                    ],
+                    bg,
+                    Stroke::new(1.5_f32, teal),
+                ));
+                let text = format!("{} {}", s.kind.icon(), s.name);
+                let label = p.layout_no_wrap(text, FontId::proportional(12.), teal);
+                let size = label.size();
+                let box_ = Rect::from_min_size(at + vec2(10., -size.y / 2.), size);
+                if r.contains_rect(box_) && occupied.iter().all(|b| !b.intersects(box_)) {
+                    occupied.push(box_.expand(2.));
+                    p.galley_with_override_text_color(box_.min + vec2(1., 1.), label.clone(), ink);
+                    p.galley(box_.min, label, teal);
+                }
+            }
+        }
+    }
+    fn found_settlement(
+        &mut self,
+        village: Village,
+        spot: Spot,
+        buildings: bool,
+        suggestion: Option<&crate::settlement::Suggestion>,
+    ) -> bool {
+        if suggestion.is_some()
+            && !crate::settlement::permits_marker(&self.world, village.x, village.y)
+        {
+            self.status = "Förslaget berör ett skyddat område.".into();
+            return false;
+        }
+        let style = self.build_settings.style;
+        let settings = Settings {
+            brush: Brush::Village,
+            style: suggestion
+                .filter(|_| style == building::VillageStyle::Auto)
+                .map_or(style, |s| s.style),
+            village_size: self.build_settings.village_size,
+            enclosure: self.build_settings.enclosure,
+            ..Settings::default()
+        };
+        let mut status = format!("{} fick en ortmarkör.", village.name);
+        let plan = if buildings {
+            match building::design(&self.world, &settings, spot, None) {
+                Ok(plan)
+                    if suggestion.is_some()
+                        && !crate::settlement::permits_settlement(
+                            &self.world,
+                            &settings,
+                            spot,
+                            &plan,
+                        ) =>
+                {
+                    self.status =
+                        "Byn ryms inte här utanför skyddade områden och upptagna tomter.".into();
+                    return false;
+                }
+                Ok(plan) => Some(plan),
+                Err(reason) if suggestion.is_some() => {
+                    self.status = reason.into();
+                    return false;
+                }
+                Err(reason) => {
+                    status = format!("{status} {reason}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let marker = match self.world.add_village(village.clone()) {
+            Ok(marker) => marker,
+            Err(reason) => {
+                self.status = reason.into();
+                return false;
+            }
+        };
+        let cmd = if let Some(plan) = plan {
+            status = format!("Grundade {} och placerade byhusen.", village.name);
+            self.mesh = None;
+            self.world.place_stamp(&settings, spot, plan, Some(village))
+        } else {
+            marker
+        };
+        self.status = status;
+        self.record(cmd);
+        true
+    }
+
+    fn found_suggested_village(
+        &mut self,
+        s: &crate::settlement::Suggestion,
+        buildings: bool,
+    ) -> bool {
+        let village = Village {
+            city: if self.tool == Tool::Village {
+                self.village_is_city
+            } else {
+                s.kind == crate::settlement::SettlementKind::Harbor
+            },
+            name: s.name.clone(),
+            x: s.x,
+            y: s.y,
+        };
+        let spot = building::snapped(s.x as f32 + 0.5, s.y as f32 + 0.5, 1);
+        self.found_settlement(village, spot, buildings, Some(s))
+    }
+
+    fn build_all_suggestions(&mut self) {
+        let list = self.suggestions.clone();
+        let count = list
+            .iter()
+            .filter(|s| self.found_suggested_village(s, true))
+            .count();
+        self.status = format!("Grundade {count} föreslagna orter.");
     }
 }
 
@@ -1372,6 +1986,10 @@ impl eframe::App for Editor {
             return;
         }
         self.shortcuts(ctx);
+        if self.suggestions_dirty {
+            self.suggestions = crate::settlement::suggest(&self.world);
+            self.suggestions_dirty = false;
+        }
         self.top(ctx);
         egui::TopBottomPanel::bottom("status")
             .exact_height(30.)
@@ -1478,6 +2096,12 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: &str, selected: bool) -> bool {
             path(&[(-5., -1.), (-5., 6.), (5., 6.), (5., -1.)]);
         }
         Tool::Build | Tool::Select | Tool::Atlas | Tool::Shore => {}
+        Tool::Figure => {
+            p.circle_stroke(icon + vec2(0., -6.), 2.6, line);
+            path(&[(0., -3.), (0., 3.)]);
+            path(&[(-4., 8.), (0., 3.), (4., 8.)]);
+            path(&[(-5., 0.), (0., -2.), (5., 0.)]);
+        }
         Tool::Pan => {
             path(&[(-7., 0.), (7., 0.)]);
             path(&[(0., -7.), (0., 7.)]);
@@ -1632,6 +2256,10 @@ mod tests {
             frame(&mut ed, vec![button(at, false)]);
             shapes = frame(&mut ed, vec![]);
         }
+        // Switching views animates for MOTION_SECONDS.
+        for _ in 0..6 {
+            shapes = frame(&mut ed, vec![]);
+        }
         assert!(!ed.camera.voxel);
         assert_eq!(ed.world.houses[&id].turn, (original.turn + 1) % 4);
         assert_eq!(ed.world.houses[&id].door, original.door);
@@ -1644,6 +2272,9 @@ mod tests {
                     vec![egui::Event::PointerMoved(at), button(at, true)],
                 );
                 frame(&mut ed, vec![button(at, false)]);
+                for _ in 0..6 {
+                    frame(&mut ed, vec![]);
+                }
             }
             assert_eq!(ed.camera.voxel, voxel);
             ed.selected_house = None;
@@ -1749,6 +2380,7 @@ mod tests {
             center: [530.5, 380.5],
             scale: 22.,
             voxel: false,
+            ..Camera::default()
         };
         ed.tool = Tool::Biome;
         ed.biome = Some(crate::import::Terrain::Desert);
@@ -1817,6 +2449,166 @@ mod tests {
     }
 
     #[test]
+    fn figure_placed_in_voxel_view_opens_first_person_and_walks_with_keys() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, Some("--byggexempel".into()));
+        ed.change_tool(Tool::Figure);
+        ed.camera = Camera {
+            center: [512., 384.],
+            scale: building::BUILD_ZOOM,
+            voxel: true,
+            ..Camera::default()
+        };
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1100., 720.));
+        let mut tick = 0;
+        let mut frame = |ed: &mut Editor, events: Vec<egui::Event>| {
+            tick += 1;
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(tick as f64 / 20.),
+                predicted_dt: 1. / 20.,
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| ed.canvas(ui));
+            });
+        };
+        frame(&mut ed, vec![]);
+        let street = pos2(511., 384.);
+        let z = ed.camera.display_height(street, &ed.world);
+        ed.camera.pin(ed.canvas, ed.canvas.center(), street, z);
+        let pos = ed.camera.project(ed.canvas, street.x, street.y, z);
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut ed, vec![egui::Event::PointerMoved(pos), click(true)]);
+        frame(&mut ed, vec![click(false)]);
+        let me = ed.walker.expect("gubben står på kartan");
+        assert!(ed.first_person);
+        // The figure stands on the first surface under the pointer, roofs included.
+        let (expected, _) = ed.camera.pick(ed.canvas, pos, &ed.world);
+        assert!(me.at().distance(expected) < 1e-3, "{:?}", me.pos);
+        assert_eq!(me.yaw, view::looking(ed.camera));
+        // Walk east along the village street.
+        let me = Walker::new(street, 0.);
+        ed.walker = Some(me);
+        frame(&mut ed, vec![]);
+        assert!(ed.view_image.is_some(), "vyn ritades");
+        let key = |pressed| egui::Event::Key {
+            key: egui::Key::W,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut ed, vec![key(true)]);
+        for _ in 0..10 {
+            frame(&mut ed, vec![]);
+        }
+        frame(&mut ed, vec![key(false)]);
+        let moved = ed.walker.unwrap().at().distance(me.at());
+        assert!(moved > 0.05, "W flyttar gubben framåt: {moved}");
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![esc],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| ed.shortcuts(ctx));
+        assert!(!ed.first_person, "Esc går tillbaka till kartan");
+    }
+
+    #[test]
+    fn tab_tips_smoothly_between_views_and_q_turns_around_the_centre() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, Some("--byggexempel".into()));
+        ed.change_tool(Tool::Pan);
+        ed.camera = Camera {
+            center: [512.3, 384.6],
+            scale: 24.,
+            voxel: false,
+            ..Camera::default()
+        };
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1100., 720.));
+        let mut tick = 0;
+        let mut frame = |ed: &mut Editor, events: Vec<egui::Event>| {
+            tick += 1;
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(tick as f64 / 20.),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                ed.shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| ed.canvas(ui));
+            });
+        };
+        let press = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        frame(&mut ed, vec![]);
+        let r = ed.canvas;
+        // The focus point may hide behind a tree in some frames; its position must not move.
+        let centred = |ed: &Editor, p: Pos2| {
+            let z = ed.camera.display_height(p, &ed.world);
+            ed.camera.project(r, p.x, p.y, z).distance(r.center())
+        };
+        let focus = ed.camera.pick(r, r.center(), &ed.world).0;
+        frame(&mut ed, press(egui::Key::Tab));
+        let mut blends = vec![];
+        for _ in 0..14 {
+            frame(&mut ed, vec![]);
+            blends.push(ed.camera.blend);
+            let off = centred(&ed, focus);
+            assert!(off < 1., "mitten står still: {off} px");
+        }
+        assert!(ed.camera.voxel && ed.motion.is_none());
+        assert_eq!(ed.camera.blend, 1.);
+        assert!(
+            blends.iter().any(|&b| b > 0.1 && b < 0.9),
+            "mellanlägen: {blends:?}"
+        );
+        assert!(blends.windows(2).all(|w| w[0] <= w[1]));
+        let (seen, height) = ed.camera.pick(r, r.center(), &ed.world);
+        frame(&mut ed, press(egui::Key::Q));
+        for _ in 0..14 {
+            frame(&mut ed, vec![]);
+        }
+        assert!((ed.camera.turn - (view::SKEW - 90.).rem_euclid(360.)).abs() < 1e-3);
+        let off = ed
+            .camera
+            .project(r, seen.x, seen.y, height)
+            .distance(r.center());
+        assert!(off < 1., "vridningen sker runt mitten: {off} px");
+        // Back on the map, whatever was seen at the centre stays there.
+        let seen = ed.camera.pick(r, r.center(), &ed.world).0;
+        frame(&mut ed, press(egui::Key::Tab));
+        for _ in 0..14 {
+            frame(&mut ed, vec![]);
+        }
+        assert!(!ed.camera.voxel && ed.camera.blend == 1.);
+        let here = ed.camera.pick(r, r.center(), &ed.world).0;
+        assert!(here.distance(seen) < 0.05, "tillbaka på kartan: {here:?}");
+    }
+
+    #[test]
     fn fast_drag_between_two_frames_keeps_entire_path_as_one_undo_step() {
         let ctx = egui::Context::default();
         let mut editor = Editor::new(&ctx, None);
@@ -1824,6 +2616,7 @@ mod tests {
             center: [700.5, 630.5],
             scale: 6.,
             voxel: false,
+            ..Camera::default()
         };
         editor.tool = Tool::Sculpt;
         editor.land_brush.radius = 2.;
@@ -1860,5 +2653,35 @@ mod tests {
         assert!(editor.world.edits.is_empty());
         editor.history(true);
         assert!(editor.world.edits.len() > 50);
+    }
+
+    #[test]
+    fn zooming_into_map_tilts_smoothly_into_voxel_view_and_back() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, None);
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(960., 720.));
+        ed.camera = Camera {
+            voxel: false,
+            center: [700., 630.],
+            scale: 1.5,
+            ..Camera::default()
+        };
+        let cursor = pos2(480., 360.);
+        ed.zoom(r, cursor, 4.0);
+        assert!(!ed.camera.voxel);
+
+        ed.zoom(r, cursor, 10.0);
+        assert!(ed.camera.voxel);
+        assert!(ed.camera.blend > 0. && ed.camera.blend < 1.);
+
+        ed.zoom(r, cursor, 18.0);
+        assert!(ed.camera.voxel && ed.camera.blend == 1.);
+
+        ed.zoom(r, cursor, 10.0);
+        assert!(ed.camera.voxel);
+        assert!(ed.camera.blend > 0. && ed.camera.blend < 1.);
+
+        ed.zoom(r, cursor, 4.0);
+        assert!(!ed.camera.voxel && ed.camera.blend == 1.);
     }
 }

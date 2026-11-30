@@ -139,6 +139,141 @@ impl Material {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HouseKind {
+    #[default]
+    Cottage,
+    Longhouse,
+    Hut,
+    LShape,
+    Tower,
+    Smithy,
+}
+impl HouseKind {
+    pub const ALL: [Self; 6] = [
+        Self::Cottage,
+        Self::Longhouse,
+        Self::Hut,
+        Self::LShape,
+        Self::Tower,
+        Self::Smithy,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cottage => "Stuga",
+            Self::Longhouse => "Långhus",
+            Self::Hut => "Hydda",
+            Self::LShape => "Vinkelhus",
+            Self::Tower => "Tornhus",
+            Self::Smithy => "Smedja",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VillageSize {
+    #[default]
+    Small,
+    Medium,
+    Large,
+    Fortress,
+    Citadel,
+}
+impl VillageSize {
+    pub const ALL: [Self; 5] = [
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::Fortress,
+        Self::Citadel,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Liten (5)",
+            Self::Medium => "Mellan (10)",
+            Self::Large => "Stor (18)",
+            Self::Fortress => "Ringborg",
+            Self::Citadel => "Citadell",
+        }
+    }
+    pub fn is_castle(self) -> bool {
+        matches!(self, Self::Fortress | Self::Citadel)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VillageStyle {
+    Auto,
+    Medieval,
+    Nordic,
+    Coastal,
+    Desert,
+    Jungle,
+    #[default]
+    Classic,
+}
+impl VillageStyle {
+    pub const ALL: [Self; 7] = [
+        Self::Classic,
+        Self::Auto,
+        Self::Medieval,
+        Self::Nordic,
+        Self::Coastal,
+        Self::Desert,
+        Self::Jungle,
+    ];
+    pub const CONCRETE: [Self; 6] = [
+        Self::Classic,
+        Self::Medieval,
+        Self::Nordic,
+        Self::Coastal,
+        Self::Desert,
+        Self::Jungle,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Anpassad (Biom)",
+            Self::Classic => "Klassisk",
+            Self::Medieval => "Medeltida",
+            Self::Nordic => "Nordisk",
+            Self::Coastal => "Kustby",
+            Self::Desert => "Öken",
+            Self::Jungle => "Djungel",
+        }
+    }
+    pub fn for_terrain(t: Option<crate::import::Terrain>, near_sea: bool) -> Self {
+        use crate::import::Terrain;
+        match t {
+            Some(Terrain::Desert | Terrain::Sandstone) => Self::Desert,
+            Some(Terrain::Jungle) => Self::Jungle,
+            Some(Terrain::Taiga) => Self::Nordic,
+            Some(Terrain::Beach) => Self::Coastal,
+            _ if near_sea => Self::Coastal,
+            _ => Self::Medieval,
+        }
+    }
+    pub fn resolve(self, w: &World, cell_x: i32, cell_y: i32) -> Self {
+        if self != Self::Auto {
+            return self;
+        }
+        let kind = w.base.imported.as_ref().and_then(|m| m.at(cell_x, cell_y));
+        let mut near_sea = false;
+        for dy in -6..=6 {
+            for dx in -6..=6 {
+                let n = w.cell(cell_x + dx, cell_y + dy);
+                if !n.land() {
+                    near_sea = true;
+                    break;
+                }
+            }
+            if near_sea {
+                break;
+            }
+        }
+        Self::for_terrain(kind, near_sea)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Column {
     #[serde(default, skip_serializing_if = "unowned")]
@@ -310,6 +445,10 @@ pub struct Settings {
     pub slate: bool,
     pub dye: Dye,
     pub pine: bool,
+    pub style: VillageStyle,
+    pub house_kind: HouseKind,
+    pub village_size: VillageSize,
+    pub enclosure: bool,
     pub material: Material,
 }
 impl Default for Settings {
@@ -328,6 +467,10 @@ impl Default for Settings {
             slate: false,
             dye: Dye::Madder,
             pine: false,
+            style: VillageStyle::Classic,
+            house_kind: HouseKind::Cottage,
+            village_size: VillageSize::Small,
+            enclosure: true,
             material: Material::Stone,
         }
     }
@@ -369,24 +512,294 @@ fn datum(w: &World, p: Spot) -> u16 {
 }
 
 pub(crate) fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool) {
-    let cap = if slate {
-        Material::Slate
+    house_styled(plan, w, p, turn, slate, long, VillageStyle::Classic);
+}
+
+pub(crate) fn house_styled(
+    plan: &mut Plan,
+    w: &World,
+    p: Spot,
+    turn: i32,
+    slate: bool,
+    long: bool,
+    style: VillageStyle,
+) {
+    let kind = if long {
+        HouseKind::Longhouse
     } else {
-        Material::Tile
+        HouseKind::Cottage
     };
-    // A level foundation and roof ridge span the whole footprint, even on a slope.
+    house_with_kind(plan, w, p, turn, slate, kind, style);
+}
+
+pub(crate) fn house_with_kind(
+    plan: &mut Plan,
+    w: &World,
+    p: Spot,
+    turn: i32,
+    slate: bool,
+    kind: HouseKind,
+    style: VillageStyle,
+) {
+    let style = if style == VillageStyle::Auto {
+        VillageStyle::Medieval
+    } else {
+        style
+    };
+    let (wall, frame_mat, default_cap, alt_cap, chimney_mat) = match style {
+        VillageStyle::Nordic => (
+            Material::Timber,
+            Material::Stone,
+            Material::Slate,
+            Material::Tile,
+            Material::Stone,
+        ),
+        VillageStyle::Coastal => (
+            Material::Plaster,
+            Material::Slate,
+            Material::Slate,
+            Material::Tile,
+            Material::Stone,
+        ),
+        VillageStyle::Desert => (
+            Material::Sandstone,
+            Material::Sand,
+            Material::Sandstone,
+            Material::Tile,
+            Material::Sandstone,
+        ),
+        VillageStyle::Jungle => (
+            Material::Timber,
+            Material::Timber,
+            Material::Palm,
+            Material::Tile,
+            Material::Stone,
+        ),
+        VillageStyle::Classic | VillageStyle::Medieval | VillageStyle::Auto => (
+            Material::Plaster,
+            Material::Timber,
+            Material::Tile,
+            Material::Slate,
+            Material::Stone,
+        ),
+    };
+    let cap = if slate { alt_cap } else { default_cap };
+    let long = kind == HouseKind::Longhouse;
     let end = if long { 10 } else { 7 };
     let floor = [(-end, -5), (end, -5), (end, 5), (-end, 5), (0, 0)]
         .map(|(x, y)| datum(w, offset(p, x, y, turn)))
         .into_iter()
         .max()
         .unwrap();
+
+    if kind == HouseKind::Hut {
+        for y in -6i32..=6 {
+            for x in -6i32..=6 {
+                let d2 = x * x + y * y;
+                if d2 > 34 {
+                    continue;
+                }
+                let dist = (d2 as f32).sqrt();
+                let is_door = y >= 4 && (0..=1).contains(&x);
+                let is_outer = d2 > 22;
+                let is_wall = d2 > 13 && !is_outer;
+                let (mut bottom, mut eave, mut top, mut side, mut col_cap) = if is_outer {
+                    (28, 30, 35, frame_mat, cap)
+                } else if is_wall {
+                    (0, 28, 40, if is_door { Material::Door } else { wall }, cap)
+                } else {
+                    let peak = if style == VillageStyle::Desert {
+                        (56. - dist * 2.5) as u8
+                    } else {
+                        (66. - dist * 5.2) as u8
+                    };
+                    (0, 30, peak.max(38), wall, cap)
+                };
+                if style == VillageStyle::Jungle {
+                    if is_door {
+                        bottom = 0;
+                        eave = 14;
+                        top = 14;
+                        side = Material::Timber;
+                        col_cap = Material::Timber;
+                    } else if is_outer {
+                        bottom = if x.abs() == 5 || y.abs() == 5 { 0 } else { 14 };
+                        eave = 30;
+                        top = 35;
+                    }
+                }
+                if x == 0 && y == 0 && style == VillageStyle::Nordic {
+                    top = 70;
+                    col_cap = chimney_mat;
+                }
+                plan.insert(
+                    offset(p, x, y, turn),
+                    Some(Column {
+                        owner: 0,
+                        floor,
+                        bottom,
+                        eave,
+                        top,
+                        side,
+                        cap: col_cap,
+                    }),
+                );
+            }
+        }
+        return;
+    }
+
+    if kind == HouseKind::Tower {
+        for y in -5i32..=5 {
+            for x in -5i32..=5 {
+                let edge = x.abs() == 5 || y.abs() == 5;
+                let corner = x.abs() == 5 && y.abs() == 5;
+                let door = y == 5 && (0..=1).contains(&x);
+                let window = edge && !corner && !door && (x.abs() <= 1 || y.abs() <= 1);
+                let side = if door {
+                    Material::Door
+                } else if corner {
+                    frame_mat
+                } else if window {
+                    Material::Glass
+                } else {
+                    wall
+                };
+                let (eave, top, col_cap) = match style {
+                    VillageStyle::Classic | VillageStyle::Medieval | VillageStyle::Desert => {
+                        let merlon = edge && ((x + y).rem_euclid(2) == 0);
+                        (76, if merlon { 92 } else { 84 }, frame_mat)
+                    }
+                    _ => {
+                        let ring = x.abs().max(y.abs());
+                        (74, (100 - ring * 5) as u8, cap)
+                    }
+                };
+                plan.insert(
+                    offset(p, x, y, turn),
+                    Some(Column {
+                        owner: 0,
+                        floor,
+                        bottom: 0,
+                        eave,
+                        top,
+                        side,
+                        cap: col_cap,
+                    }),
+                );
+            }
+        }
+        return;
+    }
+
+    let mirror = !matches!(style, VillageStyle::Classic | VillageStyle::Medieval)
+        && noise(p.0, p.1).is_multiple_of(2);
     for y in -6i32..=6 {
         for x in -end - 1..=end + 1 {
+            if kind == HouseKind::LShape && x < -1 && y > 1 {
+                // Courtyard garden in the missing L-wing quadrant.
+                let fence = x == -end || y == 5;
+                if fence && x >= -end && y <= 5 {
+                    plan.insert(
+                        offset(p, x, y, turn),
+                        Some(Column {
+                            owner: 0,
+                            floor,
+                            bottom: 0,
+                            eave: 12,
+                            top: 12,
+                            side: frame_mat,
+                            cap: frame_mat,
+                        }),
+                    );
+                } else if x == -4 && y == 3 {
+                    plan.insert(
+                        offset(p, x, y, turn),
+                        Some(Column {
+                            owner: 0,
+                            floor,
+                            bottom: 0,
+                            eave: 16,
+                            top: 18,
+                            side: Material::Timber,
+                            cap: if style == VillageStyle::Desert {
+                                Material::Palm
+                            } else {
+                                Material::Leaf
+                            },
+                        }),
+                    );
+                }
+                continue;
+            }
+
+            if kind == HouseKind::Smithy && x < 0 {
+                // Open-sided smithy work porch with glowing forge.
+                if x == -end - 1 || y.abs() == 6 {
+                    plan.insert(
+                        offset(p, x, y, turn),
+                        Some(Column {
+                            owner: 0,
+                            floor,
+                            bottom: 34,
+                            eave: 38,
+                            top: 44,
+                            side: Material::Timber,
+                            cap,
+                        }),
+                    );
+                } else if x == -end && y.abs() == 5 {
+                    plan.insert(
+                        offset(p, x, y, turn),
+                        Some(Column {
+                            owner: 0,
+                            floor,
+                            bottom: 0,
+                            eave: 36,
+                            top: 44,
+                            side: Material::Timber,
+                            cap,
+                        }),
+                    );
+                } else if (-5..=-3).contains(&x) && (-2..=0).contains(&y) {
+                    let fire = x == -4 && y == -1;
+                    plan.insert(
+                        offset(p, x, y, turn),
+                        Some(Column {
+                            owner: 0,
+                            floor,
+                            bottom: 0,
+                            eave: 18,
+                            top: if fire { 24 } else { 84 },
+                            side: Material::Stone,
+                            cap: if fire {
+                                Material::Flame
+                            } else {
+                                Material::Stone
+                            },
+                        }),
+                    );
+                } else {
+                    plan.insert(
+                        offset(p, x, y, turn),
+                        Some(Column {
+                            owner: 0,
+                            floor,
+                            bottom: 34,
+                            eave: 38,
+                            top: (44 + (6 - y.abs()) * 4) as u8,
+                            side: Material::Timber,
+                            cap,
+                        }),
+                    );
+                }
+                continue;
+            }
+
             let overhang = x.abs() == end + 1 || y.abs() == 6;
             let frame = x.abs() == end || y.abs() == 5;
             let side = if frame && (x.abs() == end && y.abs() >= 4 || x % 7 == -1) {
-                Material::Timber
+                frame_mat
             } else if y == 5 && (0..=1).contains(&x) {
                 Material::Door
             } else if (y.abs() == 5 && matches!(x, -5 | -4 | 4 | 5))
@@ -394,22 +807,160 @@ pub(crate) fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool,
             {
                 Material::Glass
             } else {
-                Material::Plaster
+                wall
             };
+            let mut bottom = if overhang { 41 } else { 0 };
+            let mut eave = 44;
+            let tower_side = if mirror {
+                x <= -1 && x >= -end
+            } else {
+                x >= 1 && x <= end
+            };
+            let mut top = match style {
+                VillageStyle::Desert => {
+                    if overhang {
+                        42
+                    } else if tower_side && y.abs() <= 4 {
+                        if x.abs() == 1 || x.abs() == end || y.abs() == 4 {
+                            75
+                        } else {
+                            70
+                        }
+                    } else if frame {
+                        48
+                    } else {
+                        42
+                    }
+                }
+                VillageStyle::Nordic => (44 + (6 - y.abs()) * 7) as u8,
+                VillageStyle::Coastal => {
+                    if y == 6 {
+                        12
+                    } else if (-2..=2).contains(&x) && (2..=5).contains(&y) {
+                        74
+                    } else {
+                        (48 + (6 - y.abs()) * 5) as u8
+                    }
+                }
+                VillageStyle::Jungle => {
+                    if y == 6 {
+                        22
+                    } else if y == 0 && (-2..=2).contains(&x) {
+                        80
+                    } else {
+                        (42 + (6 - y.abs()) * 5) as u8
+                    }
+                }
+                VillageStyle::Classic | VillageStyle::Medieval | VillageStyle::Auto => {
+                    (48 + (6 - y.abs()) * 5) as u8
+                }
+            };
+            let mut col_side = side;
+            let mut col_cap = cap;
+
+            match style {
+                VillageStyle::Classic => {}
+                VillageStyle::Medieval | VillageStyle::Auto => {
+                    if y == 6 && (-1..=2).contains(&x) {
+                        bottom = if x == -1 || x == 2 { 0 } else { 28 };
+                        eave = 30;
+                        top = 35;
+                        col_side = frame_mat;
+                    }
+                }
+                VillageStyle::Nordic => {
+                    if x.abs() == end + 1 && y == 0 {
+                        bottom = 0;
+                        eave = 82;
+                        top = 90;
+                        col_side = Material::Timber;
+                        col_cap = Material::Slate;
+                    } else if y == 6 && (-4..=-2).contains(&x) {
+                        bottom = 0;
+                        eave = 20;
+                        top = 25;
+                        col_side = Material::Timber;
+                    }
+                }
+                VillageStyle::Coastal => {
+                    if y == 6 && x.abs() <= end {
+                        bottom = 0;
+                        eave = if x.abs() == end { 22 } else { 12 };
+                        top = eave;
+                        col_side = Material::Timber;
+                        col_cap = Material::Timber;
+                    } else if (-2..=2).contains(&x) && (2..=5).contains(&y) {
+                        col_side = if y == 5 && x.abs() <= 1 {
+                            Material::Glass
+                        } else {
+                            wall
+                        };
+                    }
+                }
+                VillageStyle::Desert => {
+                    if y == 6 && (-1..=2).contains(&x) {
+                        bottom = if x == -1 || x == 2 { 0 } else { 26 };
+                        eave = 28;
+                        top = 33;
+                        col_side = Material::Timber;
+                        col_cap = Material::Tile;
+                    } else if tower_side && y.abs() <= 4 && !overhang {
+                        if (x.abs() == 1 || x.abs() == end) && y.abs() <= 1 {
+                            col_side = Material::Glass;
+                        } else if x.abs() == 1 || x.abs() == end || y.abs() == 4 {
+                            col_side = Material::Sandstone;
+                        }
+                    }
+                }
+                VillageStyle::Jungle => {
+                    if y == 6 && x.abs() <= end {
+                        if (0..=1).contains(&x) {
+                            bottom = 0;
+                            eave = 14;
+                            top = 14;
+                            col_side = Material::Timber;
+                            col_cap = Material::Timber;
+                        } else {
+                            let post = x.abs() == end || x % 4 == 0;
+                            bottom = if post { 0 } else { 16 };
+                            eave = 22;
+                            top = 22;
+                            col_side = Material::Timber;
+                            col_cap = Material::Timber;
+                        }
+                    } else if overhang && y.abs() == 6 && x.abs() == end + 1 {
+                        bottom = 0;
+                        eave = 42;
+                        top = 45;
+                        col_side = Material::Timber;
+                    }
+                }
+            }
+
             let mut c = Column {
                 owner: 0,
                 floor,
-                bottom: if overhang { 41 } else { 0 },
-                eave: 44,
-                top: (48 + (6 - y.abs()) * 5) as u8,
-                side,
-                cap,
+                bottom,
+                eave,
+                top,
+                side: col_side,
+                cap: col_cap,
             };
-            if c.bottom == 0 && !overhang && !frame && (4..=5).contains(&x) && (-2..=0).contains(&y)
+            let cx = if mirror {
+                (-5..=-4).contains(&x)
+            } else {
+                (4..=5).contains(&x)
+            };
+            if style != VillageStyle::Desert
+                && c.bottom == 0
+                && !overhang
+                && !frame
+                && cx
+                && (-2..=0).contains(&y)
             {
                 c.eave = c.top;
                 c.top = 91;
-                c.cap = Material::Stone;
+                c.cap = chimney_mat;
             }
             plan.insert(offset(p, x, y, turn), Some(c));
         }
@@ -603,7 +1154,7 @@ pub(crate) fn road_column(p: Spot) -> Column {
     Column::solid(material, 2)
 }
 
-fn line(plan: &mut Plan, a: Spot, b: Spot, width: i32, wall: bool, height: u8) {
+pub(crate) fn line(plan: &mut Plan, a: Spot, b: Spot, width: i32, wall: bool, height: u8) {
     along(a, b, |p| {
         disk(p, width as f32 * 0.5, |q| {
             let c = if wall {
@@ -635,8 +1186,16 @@ pub fn design(
             line(&mut plan, a, p, s.width, s.brush == Brush::Wall, s.height);
         }
         Brush::House | Brush::Village | Brush::MarketStall | Brush::Library => {
+            let style = s.style.resolve(w, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
             if s.brush == Brush::Village {
-                plan = village_roads(p, s.turn);
+                plan = stamp_roads(s, p);
+                if !s.classic_village() {
+                    village_props(&mut plan, p, s.turn, style);
+                    town_greenery(&mut plan, w, p, s.turn, style, s.village_size);
+                    if s.enclosure || s.village_size.is_castle() {
+                        village_enclosure(&mut plan, w, p, s.turn, style, s.village_size);
+                    }
+                }
             }
             for h in crate::houses::layout(s, p) {
                 let center = h.center();
@@ -646,7 +1205,7 @@ pub fn design(
                 } else if let Some(dye) = h.canopy {
                     market_stall(&mut plan, center, h.turn, h.ground_floor(w), dye);
                 } else {
-                    house(&mut plan, w, center, h.turn, h.slate, h.long);
+                    house_with_kind(&mut plan, w, center, h.turn, h.slate, h.kind, style);
                 }
             }
             if plan
@@ -704,6 +1263,28 @@ pub fn design(
     }
     if s.brush == Brush::Road {
         plan.retain(|&q, _| w.build.get(0, q).is_none_or(|c| c.owner == 0));
+        // Remove entire unowned trees touched by the road instead of slicing them in half.
+        let is_tree = |c: Column| {
+            c.owner == 0 && matches!(c.cap, Material::Leaf | Material::Birch | Material::Pine)
+        };
+        let mut queue: Vec<Spot> = plan
+            .keys()
+            .copied()
+            .filter(|&q| w.build.get(0, q).is_some_and(is_tree))
+            .collect();
+        let mut cleared = HashSet::new();
+        while let Some(cur) = queue.pop() {
+            if !cleared.insert(cur) || cleared.len() > 2048 {
+                continue;
+            }
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let n = (cur.0 + dx, cur.1 + dy);
+                if !cleared.contains(&n) && w.build.get(0, n).is_some_and(is_tree) {
+                    plan.entry(n).or_insert(None);
+                    queue.push(n);
+                }
+            }
+        }
     }
     if matches!(s.brush, Brush::Tree | Brush::Wall)
         && plan
@@ -724,9 +1305,112 @@ pub fn design(
     {
         return Err("Hela placeringen behöver ligga på torr mark.");
     }
+    if s.brush == Brush::Village {
+        let style = s.style.resolve(w, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
+        if style == VillageStyle::Coastal {
+            coastal_pier(&mut plan, w, p, s.turn, s.village_size);
+            if plan
+                .keys()
+                .any(|&q| w.build.get(0, q).is_some_and(|c| !c.is_path()))
+            {
+                return Err("Här står redan ett träd, en mur eller en byggnad.");
+            }
+        }
+    }
     Ok(plan)
 }
 pub(crate) const VILLAGE_HOUSES: [Spot; 5] = [(-23, -12), (0, -12), (23, -12), (-13, 12), (13, 12)];
+const SMALL_SLOTS: [(i32, i32, HouseKind); 5] = [
+    (-23, -12, HouseKind::Cottage),
+    (0, -12, HouseKind::Hut),
+    (23, -12, HouseKind::LShape),
+    (-13, 12, HouseKind::Longhouse),
+    (13, 12, HouseKind::Smithy),
+];
+const MEDIUM_SLOTS: [(i32, i32, HouseKind); 10] = [
+    (-38, -12, HouseKind::Hut),
+    (-16, -12, HouseKind::Cottage),
+    (16, -12, HouseKind::LShape),
+    (38, -12, HouseKind::Hut),
+    (-38, 12, HouseKind::Smithy),
+    (-16, 12, HouseKind::Longhouse),
+    (16, 12, HouseKind::Cottage),
+    (38, 12, HouseKind::Hut),
+    (-16, -32, HouseKind::Tower),
+    (16, 32, HouseKind::Hut),
+];
+const LARGE_SLOTS: [(i32, i32, HouseKind); 18] = [
+    (-62, -12, HouseKind::Hut),
+    (-40, -12, HouseKind::LShape),
+    (-14, -12, HouseKind::Longhouse),
+    (14, -12, HouseKind::Tower),
+    (40, -12, HouseKind::Cottage),
+    (62, -12, HouseKind::Hut),
+    (-62, 12, HouseKind::Hut),
+    (-40, 12, HouseKind::Smithy),
+    (-14, 12, HouseKind::Cottage),
+    (14, 12, HouseKind::LShape),
+    (40, 12, HouseKind::Longhouse),
+    (62, 12, HouseKind::Hut),
+    (-40, -32, HouseKind::Hut),
+    (-14, -32, HouseKind::Cottage),
+    (14, -32, HouseKind::Hut),
+    (40, -32, HouseKind::Tower),
+    (-14, 32, HouseKind::Hut),
+    (14, 32, HouseKind::Smithy),
+];
+const FORTRESS_SLOTS: [(i32, i32, HouseKind); 14] = [
+    (0, -14, HouseKind::Tower),
+    (-24, -14, HouseKind::Longhouse),
+    (24, -14, HouseKind::Longhouse),
+    (-24, 14, HouseKind::Smithy),
+    (0, 14, HouseKind::Cottage),
+    (24, 14, HouseKind::LShape),
+    (-42, -14, HouseKind::Hut),
+    (42, -14, HouseKind::Hut),
+    (-42, 14, HouseKind::Hut),
+    (42, 14, HouseKind::Hut),
+    (-14, -32, HouseKind::Cottage),
+    (14, -32, HouseKind::Cottage),
+    (-14, 32, HouseKind::Hut),
+    (14, 32, HouseKind::Hut),
+];
+const CITADEL_SLOTS: [(i32, i32, HouseKind); 12] = [
+    (0, -14, HouseKind::Tower),
+    (-22, -14, HouseKind::Longhouse),
+    (22, -14, HouseKind::Longhouse),
+    (-22, 14, HouseKind::Smithy),
+    (0, 14, HouseKind::Tower),
+    (22, 14, HouseKind::LShape),
+    (-40, -14, HouseKind::Cottage),
+    (40, -14, HouseKind::Cottage),
+    (-40, 14, HouseKind::Hut),
+    (40, 14, HouseKind::Hut),
+    (-14, -30, HouseKind::Cottage),
+    (14, 30, HouseKind::Smithy),
+];
+pub(crate) fn village_slots(size: VillageSize) -> &'static [(i32, i32, HouseKind)] {
+    match size {
+        VillageSize::Small => &SMALL_SLOTS,
+        VillageSize::Medium => &MEDIUM_SLOTS,
+        VillageSize::Large => &LARGE_SLOTS,
+        VillageSize::Fortress => &FORTRESS_SLOTS,
+        VillageSize::Citadel => &CITADEL_SLOTS,
+    }
+}
+impl Settings {
+    pub(crate) fn classic_village(&self) -> bool {
+        self.style == VillageStyle::Classic && self.village_size == VillageSize::Small
+    }
+}
+
+pub(crate) fn stamp_roads(s: &Settings, p: Spot) -> Plan {
+    if s.classic_village() {
+        village_roads(p, s.turn)
+    } else {
+        village_roads_sized(p, s.turn, s.village_size)
+    }
+}
 pub(crate) fn village_roads(p: Spot, turn: i32) -> Plan {
     let mut plan = Plan::new();
     line(
@@ -748,6 +1432,574 @@ pub(crate) fn village_roads(p: Spot, turn: i32) -> Plan {
         );
     }
     plan
+}
+pub(crate) fn village_roads_sized(p: Spot, turn: i32, size: VillageSize) -> Plan {
+    let mut plan = Plan::new();
+    let half_road = match size {
+        VillageSize::Small => 42,
+        VillageSize::Medium => 56,
+        VillageSize::Large => 82,
+        VillageSize::Fortress => 58,
+        VillageSize::Citadel => 54,
+    };
+    line(
+        &mut plan,
+        offset(p, -half_road, 0, turn),
+        offset(p, half_road, 0, turn),
+        6,
+        false,
+        0,
+    );
+    match size {
+        VillageSize::Small => {}
+        VillageSize::Medium => {
+            line(
+                &mut plan,
+                offset(p, 0, -44, turn),
+                offset(p, 0, 44, turn),
+                5,
+                false,
+                0,
+            );
+        }
+        VillageSize::Large => {
+            for x in [-27, 27] {
+                line(
+                    &mut plan,
+                    offset(p, x, -42, turn),
+                    offset(p, x, 42, turn),
+                    5,
+                    false,
+                    0,
+                );
+            }
+            line(
+                &mut plan,
+                offset(p, -48, -22, turn),
+                offset(p, 48, -22, turn),
+                4,
+                false,
+                0,
+            );
+            line(
+                &mut plan,
+                offset(p, -22, 22, turn),
+                offset(p, 22, 22, turn),
+                4,
+                false,
+                0,
+            );
+        }
+        VillageSize::Fortress | VillageSize::Citadel => {
+            let v_half = if size == VillageSize::Fortress {
+                50
+            } else {
+                42
+            };
+            line(
+                &mut plan,
+                offset(p, 0, -v_half, turn),
+                offset(p, 0, v_half, turn),
+                5,
+                false,
+                0,
+            );
+            for y in [-23, 23] {
+                line(
+                    &mut plan,
+                    offset(p, -44, y, turn),
+                    offset(p, 44, y, turn),
+                    4,
+                    false,
+                    0,
+                );
+            }
+        }
+    }
+    for &(x, y, _) in village_slots(size) {
+        let target_y = if y.abs() > 20 { 22 * y.signum() } else { 0 };
+        line(
+            &mut plan,
+            offset(p, x, y - 6 * y.signum(), turn),
+            offset(p, x, target_y, turn),
+            3,
+            false,
+            0,
+        );
+    }
+    plan
+}
+fn prop_col(bottom: u8, eave: u8, top: u8, side: Material, cap: Material) -> Option<Column> {
+    Some(Column {
+        owner: 0,
+        floor: FOLLOW,
+        bottom,
+        eave,
+        top,
+        side,
+        cap,
+    })
+}
+fn place_stall(plan: &mut Plan, p: Spot, turn: i32, cx: i32, cy: i32, awning: Material) {
+    for dy in -1i32..=1 {
+        for dx in -2i32..=2 {
+            let post = dx.abs() == 2 && dy.abs() == 1;
+            let c = if post {
+                prop_col(0, 30, 34, Material::Timber, awning)
+            } else if dy == 0 {
+                prop_col(0, 14, 14, Material::Timber, Material::Timber)
+            } else {
+                prop_col(28, 31, 35, Material::Timber, awning)
+            };
+            plan.insert(offset(p, cx + dx, cy + dy, turn), c);
+        }
+    }
+}
+fn place_lantern(plan: &mut Plan, p: Spot, turn: i32, cx: i32, cy: i32, post: Material) {
+    plan.insert(
+        offset(p, cx, cy, turn),
+        prop_col(0, 28, 35, post, Material::Flame),
+    );
+}
+pub(crate) fn village_props(plan: &mut Plan, p: Spot, turn: i32, style: VillageStyle) {
+    let style = if style == VillageStyle::Auto {
+        VillageStyle::Medieval
+    } else {
+        style
+    };
+    match style {
+        VillageStyle::Classic | VillageStyle::Medieval | VillageStyle::Auto => {
+            // Cobblestone plaza at (0, 0) + roofed stone well at (0, 10) off the main street.
+            for dy in -3i32..=3 {
+                for dx in -3i32..=3 {
+                    plan.insert(
+                        offset(p, dx, dy, turn),
+                        prop_col(0, 2, 2, Material::Stone, Material::Stone),
+                    );
+                }
+            }
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let c = if dx == 0 && dy == 0 {
+                        prop_col(0, 8, 8, Material::Stone, Material::Glass)
+                    } else if dx.abs() == 1 && dy == 0 {
+                        prop_col(0, 34, 46, Material::Stone, Material::Tile)
+                    } else {
+                        prop_col(0, 18, 18, Material::Stone, Material::Stone)
+                    };
+                    plan.insert(offset(p, dx, 10 + dy, turn), c);
+                }
+            }
+            place_stall(plan, p, turn, -29, 9, Material::Tile);
+            place_lantern(plan, p, turn, -28, 5, Material::Timber);
+            place_lantern(plan, p, turn, 27, 5, Material::Timber);
+        }
+        VillageStyle::Nordic => {
+            // Stone hearth firepit at (0, 10) + tall runestone at (0, 7).
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let c = if dx == 0 && dy == 0 {
+                        prop_col(0, 10, 14, Material::Coal, Material::Flame)
+                    } else {
+                        prop_col(0, 10, 10, Material::Stone, Material::Stone)
+                    };
+                    plan.insert(offset(p, dx, 10 + dy, turn), c);
+                }
+            }
+            plan.insert(
+                offset(p, 0, 7, turn),
+                prop_col(0, 38, 44, Material::Stone, Material::Granite),
+            );
+            place_stall(plan, p, turn, -29, 9, Material::Slate);
+            place_lantern(plan, p, turn, -28, 5, Material::Timber);
+            place_lantern(plan, p, turn, 27, 5, Material::Timber);
+        }
+        VillageStyle::Coastal => {
+            // Harbor stone beacon tower at (0, 10) + drying racks & crates at (-29, 9).
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let c = if dx == 0 && dy == 0 {
+                        prop_col(0, 56, 66, Material::Plaster, Material::Flame)
+                    } else {
+                        prop_col(0, 36, 40, Material::Stone, Material::Slate)
+                    };
+                    plan.insert(offset(p, dx, 10 + dy, turn), c);
+                }
+            }
+            for dx in -2i32..=2 {
+                let c = if dx.abs() == 2 {
+                    prop_col(0, 28, 28, Material::Timber, Material::Timber)
+                } else {
+                    prop_col(0, 14, 14, Material::Timber, Material::Timber)
+                };
+                plan.insert(offset(p, -29 + dx, 9, turn), c);
+            }
+            place_lantern(plan, p, turn, -28, 5, Material::Stone);
+            place_lantern(plan, p, turn, 27, 5, Material::Stone);
+        }
+        VillageStyle::Desert => {
+            // Oasis sandstone fountain at (0, 10) + bazaar awnings.
+            for dy in -2i32..=2 {
+                for dx in -2i32..=2 {
+                    let rim = dx.abs() == 2 || dy.abs() == 2;
+                    let c = if dx == 0 && dy == 0 {
+                        prop_col(0, 26, 26, Material::Sandstone, Material::Sandstone)
+                    } else if rim {
+                        prop_col(0, 14, 14, Material::Sandstone, Material::Sandstone)
+                    } else {
+                        prop_col(0, 10, 10, Material::Sandstone, Material::Glass)
+                    };
+                    plan.insert(offset(p, dx, 10 + dy, turn), c);
+                }
+            }
+            place_stall(plan, p, turn, -29, 9, Material::Tile);
+            place_stall(plan, p, turn, 27, 9, Material::Plaster);
+        }
+        VillageStyle::Jungle => {
+            // Stepped stone shrine at (0, 10) + torch totems.
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let c = if dx == 0 && dy == 0 {
+                        prop_col(0, 42, 46, Material::Granite, Material::Palm)
+                    } else if dx.abs() == 1 && dy.abs() == 1 {
+                        prop_col(0, 26, 32, Material::Stone, Material::Flame)
+                    } else {
+                        prop_col(0, 24, 24, Material::Granite, Material::Stone)
+                    };
+                    plan.insert(offset(p, dx, 10 + dy, turn), c);
+                }
+            }
+            place_lantern(plan, p, turn, -29, 9, Material::Timber);
+            place_lantern(plan, p, turn, -28, 5, Material::Timber);
+            place_lantern(plan, p, turn, 27, 5, Material::Timber);
+        }
+    }
+}
+
+fn town_greenery(
+    plan: &mut Plan,
+    w: &World,
+    p: Spot,
+    turn: i32,
+    style: VillageStyle,
+    size: VillageSize,
+) {
+    if size == VillageSize::Small {
+        return;
+    }
+    let spots: &[(i32, i32)] = match size {
+        VillageSize::Small => &[],
+        VillageSize::Medium => &[(-27, -26), (27, -26), (-27, 26), (27, 26)],
+        VillageSize::Large => &[
+            (-54, -26),
+            (54, -26),
+            (-54, 26),
+            (54, 26),
+            (-27, -29),
+            (27, 29),
+        ],
+        VillageSize::Fortress | VillageSize::Citadel => {
+            &[(-34, -30), (34, -30), (-34, 30), (34, 30)]
+        }
+    };
+    let cap = match style {
+        VillageStyle::Desert | VillageStyle::Jungle => Material::Palm,
+        VillageStyle::Nordic => Material::Pine,
+        _ => Material::Leaf,
+    };
+    for &(cx, cy) in spots {
+        let q = offset(p, cx, cy, turn);
+        if !dry(w, q) {
+            continue;
+        }
+        for dy in -2i32..=2 {
+            for dx in -2i32..=2 {
+                if dx * dx + dy * dy <= 5 {
+                    let cell = offset(p, cx + dx, cy + dy, turn);
+                    if dry(w, cell) {
+                        let trunk = dx == 0 && dy == 0;
+                        let h = 28 - (dx.abs() + dy.abs()) as u8 * 4;
+                        plan.insert(
+                            cell,
+                            prop_col(0, if trunk { h } else { 14 }, h + 8, Material::Timber, cap),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn enclosure_radii(size: VillageSize) -> (i32, i32, u8) {
+    match size {
+        VillageSize::Small => (42, 28, 12),
+        VillageSize::Medium => (56, 46, 22),
+        VillageSize::Large => (82, 50, 28),
+        VillageSize::Fortress => (58, 52, 38),
+        VillageSize::Citadel => (54, 44, 40),
+    }
+}
+
+pub(crate) fn village_enclosure(
+    plan: &mut Plan,
+    w: &World,
+    p: Spot,
+    turn: i32,
+    style: VillageStyle,
+    size: VillageSize,
+) {
+    let (rx, ry, base_h) = enclosure_radii(size);
+    let style = if style == VillageStyle::Auto {
+        VillageStyle::Medieval
+    } else {
+        style
+    };
+    let is_castle = size.is_castle();
+    let (wall_mat, cap_mat) = match style {
+        VillageStyle::Nordic => (Material::Timber, Material::Timber),
+        VillageStyle::Coastal => (
+            if is_castle {
+                Material::Stone
+            } else {
+                Material::Timber
+            },
+            if is_castle {
+                Material::Slate
+            } else {
+                Material::Timber
+            },
+        ),
+        VillageStyle::Desert => (Material::Sandstone, Material::Sandstone),
+        VillageStyle::Jungle => (
+            Material::Timber,
+            if is_castle {
+                Material::Palm
+            } else {
+                Material::Timber
+            },
+        ),
+        VillageStyle::Classic | VillageStyle::Medieval | VillageStyle::Auto => {
+            (Material::Stone, Material::Stone)
+        }
+    };
+
+    let banner_mat = match style {
+        VillageStyle::Nordic | VillageStyle::Coastal => Material::Slate,
+        VillageStyle::Jungle => Material::Palm,
+        _ => Material::Tile,
+    };
+
+    if size == VillageSize::Citadel {
+        // Citadel: square fortress with projecting corner bastions, water moat, and drawbridges.
+        let moat_out = 7i32;
+        for y in -(ry + moat_out)..=(ry + moat_out) {
+            for x in -(rx + moat_out)..=(rx + moat_out) {
+                let q = offset(p, x, y, turn);
+                if !dry(w, q) {
+                    continue;
+                }
+                let ax = x.abs();
+                let ay = y.abs();
+                let in_bastion =
+                    ax >= rx - 4 && ay >= ry - 4 && (ax - (rx - 4)) + (ay - (ry - 4)) <= 12;
+                let in_bastion_moat = ax >= rx - 5
+                    && ay >= ry - 5
+                    && (ax - (rx - 4)) + (ay - (ry - 4)) <= 18
+                    && !in_bastion;
+                let on_wall = ((ax == rx || ax == rx - 1) && ay <= ry)
+                    || ((ay == ry || ay == ry - 1) && ax <= rx)
+                    || in_bastion;
+                let on_moat = ((ax > rx && ax <= rx + 6 && ay <= ry + 6)
+                    || (ay > ry && ay <= ry + 6 && ax <= rx + 6)
+                    || in_bastion_moat)
+                    && !on_wall;
+                let gate_x = ay <= 3 && ax >= rx - 1;
+                let gate_y = ax <= 3 && ay >= ry - 1;
+
+                if gate_x || gate_y {
+                    if on_wall {
+                        let pole =
+                            (gate_x && ax == rx && ay == 2) || (gate_y && ay == ry && ax == 2);
+                        if pole {
+                            plan.insert(
+                                q,
+                                prop_col(36, 44, base_h + 30, Material::Timber, banner_mat),
+                            );
+                        } else {
+                            plan.insert(q, prop_col(36, 44, base_h + 12, wall_mat, cap_mat));
+                        }
+                    } else if on_moat {
+                        let rail = if gate_x { ay == 3 } else { ax == 3 };
+                        let top = if rail { 13 } else { 7 };
+                        plan.insert(
+                            q,
+                            prop_col(4, top - 1, top, Material::Timber, Material::Timber),
+                        );
+                    }
+                    continue;
+                }
+                if on_moat {
+                    plan.insert(q, prop_col(0, 2, 3, wall_mat, Material::Glass));
+                    continue;
+                }
+                if on_wall {
+                    let bastion_tip = in_bastion && (ax - (rx - 4)) + (ay - (ry - 4)) >= 11;
+                    let gate_post = (ax == rx && ay == 4) || (ay == ry && ax == 4);
+                    let merlon = ((x + y).rem_euclid(3) == 0) as u8 * 6;
+                    let h = if bastion_tip {
+                        base_h + 22
+                    } else if gate_post {
+                        base_h + 16
+                    } else {
+                        base_h + merlon
+                    };
+                    let top_mat = if bastion_tip || gate_post {
+                        Material::Flame
+                    } else {
+                        cap_mat
+                    };
+                    plan.insert(q, prop_col(0, h - 4, h, wall_mat, top_mat));
+                }
+            }
+        }
+        return;
+    }
+
+    // Rounded oval perimeter for Small/Medium/Large villages and Ringborg (Fortress) with moat & drawbridges.
+    let moat_pad = if is_castle { 8 } else { 0 };
+    for y in -(ry + moat_pad)..=(ry + moat_pad) {
+        for x in -(rx + moat_pad)..=(rx + moat_pad) {
+            let d = ((x as f32 / rx as f32).powi(2) + (y as f32 / ry as f32).powi(2)).sqrt();
+            let wall_inner = if is_castle { 0.96 } else { 0.975 };
+            let on_wall = (wall_inner..=1.015).contains(&d);
+            let on_moat = is_castle && (1.015..=1.14).contains(&d);
+            if !on_wall && !on_moat {
+                continue;
+            }
+            let q = offset(p, x, y, turn);
+            if !dry(w, q) {
+                continue;
+            }
+            let gate_x = y.abs() <= 3;
+            let gate_y = x.abs() <= 3 && size != VillageSize::Small;
+            let gate_open = gate_x || gate_y;
+
+            if gate_open {
+                if is_castle && on_wall {
+                    let pole = (gate_x && y.abs() == 2 && x.abs() >= rx - 1)
+                        || (gate_y && x.abs() == 2 && y.abs() >= ry - 1);
+                    if pole {
+                        plan.insert(
+                            q,
+                            prop_col(36, 44, base_h + 30, Material::Timber, banner_mat),
+                        );
+                    } else {
+                        plan.insert(q, prop_col(36, 44, base_h + 12, wall_mat, cap_mat));
+                    }
+                } else if on_moat {
+                    // Wooden drawbridge spanning across the castle moat!
+                    let rail = (gate_x && y.abs() == 3) || (gate_y && x.abs() == 3);
+                    let top = if rail { 13 } else { 7 };
+                    plan.insert(
+                        q,
+                        prop_col(4, top - 1, top, Material::Timber, Material::Timber),
+                    );
+                }
+                continue;
+            }
+            if on_moat {
+                plan.insert(q, prop_col(0, 2, 3, wall_mat, Material::Glass));
+                continue;
+            }
+
+            let gate_post = (y.abs() == 4 && x.abs() >= rx - 4)
+                || (size != VillageSize::Small && x.abs() == 4 && y.abs() >= ry - 4);
+            let corner_tower = is_castle && x.abs() > 16 && y.abs() > 16 && (x + y).abs() % 28 <= 2;
+            let h = match style {
+                VillageStyle::Nordic | VillageStyle::Jungle => {
+                    let spike = ((x + y).rem_euclid(2) as u8) * 5;
+                    if corner_tower {
+                        base_h + 18
+                    } else if gate_post {
+                        base_h + 12
+                    } else {
+                        base_h + spike
+                    }
+                }
+                VillageStyle::Coastal if !is_castle => {
+                    if (x + y).rem_euclid(6) == 0 {
+                        base_h + 4
+                    } else {
+                        base_h.saturating_sub(2)
+                    }
+                }
+                _ => {
+                    let merlon = ((x + y).rem_euclid(3) == 0) as u8 * 6;
+                    if corner_tower {
+                        base_h + 22
+                    } else if gate_post {
+                        base_h + 14
+                    } else {
+                        base_h + merlon
+                    }
+                }
+            };
+            let top_mat = if (corner_tower || gate_post) && is_castle {
+                Material::Flame
+            } else {
+                cap_mat
+            };
+            plan.insert(q, prop_col(0, h.saturating_sub(4), h, wall_mat, top_mat));
+        }
+    }
+}
+
+/// Extends a wooden harbor pier out over nearby water for Coastal villages/towns.
+pub(crate) fn coastal_pier(plan: &mut Plan, w: &World, p: Spot, turn: i32, size: VillageSize) {
+    let (rx, ry, _) = enclosure_radii(size);
+    let dirs = [(1, 0, rx), (-1, 0, rx), (0, 1, ry), (0, -1, ry)];
+    for (dx, dy, start_r) in dirs {
+        // Look up to 34 sub-cells past the village edge for open water.
+        let mut water_start = None;
+        for step in start_r..=start_r + 34 {
+            let q = offset(p, dx * step, dy * step, turn);
+            if !dry(w, q) {
+                water_start = Some(step);
+                break;
+            }
+        }
+        let Some(ws) = water_start else { continue };
+        let end = ws + 22;
+        for step in (ws - 4).max(start_r - 2)..=end {
+            for side in -2i32..=2 {
+                let (lx, ly) = if dx != 0 {
+                    (dx * step, side)
+                } else {
+                    (side, dy * step)
+                };
+                let q = offset(p, lx, ly, turn);
+                let in_bounds = (0..w.base.level.w as i32 * SUB).contains(&q.0)
+                    && (0..w.base.level.h as i32 * SUB).contains(&q.1);
+                if !in_bounds {
+                    continue;
+                }
+                let piling = side.abs() == 2 && (step - ws).rem_euclid(5) == 0;
+                let end_post = step == end && side.abs() == 2;
+                let crate_spot = step == end - 3 && side == -1;
+                let col = if end_post {
+                    prop_col(0, 18, 24, Material::Timber, Material::Flame)
+                } else if crate_spot {
+                    prop_col(10, 18, 18, Material::Timber, Material::Timber)
+                } else if piling {
+                    prop_col(0, 14, 16, Material::Timber, Material::Timber)
+                } else {
+                    prop_col(10, 12, 13, Material::Timber, Material::Timber)
+                };
+                plan.insert(q, col);
+            }
+        }
+        break;
+    }
 }
 impl Column {
     pub fn is_path(self) -> bool {

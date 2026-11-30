@@ -738,6 +738,7 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
         .filter(|&k| used[k as usize])
         .collect();
     Arc::new(Base {
+        fork_coast: false,
         imported: Some(Imported {
             source,
             swatches,

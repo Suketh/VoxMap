@@ -11,6 +11,11 @@ enum Effect {
     Ember,
     Flame,
     Surf(Vec2),
+    Fish,
+    Whale,
+    PolarBear,
+    Deer(bool),
+    Bird(bool),
 }
 pub struct Emitter {
     at: Pos2,
@@ -21,13 +26,19 @@ pub struct Emitter {
 
 // Find emitters only when the visible geometry changes. Repainting particles does
 // not rebuild the terrain mesh or add simulated objects to the saved world.
+#[cfg(test)]
 pub fn visible(r: Rect, cam: Camera, w: &World) -> Vec<Emitter> {
+    visible_with_wildlife(r, cam, w, true)
+}
+
+pub fn visible_with_wildlife(r: Rect, cam: Camera, w: &World, wildlife: bool) -> Vec<Emitter> {
     let mut out = Vec::new();
-    if !cam.voxel || cam.scale < 18. {
+    if !cam.voxel || cam.scale < 10. {
         return out;
     }
     let imported = w.base.imported.as_ref();
-    if w.build.cells().is_empty()
+    if !wildlife
+        && w.build.cells().is_empty()
         && imported.is_none_or(|m| {
             !m.present
                 .iter()
@@ -75,11 +86,15 @@ pub fn visible(r: Rect, cam: Camera, w: &World) -> Vec<Emitter> {
                 } else {
                     Effect::Ember
                 }
-            } else if !cell.lake && tile == Some(Terrain::Fire) {
+            } else if cam.scale >= 18. && !cell.lake && tile == Some(Terrain::Fire) {
                 Effect::Flame
-            } else if !cell.lake && tile == Some(Terrain::Lava) && seed.is_multiple_of(3) {
+            } else if cam.scale >= 18.
+                && !cell.lake
+                && tile == Some(Terrain::Lava)
+                && seed.is_multiple_of(3)
+            {
                 Effect::Ember
-            } else if tile == Some(Terrain::Beach) && !cell.lake {
+            } else if cam.scale >= 18. && tile == Some(Terrain::Beach) && !cell.lake {
                 let Some((dx, dy)) =
                     [(1, 0), (-1, 0), (0, 1), (0, -1)]
                         .into_iter()
@@ -101,6 +116,38 @@ pub fn visible(r: Rect, cam: Camera, w: &World) -> Vec<Emitter> {
                 let tangent = cam.project(r, xy.x + dy as f32, xy.y - dx as f32, 0.)
                     - cam.project(r, xy.x, xy.y, 0.);
                 Effect::Surf(tangent)
+            } else if wildlife {
+                let open_sea = !cell.land()
+                    && !cell.lake
+                    && [(-3, 0), (3, 0), (0, -3), (0, 3)]
+                        .into_iter()
+                        .all(|(dx, dy)| !w.cell(x + dx, y + dy).land());
+                let snow_or_north = cell.land()
+                    && !cell.lake
+                    && ((cell.rgb[0] > 185 && cell.rgb[1] > 185 && cell.rgb[2] > 190)
+                        || (tile == Some(Terrain::Taiga) && y < w.base.level.h as i32 / 3));
+                let meadow = cell.land()
+                    && !cell.lake
+                    && (matches!(tile, Some(Terrain::Plain | Terrain::Crops))
+                        || (tile.is_none() && cell.rgb[1] > cell.rgb[0]));
+                if open_sea && seed.is_multiple_of(193) {
+                    Effect::Whale
+                } else if cam.scale >= 14.
+                    && (cell.lake || matches!(tile, Some(Terrain::Lake | Terrain::River)))
+                    && seed.is_multiple_of(37)
+                {
+                    Effect::Fish
+                } else if cam.scale >= 14. && snow_or_north && seed.is_multiple_of(67) {
+                    Effect::PolarBear
+                } else if cam.scale >= 16. && meadow && seed.is_multiple_of(53) {
+                    Effect::Deer(seed.is_multiple_of(2))
+                } else if (matches!(tile, Some(Terrain::Forest | Terrain::Beach)) || open_sea)
+                    && seed.is_multiple_of(79)
+                {
+                    Effect::Bird(open_sea || tile == Some(Terrain::Beach))
+                } else {
+                    continue;
+                }
             } else {
                 continue;
             };
@@ -183,6 +230,117 @@ pub fn paint(p: &Painter, emitters: &[Emitter], time: f64) {
                     spark,
                     (size * 0.014).clamp(0.8, 2.8),
                     Color32::from_rgba_unmultiplied(255, 189, 80, (210. * (1. - cycle)) as u8),
+                );
+            }
+            Effect::Fish => {
+                // Periodic splash & leaping silver fish arc.
+                let t = (time * 0.42 + e.phase).fract();
+                if t < 0.45 {
+                    let u = t / 0.45;
+                    let arc_y = -(std::f32::consts::PI * u).sin() * size * 0.24;
+                    let arc_x = (u - 0.5) * size * 0.26;
+                    let pos = e.at + vec2(arc_x, arc_y);
+                    let ring_r = (0.04 + u * 0.16) * size;
+                    p.circle_stroke(
+                        e.at,
+                        ring_r,
+                        Stroke::new(
+                            1.2_f32,
+                            Color32::from_rgba_unmultiplied(210, 245, 255, (140. * (1. - u)) as u8),
+                        ),
+                    );
+                    p.circle_filled(
+                        pos,
+                        (size * 0.045).clamp(2.0, 5.5),
+                        Color32::from_rgb(176, 214, 232),
+                    );
+                }
+            }
+            Effect::Whale => {
+                // Slow gliding whale silhouette with periodic water blow spout.
+                let drift = (time * 0.18 + e.phase * std::f32::consts::TAU).sin() * size * 0.45;
+                let bob = (time * 0.55 + e.phase * std::f32::consts::TAU).cos() * size * 0.05;
+                let pos = e.at + vec2(drift, bob);
+                let body_r = (size * 0.16).clamp(4.0, 14.0);
+                p.circle_filled(
+                    pos,
+                    body_r,
+                    Color32::from_rgba_unmultiplied(36, 58, 76, 210),
+                );
+                p.circle_filled(
+                    pos + vec2(body_r * 0.9, body_r * 0.15),
+                    body_r * 0.62,
+                    Color32::from_rgba_unmultiplied(44, 70, 90, 200),
+                );
+                // Water spout cycle!
+                let spout = (time * 0.28 + e.phase).fract();
+                if spout < 0.35 {
+                    let u = spout / 0.35;
+                    let spray_y = -u * size * 0.38;
+                    let alpha = (180. * (1. - u)) as u8;
+                    p.circle_filled(
+                        pos + vec2(-body_r * 0.3, spray_y),
+                        (size * (0.03 + u * 0.06)).clamp(2.0, 7.0),
+                        Color32::from_rgba_unmultiplied(230, 248, 255, alpha),
+                    );
+                }
+            }
+            Effect::PolarBear => {
+                // Chunky white polar bear wandering slowly on snow/ice.
+                let walk = (time * 0.30 + e.phase * std::f32::consts::TAU).sin() * size * 0.24;
+                let pos = e.at + vec2(walk, 0.);
+                let s = (size * 0.08).clamp(2.5, 8.5);
+                p.circle_filled(pos + vec2(0., 2.), s * 1.1, Color32::from_black_alpha(55));
+                p.circle_filled(pos, s, Color32::from_rgb(242, 246, 250));
+                let dir = (time * 0.30 + e.phase * std::f32::consts::TAU)
+                    .cos()
+                    .signum();
+                p.circle_filled(
+                    pos + vec2(dir * s * 0.85, -s * 0.2),
+                    s * 0.62,
+                    Color32::from_rgb(248, 250, 252),
+                );
+            }
+            Effect::Deer(sheep) => {
+                // Grazing deer or sheep moving gently across meadows.
+                let step = (time * 0.45 + e.phase * std::f32::consts::TAU).sin() * size * 0.18;
+                let hop = (time * 1.8 + e.phase * 9.).sin().abs() * size * 0.03;
+                let pos = e.at + vec2(step, -hop);
+                let s = (size * 0.06).clamp(2.0, 6.5);
+                let color = if sheep {
+                    Color32::from_rgb(236, 231, 218)
+                } else {
+                    Color32::from_rgb(154, 102, 62)
+                };
+                p.circle_filled(pos + vec2(0., 2.), s * 0.9, Color32::from_black_alpha(50));
+                p.circle_filled(pos, s, color);
+                p.circle_filled(pos + vec2(s * 0.7, -s * 0.4), s * 0.5, color);
+            }
+            Effect::Bird(gull) => {
+                // Circling bird / seagull with flapping wings and ground shadow.
+                let angle = time * 0.85 + e.phase * std::f32::consts::TAU;
+                let orbit = vec2(angle.cos(), angle.sin() * 0.6) * size * 0.55;
+                let flap = (time * 7.5 + e.phase * 12.).sin() * size * 0.05;
+                let ground = e.at + orbit;
+                let sky = ground - vec2(0., size * 0.65);
+                let w = (size * 0.09).clamp(2.5, 9.0);
+                p.circle_filled(
+                    ground,
+                    (w * 0.35).clamp(1.2, 3.5),
+                    Color32::from_black_alpha(45),
+                );
+                let wing_color = if gull {
+                    Color32::from_rgb(242, 246, 248)
+                } else {
+                    Color32::from_rgb(62, 54, 48)
+                };
+                p.line_segment(
+                    [sky + vec2(-w, flap), sky],
+                    Stroke::new((size * 0.016).clamp(1.2, 2.4), wing_color),
+                );
+                p.line_segment(
+                    [sky, sky + vec2(w, flap)],
+                    Stroke::new((size * 0.016).clamp(1.2, 2.4), wing_color),
                 );
             }
         }
