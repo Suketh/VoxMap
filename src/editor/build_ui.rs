@@ -43,6 +43,16 @@ impl Editor {
                 (Material::Coal, "Kol"),
                 (Material::Lava, "Lava"),
                 (Material::Flame, "Eld"),
+                (Material::Limestone, "Kalkstensmur"),
+                (Material::DockPlank, "Bryggplank"),
+                (Material::Verdigris, "Ärgad koppar"),
+                (Material::AmberGlass, "Bärnstensglas"),
+                (Material::MossRock, "Mossig granit"),
+                (Material::BirchBark, "Björknäver"),
+                (Material::Juniper, "Enris"),
+                (Material::Thatch, "Vasshalm"),
+                (Material::BarrelStave, "Laggek"),
+                (Material::SeaIce, "Havsis"),
             ];
             egui::ComboBox::from_label("Material")
                 .selected_text(
@@ -66,7 +76,22 @@ impl Editor {
                     }
                 });
         }
-        if matches!(s.brush, Brush::House | Brush::Village | Brush::MarketStall) {
+        if s.brush == Brush::Library {
+            egui::ComboBox::from_label("Förlaga")
+                .selected_text(s.preset.label())
+                .show_ui(ui, |ui| {
+                    for (category, presets) in crate::presets::Preset::GROUPS {
+                        ui.weak(category);
+                        for &preset in presets {
+                            ui.selectable_value(&mut s.preset, preset, preset.label());
+                        }
+                    }
+                });
+        }
+        if matches!(
+            s.brush,
+            Brush::House | Brush::Village | Brush::MarketStall | Brush::Library
+        ) {
             if s.brush == Brush::House {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut s.longhouse, false, "Stuga");
@@ -84,7 +109,7 @@ impl Editor {
                     for (dye, label) in Dye::ALL {
                         ui.selectable_value(&mut s.dye, dye, label);
                     }
-                } else {
+                } else if s.brush != Brush::Library {
                     ui.selectable_value(&mut s.slate, false, "Tegeltak");
                     ui.selectable_value(&mut s.slate, true, "Skiffertak");
                 }
@@ -135,6 +160,10 @@ impl Editor {
     }
 
     pub(super) fn snap_at(&self, rect: Rect, pos: Pos2) -> Spot {
+        if self.build_settings.brush == Brush::Library {
+            let p = crate::terrain::pick_ground(self.camera, rect, pos, &self.world);
+            return building::snapped(p.x, p.y, self.build_settings.snap);
+        }
         if matches!(self.build_settings.brush, Brush::House | Brush::MarketStall) {
             let p = crate::terrain::pick_ground(self.camera, rect, pos, &self.world);
             let step = self.build_settings.snap;
@@ -357,7 +386,8 @@ impl Editor {
             return;
         };
         let mut choice = None;
-        let mut example = false;
+        use crate::example::Scene;
+        let mut example = None;
         let mut cancel = false;
         let mut import = false;
         let response = egui::Modal::new(egui::Id::new("ny_värld")).show(ctx, |ui| {
@@ -374,6 +404,7 @@ impl Editor {
                 ui.label("Världsfrö");
                 ui.add(egui::DragValue::new(&mut seed));
             });
+            ui.label("Nya landskap har en kontinent omgiven av hav och is vid båda polerna.");
             ui.horizontal(|ui| {
                 if ui.button("Skapa landskap").clicked() {
                     choice = Some(true);
@@ -381,12 +412,17 @@ impl Editor {
                 if ui.button("Bellaria").clicked() {
                     choice = Some(false);
                 }
-                if ui.button("Byggexempel").clicked() {
-                    choice = Some(true);
-                    example = true;
-                }
                 if ui.button("Avbryt").clicked() {
                     cancel = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                for (label, scene) in [("Byggexempel", Scene::Village), ("Kusthamn", Scene::Harbor)]
+                {
+                    if ui.button(label).clicked() {
+                        choice = Some(true);
+                        example = Some(scene);
+                    }
                 }
             });
         });
@@ -403,8 +439,8 @@ impl Editor {
             if !self.may_leave() {
                 return;
             }
-            let (world, cam) = if example {
-                crate::example::village()
+            let (world, cam) = if let Some(scene) = example {
+                scene.build()
             } else {
                 let base = if generate {
                     Base::generated(seed)
@@ -416,13 +452,17 @@ impl Editor {
                 (World::new(base), Camera::default())
             };
             self.replace_world(ctx, world, cam, None);
-            self.selected_house = if example {
+            self.selected_house = if example == Some(Scene::Village) {
                 self.world.houses.last_key_value().map(|(&id, _)| id)
             } else {
                 None
             };
-            self.fit = !example;
-            self.tool = if example { Tool::Select } else { Tool::Pan };
+            self.fit = example.is_none();
+            self.tool = if example == Some(Scene::Village) {
+                Tool::Select
+            } else {
+                Tool::Pan
+            };
             self.revision = if generate {
                 self.serial += 1;
                 self.serial
@@ -430,8 +470,8 @@ impl Editor {
                 0
             };
             self.saved = 0;
-            self.status = if example {
-                "Lindeby · byggexempel".into()
+            self.status = if let Some(scene) = example {
+                scene.title().into()
             } else if generate {
                 format!("Nytt landskap · frö {seed}")
             } else {

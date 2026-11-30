@@ -57,8 +57,33 @@ pub enum Material {
     MadderLinen,
     IndigoLinen,
     Apples,
+    Limestone,
+    DockPlank,
+    Verdigris,
+    MossRock,
+    BirchBark,
+    Juniper,
+    Thatch,
+    BarrelStave,
+    SeaIce,
+    AmberGlass,
 }
 impl Material {
+    pub fn coastal(self) -> bool {
+        matches!(
+            self,
+            Self::Limestone
+                | Self::DockPlank
+                | Self::Verdigris
+                | Self::MossRock
+                | Self::BirchBark
+                | Self::Juniper
+                | Self::Thatch
+                | Self::BarrelStave
+                | Self::SeaIce
+                | Self::AmberGlass
+        )
+    }
     pub fn is_linen(self) -> bool {
         matches!(self, Self::Linen | Self::MadderLinen | Self::IndigoLinen)
     }
@@ -71,6 +96,7 @@ impl Material {
             Self::Timber => [96, 67, 46],
             Self::Plaster => [222, 201, 158],
             Self::Glass => [69, 113, 128],
+            Self::AmberGlass => [243, 192, 104],
             Self::Door => [89, 55, 36],
             Self::Tile => [160, 77, 52],
             Self::Slate => [82, 98, 112],
@@ -93,6 +119,15 @@ impl Material {
             Self::MadderLinen => [172, 55, 47],
             Self::IndigoLinen => [55, 92, 133],
             Self::Apples => [182, 66, 44],
+            Self::Limestone => [176, 166, 141],
+            Self::DockPlank => [143, 122, 98],
+            Self::Verdigris => [77, 139, 129],
+            Self::MossRock => [112, 125, 87],
+            Self::BirchBark => [207, 204, 180],
+            Self::Juniper => [85, 121, 102],
+            Self::Thatch => [187, 151, 88],
+            Self::BarrelStave => [135, 94, 63],
+            Self::SeaIce => [160, 210, 225],
         }
     }
 }
@@ -207,6 +242,7 @@ impl Construction {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Brush {
+    Library,
     Road,
     Wall,
     House,
@@ -218,7 +254,7 @@ pub enum Brush {
     Erase,
 }
 impl Brush {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Road,
         Self::Wall,
         Self::House,
@@ -228,6 +264,7 @@ impl Brush {
         Self::Block,
         Self::Erase,
         Self::MarketStall,
+        Self::Library,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -236,6 +273,7 @@ impl Brush {
             Self::House => "Hus",
             Self::Village => "By",
             Self::MarketStall => "Marknadsstånd",
+            Self::Library => "Objektbibliotek",
             Self::Tree => "Träd",
             Self::Forest => "Skog",
             Self::Block => "Byggblock",
@@ -251,6 +289,7 @@ impl Brush {
 }
 #[derive(Clone)]
 pub struct Settings {
+    pub preset: crate::presets::Preset,
     pub brush: Brush,
     pub turn: i32,
     pub width: i32,
@@ -269,6 +308,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             brush: Brush::House,
+            preset: crate::presets::Preset::Beacon,
             turn: 0,
             width: 5,
             radius: 18,
@@ -306,6 +346,12 @@ pub(crate) fn offset(p: Spot, x: i32, y: i32, turn: i32) -> Spot {
     (p.0 + a, p.1 + b)
 }
 pub(crate) fn dry(w: &World, p: Spot) -> bool {
+    if w.base.polar {
+        let (x, y) = center(p);
+        if let Some(bank) = w.bank(x, y) {
+            return bank.distance > 0.;
+        }
+    }
     let c = w.cell(p.0.div_euclid(SUB), p.1.div_euclid(SUB));
     c.land() && !c.lake
 }
@@ -579,13 +625,16 @@ pub fn design(
             }
             line(&mut plan, a, p, s.width, s.brush == Brush::Wall, s.height);
         }
-        Brush::House | Brush::Village | Brush::MarketStall => {
+        Brush::House | Brush::Village | Brush::MarketStall | Brush::Library => {
             if s.brush == Brush::Village {
                 plan = village_roads(p, s.turn);
             }
             for h in crate::houses::layout(s, p) {
                 let center = h.center();
-                if let Some(dye) = h.canopy {
+                if let Some(preset) = h.preset {
+                    h.check_ground(w)?;
+                    preset.stamp(&mut plan, center, h.turn, h.ground_floor(w));
+                } else if let Some(dye) = h.canopy {
                     market_stall(&mut plan, center, h.turn, h.ground_floor(w), dye);
                 } else {
                     house(&mut plan, w, center, h.turn, h.slate, h.long);
@@ -616,10 +665,11 @@ pub fn design(
                         if crown.keys().all(|&cell| {
                             dry(w, cell)
                                 && w.build.get(0, cell).is_none_or(|v| {
-                                    matches!(
-                                        v.cap,
-                                        Material::Leaf | Material::Birch | Material::Pine
-                                    )
+                                    v.owner == 0
+                                        && matches!(
+                                            v.cap,
+                                            Material::Leaf | Material::Birch | Material::Pine
+                                        )
                                 })
                         }) {
                             plan.extend(crown);
@@ -653,7 +703,16 @@ pub fn design(
     {
         return Err("Placeringen går in i ett hus.");
     }
-    if !matches!(s.brush, Brush::Erase | Brush::Forest) && plan.keys().any(|&q| !dry(w, q)) {
+    if !matches!(s.brush, Brush::Erase | Brush::Forest | Brush::Library)
+        && plan.keys().any(|&q| {
+            !dry(w, q)
+                && !(s.brush == Brush::Block
+                    && w.build
+                        .get(0, q)
+                        .and_then(|c| w.houses.get(&c.owner))
+                        .is_some_and(|h| h.preset == Some(crate::presets::Preset::Pier)))
+        })
+    {
         return Err("Hela placeringen behöver ligga på torr mark.");
     }
     Ok(plan)

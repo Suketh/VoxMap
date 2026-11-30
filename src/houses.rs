@@ -7,13 +7,15 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct House {
     pub id: u32,
-    /// Grid vertex at the midpoint of the two door cells' outside edge.
+    /// Rotation and placement anchor. Houses use the threshold, library objects the stamp origin.
     pub door: Spot,
     pub turn: i32,
     pub long: bool,
     pub slate: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canopy: Option<Dye>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<crate::presets::Preset>,
     pub floor: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub underneath: Vec<(Spot, Column)>,
@@ -31,6 +33,7 @@ impl House {
             turn: turn.rem_euclid(4),
             slate,
             canopy: None,
+            preset: None,
             long,
             floor: 0,
             underneath: vec![],
@@ -41,9 +44,16 @@ impl House {
         (door.0 - x, door.1 - y)
     }
     pub fn center(&self) -> Spot {
-        Self::stamp_center(self.door, self.turn)
+        if self.preset.is_some() {
+            self.door
+        } else {
+            Self::stamp_center(self.door, self.turn)
+        }
     }
     pub fn half_width(&self) -> i32 {
+        if let Some(preset) = self.preset {
+            return preset.extent().0;
+        }
         if self.canopy.is_some() {
             7
         } else if self.long {
@@ -53,6 +63,9 @@ impl House {
         }
     }
     pub fn half_depth(&self) -> i32 {
+        if let Some(preset) = self.preset {
+            return preset.extent().1;
+        }
         if self.canopy.is_some() {
             5
         } else {
@@ -63,8 +76,14 @@ impl House {
         let p = self.center();
         let turn = self.turn;
         let end = self.half_width();
-        let depth = self.half_depth();
-        (-depth..=depth).flat_map(move |y| (-end..=end).map(move |x| offset(p, x, y, turn)))
+        self.depth_range()
+            .flat_map(move |y| (-end..=end).map(move |x| offset(p, x, y, turn)))
+    }
+    fn depth_range(&self) -> std::ops::RangeInclusive<i32> {
+        self.preset.map_or_else(
+            || -self.half_depth()..=self.half_depth(),
+            |preset| preset.depth_range(),
+        )
     }
     pub fn local(&self, p: Spot) -> Spot {
         let c = self.center();
@@ -72,22 +91,50 @@ impl House {
     }
     pub fn contains(&self, p: Spot) -> bool {
         let (x, y) = self.local(p);
-        x.abs() <= self.half_width() && y.abs() <= self.half_depth()
+        x.abs() <= self.half_width() && self.depth_range().contains(&y)
     }
     pub fn live(&self, w: &World) -> bool {
         self.cells()
             .any(|p| w.build.get(0, p).is_some_and(|c| c.owner == self.id))
     }
     pub(crate) fn ground_floor(&self, w: &World) -> u16 {
+        if self.preset == Some(crate::presets::Preset::Pier) {
+            let (x, y) = building::center(self.center());
+            return (w.surface(x, y).0 * 16.).round() as u16;
+        }
         let end = self.half_width() - 1;
-        [(-end, -5), (end, -5), (end, 5), (-end, 5), (0, 0)]
-            .into_iter()
-            .map(|(x, y)| {
-                let (x, y) = building::center(offset(self.center(), x, y, self.turn));
-                (w.surface(x, y).0 * 16.).round() as u16
-            })
-            .max()
-            .unwrap()
+        let depth = self.preset.map_or(5, |p| p.extent().1 - 1);
+        [
+            (-end, -depth),
+            (end, -depth),
+            (end, depth),
+            (-end, depth),
+            (0, 0),
+        ]
+        .into_iter()
+        .map(|(x, y)| {
+            let (x, y) = building::center(offset(self.center(), x, y, self.turn));
+            (w.surface(x, y).0 * 16.).round() as u16
+        })
+        .max()
+        .unwrap()
+    }
+    pub(crate) fn check_ground(&self, w: &World) -> Result<(), &'static str> {
+        if self.preset == Some(crate::presets::Preset::Pier) {
+            let (width, height) = (w.base.level.w as i32 * SUB, w.base.level.h as i32 * SUB);
+            if !building::dry(w, self.center()) {
+                return Err("Fäst bryggan på stranden och rikta den ut över vattnet.");
+            }
+            if self
+                .cells()
+                .any(|(x, y)| x < 0 || y < 0 || x >= width || y >= height)
+            {
+                return Err("Bryggan måste rymmas på kartan.");
+            }
+        } else if self.cells().any(|p| !building::dry(w, p)) {
+            return Err("Hela objektet behöver ligga på torr mark.");
+        }
+        Ok(())
     }
     fn background(&self, p: Spot) -> Option<Column> {
         self.underneath.iter().find(|e| e.0 == p).map(|e| e.1)
@@ -96,6 +143,7 @@ impl House {
         let (width, height) = (w.base.level.w as i32 * SUB, w.base.level.h as i32 * SUB);
         self.id != 0
             && (self.canopy.is_none() || (!self.long && !self.slate))
+            && (self.preset.is_none() || (!self.long && !self.slate && self.canopy.is_none()))
             && (0..4).contains(&self.turn)
             && self.floor <= MAX_HEIGHT as u16 * 16
             && (0..=width).contains(&self.door.0)
@@ -103,7 +151,7 @@ impl House {
             && self
                 .cells()
                 .all(|p| (0..width).contains(&p.0) && (0..height).contains(&p.1))
-            && self.underneath.len() <= 299
+            && self.underneath.len() <= self.cells().count()
             && self.underneath.iter().all(|&(p, c)| {
                 (0..width).contains(&p.0)
                     && (0..height).contains(&p.1)
@@ -116,6 +164,11 @@ impl House {
 
 pub fn layout(s: &Settings, p: Spot) -> Vec<House> {
     match s.brush {
+        Brush::Library => vec![House {
+            door: p,
+            preset: Some(s.preset),
+            ..House::at(p, s.turn, false, false)
+        }],
         Brush::House => vec![House::at(p, s.turn, s.slate, s.longhouse)],
         Brush::MarketStall => vec![House {
             canopy: Some(s.dye),
@@ -203,10 +256,8 @@ impl World {
             ..old.clone()
         };
         let moving = door != old.door || next.turn != old.turn;
-        if moving && next.cells().any(|p| !building::dry(self, p)) {
-            return Err("Hela huset behöver ligga på torr mark.");
-        }
         if moving {
+            next.check_ground(self)?;
             next.floor = next.ground_floor(self);
         }
         let mut plan = Plan::new();

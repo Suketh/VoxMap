@@ -148,6 +148,67 @@ pub struct Bank {
     pub distance: f32,
 }
 
+// Resolve the generated sandy shore at voxel scale using the neighbouring terrain cells.
+pub fn sandy_shore(world: &World, x: f32, y: f32) -> Option<Bank> {
+    let level = &world.levels[0];
+    if x < 1. || x >= level.w as f32 - 1. || y < 80. || y >= level.h as f32 - 80. {
+        return None;
+    }
+    let center = world.cell(x.floor() as i32, y.floor() as i32);
+    if center.height > 3 || center.lake || (!center.land() && center.rgb[1] < 125) {
+        return None;
+    }
+    let (u, v) = (x - 0.5, y - 0.5);
+    let (ix, iy) = (u.floor() as usize, v.floor() as usize);
+    let (u, v) = (u.fract(), v.fract());
+    let mut land = 0.;
+    let mut height = 0.;
+    let mut sand = [0.; 3];
+    for (dx, dy, weight) in [
+        (0, 0, (1. - u) * (1. - v)),
+        (1, 0, u * (1. - v)),
+        (0, 1, (1. - u) * v),
+        (1, 1, u * v),
+    ] {
+        let i = (iy + dy) * level.w + ix + dx;
+        if !world.edits.is_empty() && world.edits.contains_key(&i) {
+            return None;
+        }
+        let cell = level.cells[i];
+        if cell.land() {
+            land += weight;
+            height += weight * cell.height as f32;
+            for (out, ch) in sand.iter_mut().zip(cell.rgb) {
+                *out += weight * ch as f32;
+            }
+        }
+    }
+    if !(0.001..0.999).contains(&land) {
+        return None;
+    }
+    let distance = land - 0.5;
+    let (height, rgb, terrain) = if distance <= 0. {
+        (
+            0.,
+            blend([64, 139, 148], [172, 195, 175], ease(land * 2.)),
+            Sea,
+        )
+    } else {
+        let t = ease(distance * 2.);
+        (
+            height / land * t,
+            blend([157, 145, 113], sand.map(|ch| (ch / land) as u8), t),
+            Beach,
+        )
+    };
+    Some(Bank {
+        height,
+        rgb,
+        terrain,
+        distance,
+    })
+}
+
 // Signed distance to the bank, in eighths of a terrain cell. A diagonal step
 // costs 11/8. Saturation bounds memory and keeps the two passes independent of zoom.
 pub struct Banks {

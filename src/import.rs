@@ -784,6 +784,7 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
             banks,
         }),
         seed: None,
+        polar: false,
         level: Level { w, h, cells },
         bounds,
     })

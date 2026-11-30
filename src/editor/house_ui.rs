@@ -27,6 +27,9 @@ impl Editor {
             }
         }
         for h in self.world.houses.values() {
+            if h.preset.is_some_and(|p| !p.is_building()) {
+                continue;
+            }
             let (x, y) = building::center(h.center());
             let at = self.camera.project(r, x, y, 0.);
             if !r.contains(at) || occupied.contains(&bin(at)) || !h.live(&self.world) {
@@ -135,14 +138,16 @@ impl Editor {
     }
     pub(super) fn house_panel(&mut self, ui: &mut Ui) {
         let Some(h) = self.selection().cloned() else {
-            heading(ui, "Markera byggnad");
-            ui.label("Klicka på ett hus eller ett marknadsstånd i kartvyn eller voxelvyn.");
+            heading(ui, "Markera objekt");
+            ui.label("Klicka på ett hus, ett stånd eller ett biblioteksobjekt.");
             return;
         };
         let stall = h.canopy.is_some();
         heading(
             ui,
-            if stall {
+            if let Some(preset) = h.preset {
+                preset.label()
+            } else if stall {
                 "Marknadsstånd"
             } else if h.long {
                 "Långhus"
@@ -154,7 +159,9 @@ impl Editor {
         ui.label(
             RichText::new(format!(
                 "{}   {:.4}  ·  {:.4}",
-                if stall {
+                if h.preset.is_some() {
+                    "Fästpunkt"
+                } else if stall {
                     "Diskens framkant"
                 } else {
                     "Tröskel"
@@ -168,7 +175,9 @@ impl Editor {
             if ui
                 .selectable_label(
                     self.moving_house,
-                    if stall {
+                    if h.preset.is_some() {
+                        "Flytta objekt"
+                    } else if stall {
                         "Flytta ståndet"
                     } else {
                         "Flytta tröskeln"
@@ -179,7 +188,13 @@ impl Editor {
                 self.moving_house = !self.moving_house;
             }
             if ui
-                .button(if stall { "Visa ståndet" } else { "Visa huset" })
+                .button(if h.preset.is_some() {
+                    "Visa objekt"
+                } else if stall {
+                    "Visa ståndet"
+                } else {
+                    "Visa huset"
+                })
                 .clicked()
             {
                 self.focus_house();
@@ -203,7 +218,7 @@ impl Editor {
                     }
                 }
             });
-        } else {
+        } else if h.preset.is_none() {
             ui.label("Takmaterial");
             ui.horizontal(|ui| {
                 for (slate, label) in [(false, "Tegel"), (true, "Skiffer")] {
@@ -215,6 +230,8 @@ impl Editor {
         }
         let hint = if self.moving_house {
             "Klicka på den nya platsen. Esc avbryter."
+        } else if h.preset.is_some() {
+            "Dra objektet eller finjustera med piltangenterna."
         } else if stall {
             "Dra ståndet för att flytta det. Guldpunkten visar var diskens framkant hamnar."
         } else {

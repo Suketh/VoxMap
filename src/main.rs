@@ -10,7 +10,9 @@ mod houses;
 mod import;
 mod landscape;
 mod materials;
+mod presets;
 mod project;
+mod sunlight;
 mod terrain;
 #[cfg(test)]
 mod tests;
@@ -29,6 +31,15 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "VoxMap",
         options,
-        Box::new(move |cc| Ok(Box::new(editor::Editor::new(&cc.egui_ctx, initial)))),
+        Box::new(move |cc| {
+            let mut editor = editor::Editor::new(&cc.egui_ctx, initial);
+            if let Some(gl) = &cc.gl {
+                match sunlight::Sunlight::new(gl) {
+                    Ok(pass) => editor.sunlight = Some(pass),
+                    Err(reason) => eprintln!("Solljus: {reason}"),
+                }
+            }
+            Ok(Box::new(editor))
+        }),
     )
 }

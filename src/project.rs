@@ -143,25 +143,37 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .filter(|h| h.live(world))
         .cloned()
         .collect();
+    let construction = Packed::encode(&world.build);
+    let version = if world.base.polar
+        || houses.iter().any(|h| h.preset.is_some())
+        || construction
+            .palette
+            .iter()
+            .any(|c| c.cap.coastal() || c.side.coastal())
+    {
+        8
+    } else if houses.iter().any(|h| h.canopy.is_some()) {
+        7
+    } else if world
+        .base
+        .imported
+        .as_ref()
+        .is_some_and(|m| m.rules == crate::import::ImportRules::Landscape)
+    {
+        6
+    } else {
+        5
+    };
     let data = Project {
-        version: if houses.iter().any(|h| h.canopy.is_some()) {
-            7
-        } else if world
-            .base
-            .imported
-            .as_ref()
-            .is_some_and(|m| m.rules == crate::import::ImportRules::Landscape)
-        {
-            6
-        } else {
-            5
-        },
+        version,
         source: if let Some(m) = &world.base.imported {
             match m.rules {
                 crate::import::ImportRules::Classic => "kartbild/v1",
                 crate::import::ImportRules::Biomes => "kartbild/v2",
                 crate::import::ImportRules::Landscape => "kartbild/v3",
             }
+        } else if world.base.polar {
+            "landskap/v2"
         } else if world.base.seed.is_some() {
             "landskap/v1"
         } else {
@@ -179,7 +191,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
             .as_ref()
             .map(EmbeddedImage::encode)
             .transpose()?,
-        construction: Packed::encode(&world.build),
+        construction,
         houses,
     };
     let parent = path
@@ -198,7 +210,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
 }
 pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let data: Project = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    if !(1..=7).contains(&data.version) {
+    if !(1..=8).contains(&data.version) {
         return Err("Okänd projektversion.".into());
     }
     let base = match (data.source.as_str(), data.seed) {
@@ -211,17 +223,20 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
             .image
             .ok_or("Projektet saknar sin kartbild.")?
             .into_base(data.size, crate::import::ImportRules::Landscape)?,
-        ("kartbild/v2", None) if matches!(data.version, 5 | 7) => data
+        ("kartbild/v2", None) if matches!(data.version, 5 | 7 | 8) => data
             .image
             .ok_or("Bildunderlaget saknas.")?
             .into_base(data.size, crate::import::ImportRules::Biomes)?,
         (SOURCE, None) if base.is_bellaria() => base,
         (SOURCE, None) => Base::bellaria(),
-        ("landskap/v1", Some(seed)) if data.version >= 2 => {
-            if base.seed == Some(seed) {
+        (source @ ("landskap/v1" | "landskap/v2"), Some(seed))
+            if data.version >= 2 && (source == "landskap/v1" || data.version >= 8) =>
+        {
+            let polar = source == "landskap/v2";
+            if base.seed == Some(seed) && base.polar == polar {
                 base
             } else {
-                Base::generated(seed)
+                Base::from_seed(seed, polar)
             }
         }
         _ => return Err("Okänt kartunderlag.".into()),
@@ -265,6 +280,7 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     for h in data.houses {
         if data.version < 3
             || (data.version < 7 && h.canopy.is_some())
+            || (data.version < 8 && h.preset.is_some())
             || !h.validate(&world)
             || world.houses.insert(h.id, h).is_some()
         {

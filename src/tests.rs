@@ -7,6 +7,97 @@ use eframe::egui::{pos2, vec2, Pos2, Rect};
 use std::sync::Arc;
 
 #[test]
+fn polar_continents_keep_both_shelves_ocean_and_the_saved_generator() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Polarhav.voxmap");
+    for seed in [0, 84219, u32::MAX] {
+        let base = Base::generated(seed);
+        let classic = Base::from_seed(seed, false);
+        let level = &base.level;
+        for x in (0..level.w as i32).step_by(17) {
+            assert!(level.get(x, 0).land() && level.get(x, 767).land());
+            assert!(!level.get(x, 75).land() && !level.get(x, 692).land());
+        }
+        assert!(level.get(512, 384).land());
+        for (source, other) in [
+            (base.clone(), classic.clone()),
+            (classic.clone(), base.clone()),
+        ] {
+            let world = World::new(source.clone());
+            project::save(&path, &world, Camera::default()).unwrap();
+            let (copy, _) = project::load(&path, other).unwrap();
+            assert_eq!(copy.base.polar, source.polar);
+            assert!(copy
+                .base
+                .level
+                .cells
+                .iter()
+                .zip(&source.level.cells)
+                .all(|(a, b)| (a.coverage, a.height, a.rgb) == (b.coverage, b.height, b.rgb)));
+        }
+    }
+}
+
+#[test]
+fn coastal_library_places_rotates_and_reopens_all_objects() {
+    use crate::building::{self, Brush, Settings};
+    let (mut world, cam) = crate::example::Scene::Harbor.build();
+    let pier = world
+        .houses
+        .values()
+        .find(|h| h.preset == Some(crate::presets::Preset::Pier))
+        .unwrap();
+    let offshore = pier
+        .cells()
+        .find(|&p| {
+            world.build.get(0, p).is_some_and(|c| c.owner == pier.id) && !building::dry(&world, p)
+        })
+        .unwrap();
+    let block = Settings {
+        brush: Brush::Block,
+        width: 1,
+        material: building::Material::DockPlank,
+        ..Default::default()
+    };
+    let deck = building::design(&world, &block, offshore, None).unwrap();
+    assert_eq!(deck[&offshore].unwrap().owner, pier.id);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Kusthamn.voxmap");
+    project::save(&path, &world, cam).unwrap();
+    let (copy, _) = project::load(&path, island()).unwrap();
+    assert_eq!(copy.build.cells(), world.build.cells());
+    assert_eq!(copy.houses, world.houses);
+    let dest = (512 * 16, 384 * 16);
+    for (_, group) in crate::presets::Preset::GROUPS {
+        for &preset in group {
+            let obj = world
+                .houses
+                .values()
+                .find(|h| h.preset == Some(preset))
+                .unwrap()
+                .clone();
+            let settings = Settings {
+                brush: Brush::Library,
+                preset,
+                ..Default::default()
+            };
+            let stamp = building::design(&world, &settings, dest, None).unwrap();
+            assert!(!stamp.is_empty() && stamp.values().flatten().all(|c| c.valid()));
+            assert!(building::design(&world, &settings, (0, 75 * 16), None).is_err());
+            let cmd = world
+                .edit_house(obj.id, dest, obj.turn + 1, false)
+                .unwrap()
+                .unwrap();
+            let moved = &world.houses[&obj.id];
+            assert_eq!(moved.center(), dest);
+            assert!(moved.live(&world));
+            world.replay(&cmd, false);
+            assert_eq!(world.build.cells(), copy.build.cells());
+        }
+    }
+}
+
+#[test]
 fn bellaria_river_bend_forest_and_rock_faces_match_the_painted_source() {
     use crate::import::{self, Terrain::*};
     let source = import::read(std::path::Path::new("assets/Bellaria-sammansatt.png")).unwrap();
@@ -436,6 +527,7 @@ fn island() -> Arc<Base> {
         .collect();
     Arc::new(Base {
         seed: None,
+        polar: false,
         imported: None,
         level: Level { w, h, cells },
         bounds: Area {

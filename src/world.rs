@@ -34,7 +34,7 @@ impl Level {
         self.cells[y as usize * self.w + x as usize]
     }
 
-    fn reduce(&self, x: usize, y: usize) -> Cell {
+    fn reduce(&self, x: usize, y: usize, polar_ocean: bool) -> Cell {
         let mut weight = 0;
         let mut sum = [0u32; 3];
         let mut elev = 0;
@@ -52,7 +52,24 @@ impl Level {
             }
         }
         if weight == 0 {
-            return Cell::default();
+            if !polar_ocean {
+                return Cell::default();
+            }
+            let mut water = [0u16; 3];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    for (sum, ch) in water
+                        .iter_mut()
+                        .zip(self.get((2 * x + dx) as i32, (2 * y + dy) as i32).rgb)
+                    {
+                        *sum += ch as u16;
+                    }
+                }
+            }
+            return Cell {
+                rgb: water.map(|sum| (sum / 4) as u8),
+                ..Cell::default()
+            };
         }
         Cell {
             rgb: sum.map(|v| (v / weight) as u8),
@@ -110,6 +127,7 @@ impl Area {
 
 pub struct Base {
     pub seed: Option<u32>,
+    pub polar: bool,
     pub imported: Option<crate::import::Imported>,
     pub level: Level,
     pub bounds: Area,
@@ -119,6 +137,9 @@ impl Base {
         self.seed.is_none() && self.imported.is_none()
     }
     pub fn generated(seed: u32) -> Arc<Self> {
+        Self::from_seed(seed, true)
+    }
+    pub fn from_seed(seed: u32, polar: bool) -> Arc<Self> {
         let (w, h) = (1024usize, 768usize);
         let mut cells = Vec::with_capacity(w * h);
         let mut bounds = None;
@@ -139,16 +160,57 @@ impl Base {
         for y in 0..h {
             for x in 0..w {
                 let (px, py) = (x as f32, y as f32);
-                let d = (((px - 512.) / 465.).powi(2) + ((py - 384.) / 341.).powi(2)).sqrt();
+                let (rx, ry) = if polar { (422., 252.) } else { (465., 341.) };
+                let d = (((px - 512.) / rx).powi(2) + ((py - 384.) / ry).powi(2)).sqrt();
                 let n = noise(px, py, 105., 0x2468);
                 let fine = noise(px, py, 25., 0xa141);
                 let coast = (1. - d) + (n - 0.5) * 0.62 + (fine - 0.5) * 0.12;
-                let c = if coast <= 0. {
+                // Reserve open water between the continent and both ice shelves.
+                let edge = y.min(h - 1 - y) as f32;
+                let coast = if polar {
+                    coast
+                        .min((edge - 85. - 18. * n - 9. * fine) / 180.)
+                        .min((x.min(w - 1 - x) as f32 - 22. - 23. * n) / 180.)
+                } else {
+                    coast
+                };
+                let ice_edge = 26. + n * 25. + fine * 15.;
+                let c = if polar && edge < ice_edge {
+                    let frost = ((ice_edge - edge) / 30.).min(1.)
+                        * (0.38 + 0.62 * noise(px, py, 38., 0x5c09));
+                    Cell {
+                        rgb: [
+                            (144. + 94. * frost) as u8,
+                            (196. + 46. * frost) as u8,
+                            (211. + 37. * frost) as u8,
+                        ],
+                        coverage: 255,
+                        height: (2. + frost * 11.) as u8,
+                        lake: false,
+                    }
+                } else if polar && coast <= 0. {
+                    let shelf = (1. + coast / 0.12)
+                        .clamp(0., 1.)
+                        .max((1. - (edge - ice_edge) / 16.).clamp(0., 1.));
+                    Cell {
+                        rgb: [
+                            (28. + shelf * 36.) as u8,
+                            (77. + shelf * 62.) as u8,
+                            (99. + shelf * 49.) as u8,
+                        ],
+                        ..Cell::default()
+                    }
+                } else if coast <= 0. {
                     Cell::default()
                 } else {
                     let ridge = (1. - (noise(px, py, 169., 0x1234) * 2. - 1.).abs()).powi(4);
                     let elev =
                         (3. + coast.min(0.75) * 8. + ridge * n * 51. + fine * 3.).round() as u8;
+                    let elev = if polar {
+                        (1. + (elev as f32 - 1.) * (coast / 0.095).clamp(0., 1.)).round() as u8
+                    } else {
+                        elev
+                    };
                     let lush = noise(px, py, 65., 0x7531);
                     let meadow = [
                         135. - lush * 42. + fine * 12.,
@@ -176,9 +238,19 @@ impl Base {
         }
         Arc::new(Base {
             seed: Some(seed),
+            polar,
             imported: None,
             level: Level { w, h, cells },
-            bounds: bounds.unwrap(),
+            bounds: if polar {
+                Area {
+                    x0: 0,
+                    y0: 0,
+                    x1: w,
+                    y1: h,
+                }
+            } else {
+                bounds.unwrap()
+            },
         })
     }
     pub fn bellaria() -> Arc<Self> {
@@ -244,6 +316,7 @@ impl Base {
         }
         Arc::new(Self {
             seed: None,
+            polar: false,
             imported: None,
             level: Level { w, h, cells },
             bounds: bounds.unwrap(),
@@ -283,7 +356,9 @@ impl World {
         while levels.len() < 3 || levels.last().unwrap().w.max(levels.last().unwrap().h) > 1 {
             let prev = levels.last().unwrap();
             let (w, h) = (prev.w.div_ceil(2), prev.h.div_ceil(2));
-            let cells = (0..w * h).map(|i| prev.reduce(i % w, i / w)).collect();
+            let cells = (0..w * h)
+                .map(|i| prev.reduce(i % w, i / w, base.polar))
+                .collect();
             levels.push(Level { w, h, cells });
         }
         Self {
@@ -306,6 +381,9 @@ impl World {
         self.interior_surface(x, y)
     }
     pub fn bank(&self, x: f32, y: f32) -> Option<crate::landscape::Bank> {
+        if self.base.polar {
+            return crate::landscape::sandy_shore(self, x, y);
+        }
         self.base
             .imported
             .as_ref()?
@@ -435,7 +513,7 @@ impl World {
             let dst = &mut upper[0];
             for y in box_.y0..box_.y1 {
                 for x in box_.x0..box_.x1 {
-                    dst.cells[y * dst.w + x] = src.reduce(x, y);
+                    dst.cells[y * dst.w + x] = src.reduce(x, y, self.base.polar);
                 }
             }
         }

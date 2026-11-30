@@ -26,6 +26,7 @@ fn pitch(level: usize) -> f32 {
 }
 #[derive(Clone, Copy, Default)]
 struct Sample {
+    ice: bool,
     kind: Option<crate::import::Terrain>,
     land: bool,
     lake: bool,
@@ -62,6 +63,12 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
             .as_ref()
             .and_then(|m| m.at(px.floor() as i32, py.floor() as i32))
     });
+    let polar_sea = w.base.polar
+        && !c.land()
+        && px >= 0.
+        && py >= 0.
+        && px < w.base.level.w as f32
+        && py < w.base.level.h as f32;
     let sea = bank.is_none()
         && !c.land()
         && kind == Some(crate::import::Terrain::Sea)
@@ -85,13 +92,34 @@ fn sample(w: &World, level: usize, x: i32, y: i32) -> Sample {
         }
         crate::import::vegetation(kind?, px, py, step)
     });
+    let over_water = !c.land() && object.is_some();
     Sample {
-        kind,
-        land: bank.is_some() || c.land() || sea,
-        lake: bank.as_ref().map_or(c.lake || sea, |b| b.distance <= 0.),
+        ice: w.base.polar && c.land() && (py < 80. || py > w.base.level.h as f32 - 80.),
+        kind: if bank.is_some() {
+            kind
+        } else if polar_sea {
+            Some(crate::import::Terrain::Sea)
+        } else if w.base.polar
+            && c.land()
+            && !c.lake
+            && c.height <= 4
+            && c.rgb[0] > c.rgb[2].saturating_add(35)
+        {
+            Some(crate::import::Terrain::Beach)
+        } else {
+            kind
+        },
+        land: bank.is_some() || c.land() || sea || polar_sea || over_water,
+        lake: bank
+            .as_ref()
+            .map_or(c.lake || sea || polar_sea || over_water, |b| {
+                b.distance <= 0.
+            }),
         z,
         rgb: if sea {
             crate::import::Terrain::Sea.color()
+        } else if over_water && !polar_sea && bank.is_none() {
+            crate::world::OCEAN
         } else {
             rgb
         },
@@ -111,6 +139,9 @@ impl Sample {
                 Some(Terrain::River | Terrain::Lake) => Surface::ShallowWater,
                 _ => Surface::Water,
             };
+        }
+        if self.ice {
+            return Surface::SeaIce;
         }
         if let Some(kind) = self.kind {
             if kind == Terrain::Mountain && b >= r && r > 178 {
@@ -147,7 +178,8 @@ impl Sample {
 fn pitched(c: Column, l: usize) -> bool {
     l <= 2
         && c.floor != building::FOLLOW
-        && (matches!(c.cap, Material::Tile | Material::Slate) || c.cap.is_linen())
+        && (matches!(c.cap, Material::Tile | Material::Slate | Material::Thatch)
+            || c.cap.is_linen())
 }
 fn same_finish(c: Column, n: Column) -> bool {
     c.owner == n.owner && (c.cap == n.cap || (c.cap.is_linen() && n.cap.is_linen()))
@@ -597,9 +629,10 @@ impl Prism<'_> {
                 | Material::Pine
                 | Material::Palm
                 | Material::Broadleaf
+                | Material::Juniper
         );
         let cloth = c.cap.is_linen();
-        let roof = cloth || matches!(c.cap, Material::Tile | Material::Slate);
+        let roof = cloth || matches!(c.cap, Material::Tile | Material::Slate | Material::Thatch);
         let grain = 0.96 + (building::noise(at.0, at.1) % 9) as f32 * 0.009;
         let height = |n: Sample| {
             n.object
@@ -638,11 +671,35 @@ impl Prism<'_> {
                 )
             };
             if c.bottom == 0 && bottom > base {
-                band(base, bottom, Material::Stone, 0.82);
+                let support = if c.side == Material::Timber && c.cap == Material::Timber {
+                    Material::Timber
+                } else {
+                    Material::Stone
+                };
+                band(base, bottom, support, 0.82);
             }
             let foot = bottom.max(base);
             let wh = eave - foot;
-            if detailed
+            if c.cap == Material::Verdigris && c.side == Material::AmberGlass && wh > 4. {
+                let gallery = foot + wh * 0.73;
+                let sill = foot + wh * 0.78;
+                band(foot, gallery, Material::Limestone, 1.);
+                band(gallery, sill, Material::Slate, 0.84);
+                let window = foot + wh * 0.96;
+                if (at.0 + at.1).rem_euclid(4) == 0 {
+                    band(sill, window, Material::Timber, 0.9);
+                } else {
+                    band(sill, window, Material::AmberGlass, 1.1);
+                }
+                band(window, eave, Material::Timber, 1.);
+            } else if detailed && c.side == Material::BarrelStave && c.owner != 0 {
+                let at_h = |t: f32| foot + wh * t;
+                band(foot, at_h(0.15), c.side, 0.90);
+                band(at_h(0.15), at_h(0.25), Material::IronOre, 0.7);
+                band(at_h(0.25), at_h(0.73), c.side, 1.);
+                band(at_h(0.73), at_h(0.84), Material::IronOre, 0.7);
+                band(at_h(0.84), eave, c.side, 0.95);
+            } else if detailed
                 && matches!(c.side, Material::Plaster | Material::Door | Material::Glass)
                 && wh > 1.
             {
@@ -767,7 +824,8 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
             for x in (b.left().floor() as i32 - 1).max(0)..(b.right().ceil() as i32 + 1).min(width)
             {
                 let c = w.cell(x, y);
-                if !c.land() && w.base.imported.is_none() {
+                let built = have_build && w.build.get(4, (x, y)).is_some();
+                if !c.land() && w.base.imported.is_none() && !w.base.polar && !built {
                     continue;
                 }
                 let (mut lo, mut hi) = (c.height, c.height);
@@ -778,7 +836,6 @@ pub fn mesh(rect: Rect, cam: Camera, w: &World) -> Mesh {
                         hi = hi.max(z);
                     }
                 }
-                let built = have_build && w.build.get(4, (x, y)).is_some();
                 let min_y = cam
                     .project(
                         rect,

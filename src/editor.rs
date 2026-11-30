@@ -35,7 +35,7 @@ impl Tool {
             Self::Lake => "Sjö",
             Self::Village => "By",
             Self::Build => "Bygg",
-            Self::Select => "Markera byggnad",
+            Self::Select => "Markera objekt",
         }
     }
 }
@@ -51,6 +51,8 @@ struct Entry {
 }
 
 pub struct Editor {
+    pub sunlight: Option<Arc<std::sync::Mutex<crate::sunlight::Sunlight>>>,
+    sun_enabled: bool,
     emitters: Vec<crate::ambient::Emitter>,
     import_dialog: Option<import_ui::ImportDialog>,
     show_original: bool,
@@ -108,20 +110,25 @@ impl Editor {
         style.spacing.button_padding = vec2(10., 6.);
         style.spacing.item_spacing = vec2(7., 8.);
         ctx.set_style(style);
-        let example = initial.as_deref() == Some(std::path::Path::new("--byggexempel"));
+        use crate::example::Scene;
+        let example = match initial.as_deref().and_then(|p| p.to_str()) {
+            Some("--byggexempel") => Some(Scene::Village),
+            Some("--kusthamn") => Some(Scene::Harbor),
+            _ => None,
+        };
         let import_dialog = initial
             .as_ref()
             .filter(|p| crate::import::is_image(p))
             .map(|p| import_ui::ImportDialog::open(ctx, p.clone()));
-        let base = if example {
+        let base = if example.is_some() {
             None
         } else {
             Some(Base::bellaria())
         };
         let mut status = String::from("Bellaria är redo.");
-        let loaded = if example {
-            status = "Lindeby · byggexempel".into();
-            Some(crate::example::village())
+        let loaded = if let Some(scene) = example {
+            status = scene.title().into();
+            Some(scene.build())
         } else if import_dialog.is_some() {
             None
         } else {
@@ -144,10 +151,12 @@ impl Editor {
         let atlas = Atlas::new(ctx, &world);
         Self {
             import_dialog,
+            sunlight: None,
+            sun_enabled: true,
             emitters: Vec::new(),
             show_original: false,
             house_preview: None,
-            selected_house: if example {
+            selected_house: if example == Some(Scene::Village) {
                 world.houses.last_key_value().map(|(&id, _)| id)
             } else {
                 None
@@ -170,7 +179,11 @@ impl Editor {
             camera,
             fit,
             canvas: Rect::NOTHING,
-            tool: if example { Tool::Select } else { Tool::Pan },
+            tool: if example == Some(Scene::Village) {
+                Tool::Select
+            } else {
+                Tool::Pan
+            },
             radius: 14.,
             strength: 18,
             village_name: String::new(),
@@ -180,7 +193,11 @@ impl Editor {
             revision: 0,
             saved: 0,
             serial: 0,
-            path: if fit || example { None } else { initial },
+            path: if fit || example.is_some() {
+                None
+            } else {
+                initial
+            },
             status,
             hovered: None,
             close_ok: false,
@@ -662,7 +679,7 @@ impl Editor {
                 ui.horizontal(|ui|{
                     if ui.selectable_label(!matches!(self.tool,Tool::Build|Tool::Select),"Terräng").clicked(){self.change_tool(Tool::Pan);}
                     if ui.selectable_label(self.tool==Tool::Build,"Bygg").on_hover_text("Byggläge (B)").clicked(){self.change_tool(Tool::Build);}
-                    if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera hus eller marknadsstånd (V)").clicked(){self.change_tool(Tool::Select);}
+                    if ui.selectable_label(self.tool==Tool::Select,"Markera").on_hover_text("Markera byggnader och objekt (V)").clicked(){self.change_tool(Tool::Select);}
                 });
                 if self.tool==Tool::Select{self.house_panel(ui);}else if self.tool==Tool::Build{self.building_panel(ui);}else{
                 for (tool,k) in [(Tool::Pan,"1"),(Tool::Mountain,"2"),(Tool::Lake,"3"),(Tool::Village,"4")] {
@@ -792,6 +809,13 @@ impl Editor {
                 ui.checkbox(&mut self.show_places, "Orter");
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
+                ui.add_enabled(
+                    self.sunlight.is_some(),
+                    egui::Checkbox::new(&mut self.sun_enabled, "Solljus"),
+                )
+                .on_hover_text(
+                    "Varmare högdagrar, svalare skuggor och mjukt ljus runt ljusa ytor.",
+                );
                 ui.label(
                     RichText::new("Rulla för zoom  ·  Högerdra för panorering")
                         .color(MUTED)
@@ -936,12 +960,17 @@ impl Editor {
             let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
             let fade = (2.5 / self.camera.scale).min(1.);
             let margin = crate::cartography::SHORE_MARGIN as f32 * 2. * self.camera.scale;
+            let overlays = p.with_clip_rect(if self.world.base.polar {
+                bounds.intersect(r)
+            } else {
+                r
+            });
             for (visible, layer, bounds) in [
                 (self.show_coast, &self.atlas.coast, bounds.expand(margin)),
                 (self.show_relief, &self.atlas.relief, bounds),
             ] {
                 if visible && !self.show_original && fade > 0.03 {
-                    p.image(
+                    overlays.image(
                         layer.id(),
                         bounds,
                         uv,
@@ -976,6 +1005,11 @@ impl Editor {
             p.add(egui::Shape::Mesh(self.mesh.as_ref().unwrap().3.clone()));
         }
         crate::ambient::paint(&p, &self.emitters, ctx.input(|i| i.time));
+        if self.camera.voxel && self.sun_enabled {
+            if let Some(pass) = &self.sunlight {
+                crate::sunlight::Sunlight::paint(pass, &p, r);
+            }
+        }
         if self.camera.voxel || self.show_places {
             self.markers(&p, r);
         }
@@ -1117,6 +1151,11 @@ impl Editor {
 }
 
 impl eframe::App for Editor {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let (Some(pass), Some(gl)) = (self.sunlight.take(), gl) {
+            pass.lock().unwrap().destroy(gl);
+        }
+    }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.close_ok {
             if self.may_leave() {

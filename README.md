@@ -4,6 +4,17 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 
 **[Hämta VoxMap 0.3.3 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/VoxMap.exe)** · **[Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap)** · **[Hämta provbilden Biomön](https://github.com/Suketh/VoxMap/releases/download/v0.3.2/Biomon.png)** · **[Roadmap](ROADMAP.md)** · **[Rapportera ett problem](https://github.com/Suketh/VoxMap/issues)**
 
+## Bygg en kusthamn i 0.4.1-dev
+
+Öppna **Ny värld → Kusthamn** för att utforska en redigerbar hamn med sjöbodar, en fyr och en brygga. Prova **Solljus** längst upp i voxelvyn för att växla mellan grundljuset och varmare högdagrar, svalare skuggor och en svag glöd. Effekten använder ett renderingspass på grafikkort som stöder GLSL 1.40 eller OpenGL ES 3.0.
+
+![Kusthamn med sjöbodar, fyr och träbrygga i voxelvyn](assets/Kusthamn.jpg)
+
+- Under **Bygg → Objektbibliotek** finns kustfyr, sjöbod, silverbjörk, vindpinad en, mossigt flyttblock, stenröse, tunngrupp, lastlådor och träbrygga. Välj en förlaga och klicka för att placera den. Fäst bryggan på stranden och vrid den ut över vattnet med **R**.
+- Välj **Markera** för att flytta eller rotera ett placerat objekt. **Ctrl+Z** ångrar ändringen.
+- Under **Bygg → Byggblock → Material** finns tio nya material, bland annat kalkstensmur, ärgad koppar, vasshalm, björknäver, havsis och bärnstensglas. Nio texturer kommer från det nya texturarket. [Visa kustmaterialen](assets/kustmaterial.png)
+- **Ny värld → Skapa landskap** ger en kontinent omgiven av hav, med en iskalott i norr och en i söder. Samma världsfrö ger samma kustlinje och poler. Äldre sparade världar använder sin ursprungliga generator. [Se en genererad kontinent i kartvyn](assets/Polarkontinent.jpg)
+
 ## Från kartbild till voxelvärld
 
 1. Välj **Ny värld → Importera kartbild…** och öppna en PNG eller JPEG. I förhandsvisningen ser du kartbilden och den tolkade terrängen sida vid sida.
@@ -104,7 +115,7 @@ Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efte
 
 En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
 
-Utvecklingsversionen öppnar även formatversion 7. En karta med marknadsstånd sparas i version 7 och behöver den nya editorn för att öppnas. Använd **Spara som** om du vill ha kvar en kopia för 0.3.3.
+Utvecklingsversionen öppnar formatversion 1–8. En kontinent med poler eller en karta med de nya objekten eller materialen sparas i version 8. Kartor där marknadsstånd är det senaste tillägget använder version 7. Använd **Spara som** om du vill behålla en kopia för en äldre editor.
 
 ## Bygga från källkod
 

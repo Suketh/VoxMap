@@ -107,16 +107,21 @@ impl Camera {
     }
 }
 
-fn color(c: Cell) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.rgb[0], c.rgb[1], c.rgb[2], c.coverage)
+fn color(c: Cell, ocean: bool) -> Color32 {
+    Color32::from_rgba_unmultiplied(
+        c.rgb[0],
+        c.rgb[1],
+        c.rgb[2],
+        if ocean { 255 } else { c.coverage },
+    )
 }
-fn image_area(level: &Level, area: Area) -> ColorImage {
+fn image_area(level: &Level, area: Area, ocean: bool) -> ColorImage {
     let mut pixels = Vec::with_capacity((area.x1 - area.x0) * (area.y1 - area.y0));
     for y in area.y0..area.y1 {
         pixels.extend(
             level.cells[y * level.w + area.x0..y * level.w + area.x1]
                 .iter()
-                .map(|&c| color(c)),
+                .map(|&c| color(c, ocean)),
         );
     }
     ColorImage {
@@ -145,6 +150,7 @@ impl Atlas {
                         x1: l.w,
                         y1: l.h,
                     },
+                    world.base.polar,
                 ),
                 TextureOptions::LINEAR,
             )
@@ -198,7 +204,7 @@ impl Atlas {
         );
         self.full.set_partial(
             [a.x0, a.y0],
-            image_area(&world.levels[0], a),
+            image_area(&world.levels[0], a, world.base.polar),
             TextureOptions::LINEAR,
         );
         let b = Area {
@@ -209,7 +215,7 @@ impl Atlas {
         };
         self.small.set_partial(
             [b.x0, b.y0],
-            image_area(&world.levels[2], b),
+            image_area(&world.levels[2], b, world.base.polar),
             TextureOptions::LINEAR,
         );
     }

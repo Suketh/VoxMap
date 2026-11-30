@@ -8,7 +8,7 @@ use image::imageops::{crop_imm, resize, FilterType};
 const TILE: usize = 256;
 const BORDER: usize = 8;
 const INNER: usize = TILE - 2 * BORDER;
-const COLUMNS: usize = 4;
+const COLUMNS: usize = 5;
 const ROWS: usize = 8;
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -43,6 +43,15 @@ pub enum Surface {
     Snow,
     Furrows,
     Linen,
+    Limestone,
+    DockPlank,
+    Verdigris,
+    MossRock,
+    BirchBark,
+    Juniper,
+    Thatch,
+    BarrelStave,
+    SeaIce,
 }
 impl Surface {
     pub fn for_material(m: Material) -> Self {
@@ -52,7 +61,7 @@ impl Surface {
             Material::Stone | Material::Mortar => Self::Stone,
             Material::Timber | Material::Door => Self::Oak,
             Material::Plaster => Self::Lime,
-            Material::Glass => Self::Plain,
+            Material::Glass | Material::AmberGlass => Self::Plain,
             Material::Tile => Self::Terracotta,
             Material::Slate => Self::Slate,
             Material::Leaf | Material::Birch => Self::Leaves,
@@ -71,6 +80,15 @@ impl Surface {
             Material::Flame => Self::Plain,
             Material::Linen | Material::MadderLinen | Material::IndigoLinen => Self::Linen,
             Material::Apples => Self::Plain,
+            Material::Limestone => Self::Limestone,
+            Material::DockPlank => Self::DockPlank,
+            Material::Verdigris => Self::Verdigris,
+            Material::MossRock => Self::MossRock,
+            Material::BirchBark => Self::BirchBark,
+            Material::Juniper => Self::Juniper,
+            Material::Thatch => Self::Thatch,
+            Material::BarrelStave => Self::BarrelStave,
+            Material::SeaIce => Self::SeaIce,
         }
     }
     pub fn for_terrain(kind: crate::import::Terrain) -> Self {
@@ -248,6 +266,21 @@ pub fn load(ctx: &egui::Context) -> TextureHandle {
             Snow,
             Lava,
             Furrows,
+        ],
+    );
+    fill_sheet(
+        &mut atlas,
+        include_bytes!("../assets/kustmaterial.png"),
+        [
+            Limestone,
+            DockPlank,
+            Verdigris,
+            MossRock,
+            BirchBark,
+            Juniper,
+            Thatch,
+            BarrelStave,
+            SeaIce,
         ],
     );
     fill_slot(&mut atlas, Surface::Water, |x, y| {
