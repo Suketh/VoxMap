@@ -2,7 +2,39 @@
 
 Målet är att en spelledare ska kunna börja med en egen karta, bygga en spelplats och knyta människor, berättelser och spelinformation till den. Borgfors utgör första gemensamma arbetsprov för terräng, bebyggelse, kamera och bildexport.
 
-## Prioriterade etapper efter 0.3.5
+## Arbetsplan för 0.3.6+samverkan och framåt
+
+**Första leveransen är en referensby där alla sju huvudhus går att markera, flytta och spara.** Vid provet den 1 december 2026 gick det att välja noll av sju förplacerade hus. En blå smedja placerad ur biblioteket gick däremot att välja på samma karta. Med 106 befintliga förlagor ger en fungerande kedja från bibliotek till spelbar plats mer omedelbar nytta än ännu en omgång nya föremål. [Testresultat, provbilder och begränsningar](AUDIT.md#prov-av-036samverkan-den-1-december-2026)
+
+### De första arbetsgrenarna för dig och Björn
+
+| Föreslagen arbetsgren | Avgränsning | Godkännande före sammanslagning |
+| --- | --- | --- |
+| **A · Björn kan ta referensbyn** | Använd den vanliga biblioteksplaceringen för de sju befintliga huvudhusen. Bevara deras positioner, material, höjder, gatunät och tillhörande mark. | Välj **7/7** i startvärlden. Flytta den blå smedjan, vrid den, ångra och gör om. Öppna den sparade kartan igen och kontrollera tomten, grannhusen och husens identiteter. Granska hur äldre sparade kopior av referensbyn ska hanteras innan en eventuell migrering införs. |
+| **B · Du kan ta projektåterställningen** | Spara en separat återställningspunkt för både ett namngivet projekt och en ny osparad värld. Visa världens namn och tid när användaren får välja att återställa eller avstå. | Avsluta en testprocess efter en återställningspunkt. Återfå en flyttad byggnad, ett ortnamn och en linjeväg. Prova skadad senaste punkt och avbruten återställning. Den manuellt sparade originalfilen ska vara byteidentisk under hela provet. |
+| **C · Gemensamt prestandaprov** | Instrumentera tät byggzoom i Lindeby. Dela upp bildtid i geometri, synliga byggnader/vegetation, uppladdning och ritning. Ange cacheträffar och byt en sak åt gången. | Förslag till första budget på samma RTX 4090 och samma rutt är **P95 högst 33,3 ms** vid zoom i tre körningar. Utgångsläget var 40,69–49,95 ms. Kontrollera samtidigt bildkvalitet och träfftest på tak vid roterad kamera. Kör därefter vid 1 920 × 1 080 på en namngiven dator med integrerad grafik innan ni sätter dess kvalitetsprofil. |
+
+A och B kan göras parallellt. C kan börja med mätinstrumenteringen medan A pågår. Håll formatering och befintliga Clippy-fynd i en separat liten underhållsändring. Låt den andre granska varje arbetsgren med samma karta. Använd integrationen vid `64b9536` som bas tills den finns på `main`.
+
+### Milstolpar efter den första leveransen
+
+| Ordning | Det användaren ska kunna göra | Förutsättning och verifierbart slutprov |
+| --- | --- | --- |
+| **1. Bygg en hel spelplats själv** | Börja med tom mark och bygg en borg, by, flod, bro, skog, berg, odling och väg med synliga verktyg. Använd Borgfors som jämförelse. Lägg till de delar ur referensbyn som verkligen behövs och ange skala och fästpunkt per objekt. | Efter A. En andra byggare kan återskapa alla åtta inslag utan scenkod, flytta två hus och ett träd, ändra en strand, ångra, spara och öppna igen. Exportera samma plats som översikt, dal och gatunivå. Anteckna varje moment som kräver hjälp och rätta det i verktyg eller inspektör. |
+| **2. Ge landskapet djup i tre skalor** | Dra en flod med redigerbar mittlinje, bredd och höjdprofil. Låt en biflod möta huvudfåran och prova ett fall. Måla ett skogsbryn med varierad täthet. Skapa två bergsryggar med tydliga silhuetter, ljusriktning och avståndsdis. | Återanvänd samma sparade plats och C:s mätning. Vatten ska mötas på rätt höjd, gläntan ligga kvar mellan vyerna och bron ha tydliga landfästen. Jämför bilder från identiska bokmärken i makro-, mellan- och byggzoom. Betygsätt läsbar geografi mot `world.png`, silhuetter mot `town.png`, bryn mot `forest.png` och djup mot `vox2.jpg`. |
+| **3. Gör byn till en rollspelsplats** | Koppla beständiga plats-ID:n till orter och regioner. Ge Borgfors en länkad kultur, en ägare till smedjan, en historisk händelse och en SL-anteckning som kan sökas och öppnas från kartan. | Efter B och ett litet migrationsprov. Skapa två orter med samma namn. Byt namn, ångra, ta bort och återöppna. Artikeln måste följa rätt ort och en borttagen referens ska bli begriplig för användaren. Utöka därefter med tidslinje, relationer och fler faktamallar. |
+| **4. Använd världen vid spelbordet** | Skapa skilda spelar- och SL-vyer, valbara lager, dimma, hex- eller kvadratrutnät och skala. Exportera spelar-PNG och skalriktig utskrift. | Bygg på plats-ID och synlighet från 3. Sätt en hemlig mötesplats vid bron. Kontrollera att dess symbol, namn och anteckning saknas i spelarbild och metadata men syns för SL. Prova även ett kartunderlag med redan inritad text. Skriv ut A4 i 100 % med en 25,4 mm testruta och mät den. Importera PNG i en överenskommen VTT och verifiera en sträcka på tio rutor. |
+| **5. Utöka studion efter två avgränsade prototyper** | Första prototypen kopplar kontinent → region → ort → interiör → objekt och laddar en lokal vid behov. Andra prototypen sparar ett egenbyggt föremål som versionshanterat bibliotekspaket med miniatyr, material, fästpunkt och licens. | Första provet låter spelaren passera under en bro och redigera en separat våning på samma kartposition. Mät laddtid, RAM, VRAM och ritanrop medan platsen öppnas och stängs. I andra provet importeras samma föremål i två projekt. Äldre världar ska fortsätta öppna rätt version. Välj tekniken för strömning, instansiering och externa format efter dessa prov. |
+
+### När grunden håller
+
+- **Generation och teman.** Börja med två tydligt olika miljöer, ett nordiskt kustland och en ökenoas. Låt samma frö återskapa klimat, vatten och bosättningar. Förhandsvisa en lokal omgenerering och kontrollera att ett låst område, dess ortnamn och vägar bevaras. Lägg sedan till fler arkitektur- och materialteman.
+- **Arbetsyta och presentation.** Börja med ett användarprov för att hitta, välja och ändra en byggnad via bibliotek, världsträd och inspektör. Inför sparbara arbetsytor, sedan ett rent presentationsläge med namngiven kamera, ljus och väder. Öppna scenen på nytt och jämför den exporterade bilden.
+- **Produktion och frivillig AI.** Upprepa kärnflödet med och utan lokal modell. Kräv förhandsvisning, godkännande och ångring även för framtida loreförslag. Testa tangentbordsnavigering, läsbarhet vid olika skärmskalor och resurser på enklare grafik inför en bredare utgåva.
+
+Varje milstolpe får en sparad provvärld, ett reproducerbart användarprov och ett överenskommet godkännandemått. Versionsnummer och kalenderdatum sätts när ni har valt vilka arbetsgrenar som ingår i nästa utgåva.
+
+## Historisk plan efter 0.3.5
 
 I texturuppdateringen av 0.3.5 kan byggaren bedöma en förlaga i biblioteket, vrida den, placera den och återöppna samma konstruktion i sitt projekt. Gårdsgatan och Skogsbrynet visar olika hussilhuetter, strandens materialövergång och skuggorna vid marken. Floddalen visar tre bergsryggar, ett skogspass och avståndsdis. [Floddalen](assets/Borgfors-floddalen.png) · [Gårdsgatan](assets/Borgfors-gardsgatan.png) · [Skogsbrynet](assets/Borgfors-skogen.png)
 

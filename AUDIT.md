@@ -1,6 +1,76 @@
 # Teknisk granskning av VoxMap
 
-## Agentstödet i utvecklingsbygget
+## Prov av 0.3.6+samverkan den 1 december 2026
+
+**VoxMap fungerar som lokal voxel- och karteditor. Det första hindret för en ny byggare finns i programmets startvärld.** Referensbyn visar sju huvudbyggnader. Husverktygets träfftest kunde välja **0 av 7** som enskilda byggnader. Samma blå smedja blev valbar direkt när provet placerade den från biblioteket. En andra begränsning är byggzoomen i täta Lindeby. Den tredje gäller användningen vid spelbordet, där dagens PNG saknar separata spelar- och spelledaruppgifter. [Prioriterad utvecklingsplan](ROADMAP.md)
+
+### Vad som faktiskt kördes
+
+Provobjektet var den integrerade revisionen `64b9536` och dess Windows-release `0.3.6+samverkan`. Vi använde Master Prompt – Next Generation World Building Studio, alla fyra filerna i katalogen `worldbuilding_reference/` i zip-paketet samt `vox1.jpg` och `vox2.jpg`. Provvärldarna sparades i separata kopior.
+
+| Prov | Resultat | Vad resultatet visar |
+| --- | --- | --- |
+| Låst releasebygge och ordinarie Rust-tester | Bygget lyckades. 142 av 142 ordinarie tester godkändes. | Bland annat kartimport från PNG/JPEG, två poler och hav, ortnamn, byrecept, vägar runt hinder, ångra/gör om och öppning av äldre projekt från båda grenarna. |
+| Specialtester i Windows | 6 av 7 kördes och godkändes. Totalt 148 av 149 tester i Windows-binären. | Fyra riktiga fönsterprov för Naturhamn, Strandbryn, Borgfors-export och byggzoom. Två ytterligare prov mätte CPU-geometri. Det kvarvarande provet behöver en aktiv lokal Ollama med `qwen3.5:4b`; tjänsten och modellen var otillgängliga. De lokala strandverktygen fungerade. |
+| Alla sex distribuerade kartor i `assets/` | 6 av 6 öppnades, sparades i ny fil och öppnades igen. | Jämförelse per terrängcell samt av byggceller, husposter, vägar, orter, regioner, ändringar, bokmärken och kamera. De sex äldre exemplaren har inga separata linjevägsposter. Forkens polarkarta med linjeväg och fackla ingår därför också i ordinarie kompatibilitetstest. |
+| Husval i startvärlden med en positiv kontroll | 0 av 7 förplacerade hus gav objektträff. Bibliotekets nyplacerade blå smedja gav träff. | Vi körde editorns faktiska träfftest på skärmprojektioner av husens byggceller. Båda smedjorna hade 536 undersökta celler. Bara biblioteksexemplaret hade ett hus-ID. Detta begränsar val, flytt och kopiering av exemplen som hela objekt. |
+| Projektets kodkontroller | Formateringskontrollen hittade avvikelser i 5 filer. Strikt Clippy underkände produktbinären med 8 diagnoser. | Bland annat oanvänd kod och funktioner med många parametrar. Windows-jobbet bygger och testar. Formatering och strikt Clippy behöver en egen kontroll innan de används som sammanslagningsvillkor. |
+
+De två extra proven av exempelfiler och husval kördes i en separat kopia av källträdet och ingår inte i siffran 148. För att upprepa husprovet i programmet, starta Referensby, gå till den blå smedjan och använd **Markera** i byggzoom. Placera sedan en blå smedja från biblioteket på ledig mark och försök markera och flytta båda. [Scenbygge](src/reference_map.rs) · [Husverktygets träfftest](src/editor/house_ui.rs) · [Kompatibilitetsprov](src/project/compatibility.rs)
+
+### Vad bilderna visar
+
+| Referens | I den nya exporten från VoxMap | Nästa visuella prov |
+| --- | --- | --- |
+| `world.png` och `vox2.jpg` | I Floddalen hittar man bron via floden och borgen via bergsryggen. Bergen har tydliga skuggsidor. Den ljusa bergsmassan fyller stora delar av vyn och floden har nästan parallella stränder. I `vox2.jpg` ger den avlägsna ljusa toppen, den mörkare förgrunden och vattenfallet flera läsbara djup. | Bygg en andra bergskam, en böjd biflod och en höjdskillnad för vatten. Jämför samma kamera med och utan dis. [Floddalen i provbygget](docs/provbilder/2026-12-01/Borgfors-floddalen.png) |
+| `town.png` och `vox1.jpg` | Gårdsgatan visar läsbart korsvirke, tre tydliga takmaterial och ett marknadsstånd. Den varma kustbyn i `vox1.jpg` får mer variation av tomter, föremål längs vägen och ljus mellan byggnader. | Låt en byggare själv skapa en gatukrök, en marknadsplats och två olikformade gårdar. Verifiera att varje hus går att flytta och att gården går att spara. [Gårdsgatan i provbygget](docs/provbilder/2026-12-01/Borgfors-gardsgatan.png) |
+| `forest.png` | Skogsbrynet visar både ljusa lövträd, mörka barrträd och en synlig strand. Likartade avstånd och återkommande kronprofiler ger regelbundna rader i delar av sluttningen. | Bygg ett tätt parti, en glänta och ett glesare bryn med samma pensel. Följ samma glänta från kartvy till trädhöjd. [Skogsbrynet i provbygget](docs/provbilder/2026-12-01/Borgfors-skogen.png) |
+
+### Byggzoom och resursförbrukning
+
+Windows, Intel Core Ultra 9 285K, 63,4 GiB användbart RAM och GeForce RTX 4090. OpenGL använde RTX-kortet. Tre separata releasekörningar mätte 36 uppdateringar per rutt vid 1 920 × 860 px. P95 är bildintervallet som 95 procent av mätvärdena låg på eller under. Intervallen i tabellen visar spannet mellan de tre körningarna. [Fönsterprov](src/editor/native_pan.rs)
+
+| Scen och rörelse | Uppdateringar/s | P95, ms |
+| --- | ---: | ---: |
+| Borgfors, panorering framåt från skala 165 | 60,0 | 16,94–16,99 |
+| Borgfors, zoom in och ut från skala 165 | 45,0–56,7 | 20,70–33,58 |
+| Lindeby, panorering framåt från skala 98 | 30,0–49,8 | 24,52–33,69 |
+| Lindeby, zoom in och ut från skala 98 | 29,5–30,2 | 40,69–49,95 |
+
+Ett fjärde pass mätte fönsterprocessens högsta observerade arbetsmängd till **230,4 MiB**. I ett separat CPU-prov vid 1 920 × 1 080 tog geometrin för Lindeby **59,69 ms P95** med full ombyggnad och **19,46 ms P95** när cachen återanvändes vid panorering. Zoomens kostnad behöver mätas per delmoment. GPU-tid, VRAM, antal ritanrop och resultat på integrerad grafik återstår. [CPU-prov](src/benchmarks.rs)
+
+### Avstånd till masterpromptens produktmål
+
+| System | Bedömning på denna revision | Underlag och viktigaste lucka |
+| --- | --- | --- |
+| Terräng, import och generering | Funktionellt men behöver förbättras | Sex höjdverktyg, sjöar, lokala biomer och frökontinenter. Borgfors flod formas genom sjöpenseldrag. Redigerbara bifloder, avrinningsprofil och klimatstyrd omgenerering återstår. [Terräng](src/sculpt.rs) · [Borgfors](src/example.rs) |
+| Objekt och bosättningar | Funktionellt men behöver förbättras | 106 val i 6 bibliotekskategorier, byrecept, husflytt och vägverktyg. Referensbyns sju exempelhus och flera rekvisitaföremål behöver kopplas till samma redigeringsflöde. Egna versionshanterade paket återstår. [Förlagor](src/presets.rs) |
+| Rendering, kamera och arbetsyta | Funktionellt men behöver förbättras | Kartvy, voxelvy, förstaperson, sparade vyer, sol och dis. Bildproven visar att en plats går att följa mellan skalorna. Kontextinspektör, sparbara arbetsytor och fristående presentation återstår. [Editor](src/editor.rs) |
+| Hierarki, interiörer och storvärldar | Kräver arkitekturarbete | Terrängen har flera detaljnivåer. Fröbasen är 1 024 × 768 och importer begränsas till längsta sidan 2 048. Projektet och terrängnivåerna läses till minnet. En byggkolumn har ett sammanhängande höjdintervall. Separat laddade lokaler och oberoende våningar behöver prototyper. [Värld](src/world.rs) · [Kolumner](src/building.rs) · [Import](src/import.rs) |
+| Projektsäkerhet | Funktionellt men behöver förbättras | Manuellt sparande skriver till temporär fil och byter sedan målfil. Ångrahistorik och dialog vid vanlig stängning finns. Automatisk återställning efter avbrott är en lucka i koden. [Sparning](src/project.rs) · [Editor](src/editor.rs) |
+| Atlas, civilisation och lore | Ofullständigt | Land, region och ort kan namnges. Beständiga orts-/region-ID:n, kulturartiklar, interna länkar och tidslinje återstår. [Atlasmodell](src/atlas.rs) |
+| Rollspel och export | Ofullständigt | Ren PNG från den synliga världsvyn med valbara atlasnamn. Spelar-/SL-behörighet per lager, taktiskt rutnät, skalriktig utskrift och verifierad VTT-import återstår. [PNG-export](src/editor/views_ui.rs) |
+| Valfri AI | Avgränsad funktion, delvis provad | Förhandsvisning, delgodkännande och ångring av strandförslag fungerade i fönsterproven. Modellstödet har inget nytt godkänt liveprov från denna körning. [Agentprov](src/editor/atlas_tests.rs) |
+
+Bildjämförelsen är en visuell bedömning. En fullständig återuppbyggnad av provscenen från tom karta med en ny användare, en längre arbetssession, verklig kraschåterställning, utskrift och en extern VTT-klient ingick inte i körningen. Dessa prov har egna beslutspunkter i planen.
+
+### Upprepa körningen
+
+På Windows användes Rust 1.100.0 med MSVC. Kör fönsterproven i tur och ordning för att undvika att de konkurrerar om GPU:n. Den rena Windows-exporten skriver till `target/visual-check/`. De daterade körloggarna, bilderna och extraproven finns lokalt i `target/qa-roadmap-20261201/`.
+
+```powershell
+cargo +stable-x86_64-pc-windows-msvc build --release --locked
+cargo +stable-x86_64-pc-windows-msvc test --release --locked
+cargo +stable-x86_64-pc-windows-msvc test --release --locked native_workflow -- --ignored --test-threads=1
+cargo +stable-x86_64-pc-windows-msvc test --release --locked borgfors_native_exports -- --ignored --nocapture
+cargo +stable-x86_64-pc-windows-msvc test --release --locked build_zoom_native_routes -- --ignored --nocapture
+cargo +stable-x86_64-pc-windows-msvc test --release --locked camera_route_1080p -- --ignored --nocapture
+cargo +stable-x86_64-pc-windows-msvc test --release --locked mesh_timing -- --ignored --nocapture
+cargo +stable-x86_64-pc-windows-msvc fmt --all -- --check
+cargo +stable-x86_64-pc-windows-msvc clippy --release --locked --all-targets -- -D warnings
+```
+
+## Tidigare granskning av agentstödet
 
 Strandassistentens arbetsprov omfattar terränganalys i en användarvald polygon, lokal språktolkning med Ollama och godkännande per del. Fiskebyn har två bostäder med gångvägar till bryggfästet. Ett tillkommet skyddsområde eller en blockerad passage kan stoppa hela bygget före första skrivningen. Tester täcker delgodkännande, handredigering av vägar, ångring och sparning. Beständiga länkar till berättelser och ett register för fler specialister återstår. [Arkitektur](ARCHITECTURE.md#strandassistentens-ändringsförslag) · [Prov i Borgfors](USER_GUIDE.md#bygg-en-fiskeby)
 
