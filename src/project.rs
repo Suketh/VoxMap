@@ -1,13 +1,13 @@
 use crate::{
     atlas::{Region, RegionKind},
-    building::{Column, Construction, Plan},
+    building::{Column, Plan, Spot},
     view::Camera,
     world::{Base, Edit, Village, World, MAX_HEIGHT},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     error::Error,
     fs::File,
     io::{BufReader, BufWriter, Write},
@@ -159,9 +159,9 @@ impl Packed {
             .max()
             .unwrap_or(5)
     }
-    fn encode(layer: &Construction) -> Self {
+    fn encode(cells: &HashMap<Spot, Column>) -> Self {
         let mut packed = Self::default();
-        let mut entries: Vec<_> = layer.cells().iter().collect();
+        let mut entries: Vec<_> = cells.iter().collect();
         entries.sort_unstable_by_key(|&(&(x, y), _)| (y, x));
         let mut indices = std::collections::HashMap::new();
         for (&(x, y), &c) in entries {
@@ -207,14 +207,44 @@ fn has_reserve(regions: &[Region]) -> bool {
     regions.iter().any(|r| r.kind == RegionKind::Reserve)
 }
 
+/// Owns the editable data at a particular instant. Terrain and the imported
+/// source image are immutable and can stay shared while the editor continues.
+pub(crate) struct Snapshot {
+    project: Project,
+    base: Arc<Base>,
+    cells: HashMap<Spot, Column>,
+}
+
+impl Snapshot {
+    pub(crate) fn capture(world: &World, camera: Camera) -> Self {
+        Self {
+            project: project_metadata(world, camera),
+            base: Arc::clone(&world.base),
+            cells: world.build.cells().clone(),
+        }
+    }
+
+    pub(crate) fn save(self, path: &Path) -> Result<()> {
+        write_project(path, self.project, &self.base, &self.cells)
+    }
+}
+
 pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
+    write_project(
+        path,
+        project_metadata(world, camera),
+        &world.base,
+        world.build.cells(),
+    )
+}
+
+fn project_metadata(world: &World, camera: Camera) -> Project {
     let houses: Vec<_> = world
         .houses
         .values()
         .filter(|h| h.live(world))
         .cloned()
         .collect();
-    let construction = Packed::encode(&world.build);
     let version = if !world.roads.is_empty()
         || world.night_after_x.is_some()
         || (world.painted_cells > 0
@@ -268,15 +298,7 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
     } else {
         5
     };
-    let version = houses
-        .iter()
-        .filter_map(|h| h.preset)
-        .map(|preset| preset.project_version())
-        .fold(
-            version.max(construction.material_version(&houses)),
-            u32::max,
-        );
-    let data = Project {
+    Project {
         version,
         name: world.name.clone(),
         regions: world.regions.clone(),
@@ -306,17 +328,36 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         edits: world.edits.clone(),
         villages: world.villages.clone(),
         seed: world.base.seed,
-        image: world
-            .base
-            .imported
-            .as_ref()
-            .map(EmbeddedImage::encode)
-            .transpose()?,
-        construction,
+        image: None,
+        construction: Packed::default(),
         houses,
         roads: world.roads.clone(),
         night_after_x: world.night_after_x,
-    };
+    }
+}
+
+fn write_project(
+    path: &Path,
+    mut data: Project,
+    base: &Base,
+    cells: &HashMap<Spot, Column>,
+) -> Result<()> {
+    data.image = base
+        .imported
+        .as_ref()
+        .map(EmbeddedImage::encode)
+        .transpose()?;
+    data.construction = Packed::encode(cells);
+    data.version = data
+        .houses
+        .iter()
+        .filter_map(|h| h.preset)
+        .map(|preset| preset.project_version())
+        .fold(
+            data.version
+                .max(data.construction.material_version(&data.houses)),
+            u32::max,
+        );
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

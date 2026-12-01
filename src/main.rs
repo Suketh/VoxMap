@@ -18,6 +18,7 @@ mod materials;
 mod more_assets;
 mod presets;
 mod project;
+mod recovery;
 mod reference_assets;
 mod reference_caves;
 mod reference_map;
@@ -67,6 +68,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "VoxMap",
         options(),
-        Box::new(move |cc| Ok(Box::new(create_editor(cc, initial)))),
+        Box::new(move |cc| {
+            let mut editor = create_editor(cc, initial);
+            editor.enable_local_recovery();
+            Ok(Box::new(editor))
+        }),
     )
 }

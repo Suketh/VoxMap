@@ -35,6 +35,7 @@ impl Editor {
             .name
             .as_deref()
             .or_else(|| self.path.as_deref()?.file_stem()?.to_str())
+            .or_else(|| self.recovery.as_ref()?.restored_name.as_deref())
             .or_else(|| {
                 self.world
                     .base

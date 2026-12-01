@@ -1,5 +1,15 @@
 # Bygg och spela i Borgfors
 
+## Återställ osparat arbete
+
+När du ändrat en karta väntar VoxMap 15 sekunder innan det börjar skriva en lokal återställningskopia. Det fungerar även innan du har gett kartan ett filnamn. Ett pågående penseldrag måste först avslutas. Vid ett avbrott kan du få tillbaka arbetet fram till den senaste färdigskrivna kopian.
+
+1. Starta VoxMap igen. I **Återställ osparat arbete** ser du kartans namn och klockslag i lokal tid. Välj **Öppna som kopia**. Om den senaste kopian är skadad försöker VoxMap öppna föregående och visar vilken tid den kommer från.
+2. Kontrollera kartan och tryck **Ctrl+S** för att välja var du vill spara den. Den ursprungliga projektfilen ligger kvar. Om programmet avbryts igen före sparningen kan du återställa kopian en gång till.
+3. Välj **Påminn nästa gång** om du vill fortsätta med startkartan och återkomma senare. **Ta bort…** låter dig kasta det valda arbetspassets kopior efter en bekräftelse.
+
+På Windows ligger kopiorna i `%LOCALAPPDATA%\VoxMap\recovery`. Programmet behåller upp till två färdiga kopior för varje avbrutet arbetspass. När du sparar kartan eller uttryckligen lämnar dess ändringar rensas det aktiva arbetspassets kopior.
+
 ## Flytta smedjan i Referensbyn
 
 1. Öppna **Ny värld… → Referensby**. Välj **Vyer → 5. Blå smedja (L-form)** och klicka på **Markera**.

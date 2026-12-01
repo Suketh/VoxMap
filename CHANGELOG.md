@@ -2,6 +2,7 @@
 
 ## Strandbryn och Björns byggbibliotek · integrationsbygge 0.3.6
 
+- Ändringar i både nya och tidigare sparade kartor får lokala återställningskopior. Efter ett avbrott kan du öppna en kopia, fortsätta bygga och välja var du vill spara världen. [Återställ osparat arbete](USER_GUIDE.md#återställ-osparat-arbete)
 - I nya Referensbyar kan du markera, flytta och vrida alla sju huvudhus. Husen följer med vid ångring och sparning. [Prova den blå smedjan](USER_GUIDE.md#flytta-smedjan-i-referensbyn)
 - I samma värld går det att planera ett strandbryn, bygga byar efter lokala stilrecept och placera Björns nya träd, byggnader, båtar och facklor.
 - Projektformat 16 sparar linjevägar och identifierar de nya karttolkningarna så att samma terräng återskapas när kartan öppnas igen.

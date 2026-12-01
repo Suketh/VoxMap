@@ -12,6 +12,9 @@ mod integration_tests;
 mod pan_tests;
 #[cfg(all(test, unix))]
 mod playground_tests;
+#[cfg(test)]
+mod recovery_tests;
+mod recovery_ui;
 mod shore_map;
 mod shore_ui;
 mod terrain_ui;
@@ -161,6 +164,7 @@ pub struct Editor {
     revision: u64,
     saved: u64,
     serial: u64,
+    recovery: Option<recovery_ui::Recovery>,
     path: Option<PathBuf>,
     status: String,
     hovered: Option<Pos2>,
@@ -339,6 +343,7 @@ impl Editor {
             revision: 0,
             saved: 0,
             serial: 0,
+            recovery: None,
             path: if fit || example.is_some() {
                 None
             } else {
@@ -463,19 +468,22 @@ impl Editor {
     fn save(&mut self, as_new: bool) -> bool {
         self.finish();
         let path = if as_new { None } else { self.path.clone() }.or_else(|| {
+            let default_name = if self.recovery.as_ref().is_some_and(|r| r.restored_name.is_some()) {
+                "Återställd karta.voxmap"
+            } else if self.world.base.imported.is_some() {
+                "Kartbild.voxmap"
+            } else if self.world.base.seed.is_some() {
+                "Landskap.voxmap"
+            } else {
+                "Bellaria.voxmap"
+            };
             self.file_dialog()
                 .set_file_name(
                     self.path
                         .as_ref()
                         .and_then(|p| p.file_name())
                         .and_then(|s| s.to_str())
-                        .unwrap_or(if self.world.base.imported.is_some() {
-                            "Kartbild.voxmap"
-                        } else if self.world.base.seed.is_some() {
-                            "Landskap.voxmap"
-                        } else {
-                            "Bellaria.voxmap"
-                        }),
+                        .unwrap_or(default_name),
                 )
                 .save_file()
         });
@@ -490,6 +498,7 @@ impl Editor {
                 self.status = format!("Sparad i {}", p.display());
                 self.path = Some(p);
                 self.saved = self.revision;
+                self.clear_checkpoint();
                 true
             }
             Err(e) => {
@@ -547,6 +556,7 @@ impl Editor {
         path: Option<PathBuf>,
     ) {
         self.finish();
+        self.clear_checkpoint();
         self.line_start = None;
         self.atlas = Atlas::new(ctx, &world);
         self.detail = Default::default();
@@ -2149,9 +2159,14 @@ impl eframe::App for Editor {
         if ctx.input(|i| i.viewport().close_requested()) && !self.close_ok {
             if self.may_leave() {
                 self.close_ok = true;
+                self.clear_checkpoint();
+                return;
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
+        }
+        if self.recovery_prompt(ctx) {
+            return;
         }
         self.receive_export(ctx);
         if self.export_frame(ctx) {
@@ -2210,6 +2225,7 @@ impl eframe::App for Editor {
             .show(ctx, |ui| self.canvas(ui));
         self.new_world_dialog(ctx);
         self.import_window(ctx);
+        self.recovery_tick(ctx, std::time::Instant::now());
     }
 }
 fn heading(ui: &mut Ui, text: &str) {
