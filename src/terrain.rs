@@ -1534,6 +1534,7 @@ pub fn mesh_scene(
         w,
         &mut pan::Samples::default(),
         None,
+        None,
         proposal,
         drape,
     )
@@ -1560,6 +1561,7 @@ fn render(
     w: &World,
     grid: &mut pan::Samples,
     mut columns: Option<&mut pan::Columns>,
+    lighting: Option<&mut pan::Lighting>,
     mut proposal: Option<proposal_preview::Layer>,
     drape: Option<(crate::drape::Mapping, f32)>,
 ) -> Mesh {
@@ -1712,6 +1714,13 @@ fn render(
     if let Some(columns) = columns.as_deref_mut() {
         columns.begin(x0..x1, y0..y1, cast, canopy);
     }
+    let mut lighting = lighting
+        .filter(|_| level == 0 && (cast || canopy))
+        .and_then(|cache| {
+            cache
+                .begin(x0..x1, y0..y1, (frame.q, cast, canopy))
+                .then_some(cache)
+        });
     // The stride, ray rise and penumbra stay constant for the whole mesh.
     let sample_offset = |x, y| {
         let p = frame.to_frame(pos2(x, y));
@@ -1812,7 +1821,7 @@ fn render(
                 detailed,
                 ground_contact,
             };
-            let shadow = |height: f32| {
+            let trace = |height: f32| {
                 if !cast {
                     if canopy {
                         let mut shade = 0.0_f32;
@@ -1850,6 +1859,16 @@ fn render(
                 }
                 1. - occlusion * 0.143
             };
+            let mut receiver = lighting.as_deref_mut().map(|cache| cache.at(x, y));
+            let mut shadow = |height: f32, surface: usize| {
+                let Some(slot) = receiver.as_deref_mut() else {
+                    return trace(height);
+                };
+                if slot[surface] < 0. {
+                    slot[surface] = trace(height);
+                }
+                slot[surface]
+            };
             // A closed column covers its entire ground quad. A raised deck
             // or an eave above a cut in the terrain can still reveal the floor.
             let ground_visible = level != 0
@@ -1867,15 +1886,14 @@ fn render(
                 let dy = (neighbors[1].z - neighbors[3].z) * 0.125 / step;
                 let sun = ((0.75 + ground_key.x * dx + ground_key.y * dy)
                     / (1. + dx * dx + dy * dy).sqrt())
-                    .clamp(-0.28, 1.);
+                .clamp(-0.28, 1.);
                 let center = pos2((wx as f32 + 0.5) * step, (wy as f32 + 0.5) * step);
                 let gradient = frame.to_world(pos2(dx, dy));
                 let rock = alpine::exposed(s, skin, center, gradient.x, gradient.y, step);
                 let base = rock.as_ref().map_or(s.rgb, |r| r.top_rgb);
-                let rgb = crate::cartography::regional_rgb(
-                    s.kind, s.ice, base, center.x, center.y, step,
-                );
-                ((0.75 + sun * 0.39) * shadow(s.z), rock, rgb)
+                let rgb =
+                    crate::cartography::regional_rgb(s.kind, s.ice, base, center.x, center.y, step);
+                ((0.75 + sun * 0.39) * shadow(s.z, 0), rock, rgb)
             } else {
                 (1., None, s.rgb)
             };
@@ -1954,7 +1972,7 @@ fn render(
                 // Loose stones weather with their parent cliff. Authored blocks keep the
                 // material selected by the builder, even on the same summit.
                 let top = c.heights(s.z)[2];
-                let light = shadow(top);
+                let light = shadow(top, 1);
                 for (edge, &n) in neighbors[..2].iter().enumerate() {
                     let gain = 0.39 + 0.55 * prism.wall_light(edge);
                     prism.exposed(
@@ -1983,7 +2001,7 @@ fn render(
                     neighbors,
                     c,
                     (wx, wy),
-                    shadow(c.heights(s.z)[2]),
+                    shadow(c.heights(s.z)[2], 1),
                     profile,
                 );
             } else if ground_skin == Surface::Meadow && level == 0 {
