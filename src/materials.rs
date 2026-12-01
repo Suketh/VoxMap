@@ -5,6 +5,8 @@ use eframe::egui::{
 use image::imageops::{crop_imm, resize, FilterType};
 
 mod micro;
+pub(crate) mod walk;
+mod water;
 
 // Each 256 px square has its own eight-pixel gutter for trilinear minification.
 const TILE: usize = 256;
@@ -144,10 +146,23 @@ impl Surface {
             .clicked()
     }
     pub fn uv(self, u: f32, v: f32) -> Pos2 {
-        let fold = |x: f32| 1. - (x.rem_euclid(2.) - 1.).abs();
         if self == Self::Plain {
             return pos2(0.5 / COLUMNS as f32, 0.5 / ROWS as f32);
         }
+        let (u, v) = self.mirrored_coords(u, v);
+        self.atlas_uv(u, v)
+    }
+    // Rays sample inside a repeat; the mesh uses quad_uv to keep both vertices
+    // of an edge in the same repeat, including an endpoint at exactly one.
+    fn tile_coords(self, u: f32, v: f32) -> (f32, f32) {
+        if micro::has_courses(self) {
+            (u - u.floor(), v - v.floor())
+        } else {
+            self.mirrored_coords(u, v)
+        }
+    }
+    fn mirrored_coords(self, u: f32, v: f32) -> (f32, f32) {
+        let fold = |x: f32| 1. - (x - 2. * (x * 0.5).floor() - 1.).abs();
         let (u, v) = if self == Self::Meadow {
             (
                 u + 0.20 * (v * 2.1 + u * 0.7).sin(),
@@ -156,7 +171,7 @@ impl Surface {
         } else {
             (u, v)
         };
-        self.atlas_uv(fold(u), fold(v))
+        (fold(u), fold(v))
     }
     fn atlas_uv(self, u: f32, v: f32) -> Pos2 {
         let slot = self as usize;
@@ -180,21 +195,22 @@ impl Surface {
     /// Keep both endpoints of an edge in the same repeat. Wrapping each vertex
     /// separately would stretch the last cell across the whole texture.
     pub fn quad_uv(self, u: [f32; 2], v: [f32; 2]) -> [Pos2; 4] {
-        if micro::has_courses(self) {
+        let ([a, b], [c, d]) = (u, v);
+        if self == Self::Meadow {
+            // The grass warp couples both axes. All other tiles have separable UVs.
+            return [self.uv(a, c), self.uv(b, c), self.uv(b, d), self.uv(a, d)];
+        }
+        let (first, last) = if micro::has_courses(self) {
             let within = |[a, b]: [f32; 2]| {
                 let repeat = ((a + b) * 0.5).floor();
                 [(a - repeat).clamp(0., 1.), (b - repeat).clamp(0., 1.)]
             };
             let ([a, b], [c, d]) = (within(u), within(v));
-            return [
-                self.atlas_uv(a, c),
-                self.atlas_uv(b, c),
-                self.atlas_uv(b, d),
-                self.atlas_uv(a, d),
-            ];
-        }
-        let ([a, b], [c, d]) = (u, v);
-        [self.uv(a, c), self.uv(b, c), self.uv(b, d), self.uv(a, d)]
+            (self.atlas_uv(a, c), self.atlas_uv(b, d))
+        } else {
+            (self.uv(a, c), self.uv(b, d))
+        };
+        [first, pos2(last.x, first.y), last, pos2(first.x, last.y)]
     }
     pub fn runs_down_roof(self) -> bool {
         matches!(self, Self::Thatch | Self::Terracotta | Self::Slate)
@@ -202,11 +218,11 @@ impl Surface {
     pub fn period(self) -> f32 {
         match self {
             Self::Wicker | Self::Glass | Self::Bark => 0.5,
+            Self::Meadow => 1.5,
             Self::Water
             | Self::ShallowWater
             | Self::OpenWater
             | Self::Sand
-            | Self::Meadow
             | Self::Soil
             | Self::WetSand
             | Self::Sandstone => 2.,
@@ -229,11 +245,16 @@ impl Surface {
         }
         let t = ((value - 0.52) / 0.65).clamp(0., 1.);
         let gain = value * 255. / self.midpoint();
-        let [r, g, b] = base;
+        // Keep dry blades golden among the olive turf even on the sun-facing side.
+        let [mut r, mut g, b] = base.map(f32::from);
+        if self == Self::Meadow {
+            r *= 0.88;
+            g *= 0.95;
+        }
         Color32::from_rgb(
-            (r as f32 * gain * (0.90 + 0.15 * t)) as u8,
-            (g as f32 * gain * (0.98 + 0.03 * t)) as u8,
-            (b as f32 * gain * (1.10 - 0.17 * t)) as u8,
+            (r * gain * (0.90 + 0.15 * t)) as u8,
+            (g * gain * (0.98 + 0.03 * t)) as u8,
+            (b * gain * (1.10 - 0.17 * t)) as u8,
         )
     }
 }
@@ -268,10 +289,24 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
         )
         .to_image();
         let tile = resize(&cut, INNER as u32, INNER as u32, FilterType::Lanczos3);
-        // Retain pores and fibres from the source under the new masonry bond,
-        // lap or straw bundles. Subtracting its broad shapes avoids double joints.
-        let soft = micro::has_courses(skin).then(|| {
-            let small = resize(&tile, 18, 18, FilterType::Triangle);
+        // The middle-frequency band preserves connected grass clumps, leaf sprays and
+        // pebbles under minification. Keep the edges from the same source patch.
+        let courses = micro::has_courses(skin);
+        let body_width = match skin {
+            _ if courses => 18,
+            Surface::Meadow | Surface::Gravel | Surface::Lime => 28,
+            Surface::Leaves
+            | Surface::Needles
+            | Surface::Juniper
+            | Surface::Tropical
+            | Surface::PalmFronds
+            | Surface::JungleFloor
+            | Surface::NeedleFloor => 38,
+            Surface::Granite => 10,
+            _ => 0,
+        };
+        let body = (body_width > 0).then(|| {
+            let small = resize(&tile, body_width, body_width, FilterType::Triangle);
             resize(&small, INNER as u32, INNER as u32, FilterType::Triangle)
         });
         let mut mean = [0.; 3];
@@ -286,15 +321,11 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
         let contrast = match skin {
             Surface::OpenWater => 0.34,
             Surface::ShallowWater => 0.25,
-            Surface::Meadow => 0.70,
-            Surface::Lime => 0.67,
-            Surface::Leaves | Surface::Needles => 0.96,
             _ => 0.88,
         };
         let fine_weight = match skin {
-            Surface::Meadow | Surface::Soil | Surface::Gravel => 0.65,
-            Surface::Leaves | Surface::Needles | Surface::Juniper | Surface::Tropical => 0.54,
-            Surface::JungleFloor | Surface::NeedleFloor | Surface::WetSand | Surface::Snow => 0.46,
+            Surface::Soil => 0.65,
+            Surface::WetSand | Surface::Snow => 0.46,
             Surface::OpenWater | Surface::ShallowWater => 0.50,
             _ => 0.,
         };
@@ -312,14 +343,47 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
                 return Color32::from_rgb(px[0], px[1], px[2]);
             }
             let (u, v) = (x as f32 / (INNER - 1) as f32, y as f32 / (INNER - 1) as f32);
-            let offset: [f32; 3] = if let Some(soft) = &soft {
-                let low = soft.get_pixel(x as u32, y as u32).0;
-                let relief = micro::finish(skin, u, v);
-                // Fade the source residual at tile edges; adjacent construction
-                // repeats meet on the same bevel, including on rotated roofs.
-                let margin = u.min(1. - u).min(v.min(1. - v));
-                let grain = 0.48 * (margin * 30.).clamp(0., 1.);
-                std::array::from_fn(|k| relief + (f32::from(px[k]) - f32::from(low[k])) * grain)
+            let offset: [f32; 3] = if let Some(body) = &body {
+                let low = body.get_pixel(x as u32, y as u32).0.map(f32::from);
+                let grain: [f32; 3] = std::array::from_fn(|k| f32::from(px[k]) - low[k]);
+                if courses {
+                    let relief = micro::finish(skin, u, v);
+                    // Adjacent construction repeats meet on the same bevel.
+                    let margin = u.min(1. - u).min(v.min(1. - v));
+                    let edge = (margin * 30.).clamp(0., 1.);
+                    if skin == Surface::Thatch {
+                        // Keep the shadows under the photographed sheaves and the
+                        // broken straw tips, fading to the continuous course at a repeat.
+                        std::array::from_fn(|k| {
+                            relief[k] * (1. - edge * 0.58)
+                                + edge * (0.68 * (low[k] - mean[k]) + 0.76 * grain[k])
+                        })
+                    } else {
+                        std::array::from_fn(|k| relief[k] + edge * 0.5 * grain[k])
+                    }
+                } else {
+                    let (shape_gain, grain_gain) = match skin {
+                        Surface::Meadow => (1.48, 0.40),
+                        Surface::Gravel => (1.48, 0.78),
+                        Surface::Granite => (0.74, 0.21),
+                        Surface::Lime => (1.25, 0.50),
+                        _ => (1.52, 0.55),
+                    };
+                    let fracture = if skin == Surface::Granite {
+                        micro::granite(u, v)
+                    } else {
+                        0.
+                    };
+                    std::array::from_fn(|k| {
+                        let offset =
+                            fracture + shape_gain * (low[k] - mean[k]) + grain_gain * grain[k];
+                        if skin == Surface::Meadow {
+                            offset - 0.40 * (offset - 10.).max(0.)
+                        } else {
+                            offset
+                        }
+                    })
+                }
             } else {
                 // Sample a second patch at half the wavelength. Mirroring here
                 // keeps the two scales continuous inside the 256-pixel tile.
@@ -330,11 +394,7 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
                 } else {
                     px
                 };
-                let ripples = if water {
-                    micro::ripple(u, v) * 0.60
-                } else {
-                    0.
-                };
+                let ripples = if water { water::relief(skin, u, v) } else { 0. };
                 std::array::from_fn(|k| {
                     ((1. - fine_weight) * f32::from(px[k]) + fine_weight * f32::from(grain[k])
                         - mean[k])
@@ -386,7 +446,7 @@ pub fn image() -> ColorImage {
     );
     fill_slot(&mut atlas, Surface::Water, |x, y| {
         let (u, v) = (x as f32 / (INNER - 1) as f32, y as f32 / (INNER - 1) as f32);
-        let n = micro::ripple(u, v);
+        let n = water::relief(Surface::Water, u, v);
         Color32::from_rgb(
             (206. + n * 0.84) as u8,
             (206. + n) as u8,
@@ -428,6 +488,7 @@ pub fn image() -> ColorImage {
         let light = 154. + round * 33. + bend * 15. + bark;
         Color32::from_gray(light as u8)
     });
+    walk::prepare(&atlas);
     atlas
 }
 pub fn load(ctx: &egui::Context) -> TextureHandle {
@@ -453,6 +514,42 @@ fn fill_slot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grass_and_canopies_keep_visible_clumps_after_minification() {
+        let atlas = image();
+        for surface in [Surface::Meadow, Surface::Leaves, Surface::Needles] {
+            let slot = surface as usize;
+            let origin =
+                (slot / COLUMNS * TILE + BORDER) * atlas.size[0] + slot % COLUMNS * TILE + BORDER;
+            let luma = |x, y| {
+                let c: Color32 = atlas.pixels[origin + y * atlas.size[0] + x];
+                (f32::from(c.r()) + 2. * f32::from(c.g()) + f32::from(c.b())) * 0.25
+            };
+            // A 16 x 16 footprint is four mip levels below the source. Contrast
+            // between patches should survive while individual blades average out.
+            let mut patches = vec![];
+            let mut edges = 0.;
+            for y in (0..INNER).step_by(16) {
+                for x in (0..INNER).step_by(16) {
+                    let mut sum = 0.;
+                    for j in y..y + 16 {
+                        for i in x..x + 16 {
+                            let here = luma(i, j);
+                            sum += here;
+                            edges += (here - luma((i + 1).min(INNER - 1), j)).abs();
+                        }
+                    }
+                    patches.push(sum / 256.);
+                }
+            }
+            let mean = patches.iter().sum::<f32>() / patches.len() as f32;
+            let variance =
+                patches.iter().map(|p| (p - mean).powi(2)).sum::<f32>() / patches.len() as f32;
+            assert!((mean - surface.midpoint()).abs() < 3.);
+            assert!(variance.sqrt() > 1.2 * edges / (INNER * INNER) as f32);
+        }
+    }
 
     #[test]
     fn courses_keep_their_direction_and_stay_in_the_tile_on_repeat_edges() {

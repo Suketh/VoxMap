@@ -33,8 +33,8 @@ pub fn world_lod(cam: Camera, w: &World) -> usize {
 fn pitch(level: usize) -> f32 {
     (1 << level) as f32 / 16.
 }
-/// The camera seen from a grid turned in quarter steps so that the viewer always stands
-/// on its +x/+y side. Drawing order, visible faces and shadows then never change.
+/// The camera seen from a grid turned in quarter steps so the viewer always stands
+/// on its +x/+y side. Lighting directions are rotated into this frame with the grid.
 #[derive(Clone, Copy)]
 pub(crate) struct Frame {
     q: i32,
@@ -442,11 +442,11 @@ fn attenuate(ink: Color32, occlusion: f32) -> Color32 {
     if occlusion <= 0. {
         return ink;
     }
-    let factor = 1. - occlusion;
+    // At a footprint or beneath an eave, the last fill comes from the sky.
     Color32::from_rgba_premultiplied(
-        (ink.r() as f32 * factor).round() as u8,
-        (ink.g() as f32 * factor).round() as u8,
-        (ink.b() as f32 * factor).round() as u8,
+        (ink.r() as f32 * (1. - 1.16 * occlusion)).round() as u8,
+        (ink.g() as f32 * (1. - occlusion)).round() as u8,
+        (ink.b() as f32 * (1. - 0.75 * occlusion)).round() as u8,
         ink.a(),
     )
 }
@@ -514,35 +514,58 @@ pub fn height(cam: Camera, p: Pos2, w: &World) -> f32 {
     }
     s.solid().map_or(s.z, |(_, top)| top)
 }
-/// What a first-person ray sees at one point: the highest surface and its colours.
-#[derive(Clone, Copy, Debug)]
+/// Heights and material sources at one ray step. Resolve the ground colours
+/// only for a span that is actually visible in the first-person image.
+#[derive(Clone, Copy)]
 pub(crate) struct Probe {
     pub top: f32,
     pub eave: f32,
     /// Underside of a raised part (tree crown, eaves, bridge); equals `ground` otherwise.
     pub under: f32,
-    pub surface: [u8; 3],
-    pub side: Option<[u8; 3]>,
-    pub water: bool,
+    pub column: Option<Column>,
     pub ground: f32,
-    pub ground_rgb: [u8; 3],
+    pub roof_swap: bool,
+    pub roof_flip: bool,
+    sample: Sample,
+}
+impl Probe {
+    pub(crate) fn water(&self) -> bool {
+        !self.sample.land || self.sample.lake
+    }
+
+    pub(crate) fn ground_material(
+        &self,
+        pos: Pos2,
+        gradient: [f32; 2],
+        footprint: f32,
+    ) -> (Surface, [u8; 3]) {
+        let s = self.sample;
+        if !s.land {
+            return (Surface::OpenWater, crate::world::OCEAN);
+        }
+        let skin = s.ground_skin(true);
+        let (skin, albedo) = alpine::exposed(s, skin, pos, gradient[0], gradient[1], footprint)
+            .map_or((skin, s.rgb), |rock| (rock.top, rock.top_rgb));
+        (
+            skin,
+            crate::cartography::regional_rgb(s.kind, s.ice, albedo, pos.x, pos.y, footprint),
+        )
+    }
 }
 /// Samples the same height field as the voxel view at `level` (0 = build cells).
 pub(crate) fn probe(w: &World, level: usize, p: Pos2) -> Probe {
     let d = pitch(level);
     let (x, y) = ((p.x / d).floor() as i32, (p.y / d).floor() as i32);
     let s = sample(w, level, x, y, 255);
-    let water = !s.land || s.lake;
-    let ground_rgb = if s.land { s.rgb } else { crate::world::OCEAN };
     let ground = Probe {
         top: s.z,
         eave: s.z,
         under: s.z,
-        surface: ground_rgb,
-        side: None,
-        water,
+        column: None,
         ground: s.z,
-        ground_rgb,
+        roof_swap: false,
+        roof_flip: false,
+        sample: s,
     };
     let Some(c) = s.object else {
         return ground;
@@ -551,24 +574,32 @@ pub(crate) fn probe(w: &World, level: usize, p: Pos2) -> Probe {
         return ground;
     };
     let eave = c.heights(s.z)[1].max(s.z);
-    let top = if pitched(c, level) {
-        s.z.max(interpolate(
-            roof_profile(c, x, y, |i, j| w.build.get(level, (i, j))),
-            p.x / d - x as f32,
-            p.y / d - y as f32,
-        ))
+    let (top, roof_swap, roof_flip) = if pitched(c, level) {
+        let z = roof_profile(c, x, y, |i, j| w.build.get(level, (i, j)));
+        let [a, b, cc, dd] = z;
+        let across = (b - a) + (cc - dd);
+        let along = (dd - a) + (cc - b);
+        let swap = if (across.abs() - along.abs()).abs() > 0.001 {
+            across.abs() > along.abs()
+        } else {
+            w.houses.get(&c.owner).is_some_and(|h| h.turn % 2 != 0)
+        };
+        (
+            s.z.max(interpolate(z, p.x / d - x as f32, p.y / d - y as f32)),
+            swap,
+            if swap { across } else { along } > 0.,
+        )
     } else {
-        top
+        (top, false, false)
     };
     Probe {
         top,
         eave: eave.min(top),
         under: under.min(top),
-        surface: c.cap.rgb(),
-        side: Some(c.side.rgb()),
-        water,
-        ground: s.z,
-        ground_rgb,
+        column: Some(c),
+        roof_swap,
+        roof_flip,
+        ..ground
     }
 }
 pub fn pick(cam: Camera, r: Rect, screen: Pos2, w: &World) -> (Pos2, f32) {
@@ -755,7 +786,7 @@ pub fn map_mesh(r: Rect, cam: Camera, w: &World) -> Mesh {
                 };
                 let dx = (z(1, 0) - z(-1, 0)) / (64. * d);
                 let dy = (z(0, 1) - z(0, -1)) / (64. * d);
-                let sun = (0.78 + 0.48 * dx + 0.36 * dy) / (1. + dx * dx + dy * dy).sqrt();
+                let sun = (0.78 + 0.48 * dx - 0.28 * dy) / (1. + dx * dx + dy * dy).sqrt();
                 let light = (0.81 + sun * 0.35) * gain * shadow(c.top as f32 / 16.);
                 let swap = w.houses.get(&c.owner).is_some_and(|h| h.turn % 2 != 0);
                 (
@@ -1009,6 +1040,10 @@ impl Prism<'_> {
             colors,
         );
     }
+    fn wall_light(&self, edge: usize) -> f32 {
+        [0.71, 1.04, 1.14, 0.79][(edge + 4 - self.quadrant) % 4]
+    }
+
     // Endpoints along this wall in world space. The frame only decides which wall is visible.
     fn wall_span(&self, edge: usize) -> [f32; 2] {
         match (edge + 4 - self.quadrant) % 4 {
@@ -1167,9 +1202,10 @@ impl Prism<'_> {
         let heights = near.map(height);
         let dx = (heights[0] - heights[2]) * 0.125 / self.step;
         let dy = (heights[1] - heights[3]) * 0.125 / self.step;
+        let key = Frame::turn(self.quadrant as i32, pos2(0.61, -0.35));
         let diffuse = |dx: f32, dy: f32| {
             0.68 + 0.56
-                * ((0.72 + 0.61 * dx - 0.35 * dy) / (1. + dx * dx + dy * dy).sqrt())
+                * ((0.72 + key.x * dx + key.y * dy) / (1. + dx * dx + dy * dy).sqrt())
                     .clamp(-0.24, 1.)
         };
         let detailed = self.detailed;
@@ -1183,7 +1219,7 @@ impl Prism<'_> {
             }
         };
         for (edge, n) in near[..2].iter().copied().enumerate() {
-            let gain = if edge == 0 { 0.74 } else { 1.04 } * grain * shadow;
+            let gain = self.wall_light(edge) * grain * shadow;
             let mut details: Vec<(f32, f32, [f32; 2], Finish)> = Vec::new();
             let mut band = |a, b, mat: Material, exposure: f32| {
                 self.exposed(
@@ -1629,10 +1665,10 @@ fn render(
             });
     let canopy_reach = (1.5 / step).ceil() as i32;
     const CAST_OFFSETS: [i32; 10] = [1, 2, 3, 5, 7, 10, 14, 19, 25, 32];
-    const CAST_SLOPES: [f32; 3] = [0.55 - 0.13, 0.55, 0.55 + 0.13];
+    const CAST_SLOPES: [f32; 3] = [0.39, 0.55, 0.71];
     const CANOPY_SLOPE: f32 = 0.53;
-    // Rays travel toward decreasing x and increasing y. Other neighbours (roof
-    // corners and face normals included) only need one cell around the view.
+    // Rays travel toward a fixed sun in world space. Only that side of
+    // the rotated frame needs the extended halo; other neighbours need one cell.
     let reach_x = if cast {
         CAST_OFFSETS[CAST_OFFSETS.len() - 1]
     } else if canopy {
@@ -1647,35 +1683,45 @@ fn render(
     } else {
         1
     };
-    let stride = (x1 - x0 + reach_x + 1) as usize;
+    let reach = frame.to_frame(pos2(-reach_x as f32, reach_y as f32));
+    let grid_x = x0 + (reach.x as i32).min(-1)..x1 + (reach.x as i32).max(1);
+    let grid_y = y0 + (reach.y as i32).min(-1)..y1 + (reach.y as i32).max(1);
+    let stride = grid_x.len();
+    let grid_origin = (grid_x.start, grid_y.start);
     let samples = grid.fetch(
         w,
         level,
         canopy_detail(cam),
         frame,
-        x0 - reach_x..x1 + 1,
-        y0 - 1..y1 + reach_y,
+        grid_x,
+        grid_y,
     );
     if let Some(columns) = columns.as_deref_mut() {
         columns.begin(x0..x1, y0..y1, cast, canopy);
     }
     // The stride, ray rise and penumbra stay constant for the whole mesh.
+    let sample_offset = |x, y| {
+        let p = frame.to_frame(pos2(x, y));
+        p.y as isize * stride as isize + p.x as isize
+    };
     let cast_taps = CAST_SLOPES.map(|slope| {
         CAST_OFFSETS.map(|offset| {
-            let dy = (offset as f32 * slope).round() as isize;
-            let delta = dy * stride as isize - offset as isize;
+            let distance = offset as f32 * step;
             (
-                delta,
-                offset as f32 * step * 3.3,
-                0.20 + offset as f32 * step * 0.48,
+                sample_offset(-(offset as f32), (offset as f32 * slope).round()),
+                distance * 2.45,
+                0.18 + distance * 0.65,
             )
         })
     });
     let canopy_taps = [0.14, 0.32, 0.56, 0.81, 1.].map(|k| {
         let off = (canopy_reach as f32 * k).round().max(1.);
-        let delta = (off * CANOPY_SLOPE).round() as isize * stride as isize - off as isize;
-        (delta, off * step * 2.6)
+        (
+            sample_offset(-off, (off * CANOPY_SLOPE).round()),
+            off * step * 2.45,
+        )
     });
+    let ground_key = frame.to_frame(pos2(0.6, -0.33));
     let origin = frame.project(x0 as f32 * step, y0 as f32 * step, 0.);
     let ex = vec2(frame.c, frame.s * frame.tilt) * cam.scale * step;
     let ey = vec2(-frame.s, frame.c * frame.tilt) * cam.scale * step;
@@ -1686,7 +1732,7 @@ fn render(
     let mut mesh = Mesh::default();
     for y in y0..y1 {
         for x in x0..x1 {
-            let idx = (y - y0 + 1) as usize * stride + (x - x0 + reach_x) as usize;
+            let idx = (y - grid_origin.1) as usize * stride + (x - grid_origin.0) as usize;
             let s = samples[idx];
             if !s.land {
                 continue;
@@ -1768,7 +1814,7 @@ fn render(
                                 );
                             }
                         }
-                        return 1. - shade * 0.24;
+                        return 1. - shade * 0.31;
                     }
                     return 1.;
                 }
@@ -1789,12 +1835,8 @@ fn render(
                     }
                     occlusion += ray;
                 }
-                1. - occlusion * 0.105
+                1. - occlusion * 0.143
             };
-            let dx = (neighbors[0].z - neighbors[2].z) * 0.125 / step;
-            let dy = (neighbors[1].z - neighbors[3].z) * 0.125 / step;
-            let sun =
-                ((0.75 + 0.6 * dx - 0.33 * dy) / (1. + dx * dx + dy * dy).sqrt()).clamp(-0.28, 1.);
             // A closed column covers its entire ground quad. A raised deck
             // or an eave above a cut in the terrain can still reveal the floor.
             let ground_visible = level != 0
@@ -1803,18 +1845,27 @@ fn render(
                     let cover = if pitched(c, level) { eave } else { top };
                     (c.bottom != 0 && bottom > s.z) || cover <= s.z
                 });
-            let shade = if ground_visible
+            let skin = s.ground_skin(true);
+            let (shade, rock, rgb) = if ground_visible
                 || s.natural_outcrop
                 || s.z > neighbors[0].z.min(neighbors[1].z)
             {
-                (0.75 + sun * 0.39) * shadow(s.z)
+                let dx = (neighbors[0].z - neighbors[2].z) * 0.125 / step;
+                let dy = (neighbors[1].z - neighbors[3].z) * 0.125 / step;
+                let sun = ((0.75 + ground_key.x * dx + ground_key.y * dy)
+                    / (1. + dx * dx + dy * dy).sqrt())
+                    .clamp(-0.28, 1.);
+                let center = pos2((wx as f32 + 0.5) * step, (wy as f32 + 0.5) * step);
+                let gradient = frame.to_world(pos2(dx, dy));
+                let rock = alpine::exposed(s, skin, center, gradient.x, gradient.y, step);
+                let base = rock.as_ref().map_or(s.rgb, |r| r.top_rgb);
+                let rgb = crate::cartography::regional_rgb(
+                    s.kind, s.ice, base, center.x, center.y, step,
+                );
+                ((0.75 + sun * 0.39) * shadow(s.z), rock, rgb)
             } else {
-                1.
+                (1., None, s.rgb)
             };
-            let skin = s.ground_skin(true);
-            let center = pos2((wx as f32 + 0.5) * step, (wy as f32 + 0.5) * step);
-            let gradient = frame.to_world(pos2(dx, dy));
-            let rock = alpine::exposed(s, skin, center, gradient.x, gradient.y);
             let (ground_skin, albedo, side_skin, side_albedo, face_contrast) = rock
                 .as_ref()
                 .map_or((skin, s.rgb, skin, s.rgb, 1.), |rock| {
@@ -1826,8 +1877,6 @@ fn render(
                         1. - 0.78 * rock.exposure,
                     )
                 });
-            let rgb =
-                crate::cartography::regional_rgb(s.kind, s.ice, albedo, center.x, center.y, step);
             // Apply the same regional variation to risers without looking up
             // the terrain pattern a second time. Snow on a shelf keeps its own albedo.
             let side_rgb = std::array::from_fn(|i| {
@@ -1879,7 +1928,7 @@ fn render(
                 let ledge = ((s.z - n.z) * rise / 5.).clamp(0., 1.)
                     * ledge_contrast
                     * (0.42 + 0.58 * material_detail);
-                let side = if edge == 0 { 0.68 } else { 0.95 };
+                let side = 0.09 + 0.83 * prism.wall_light(edge);
                 Finish::terrain(
                     side_skin,
                     side_rgb,
@@ -1894,7 +1943,7 @@ fn render(
                 let top = c.heights(s.z)[2];
                 let light = shadow(top);
                 for (edge, &n) in neighbors[..2].iter().enumerate() {
-                    let gain = if edge == 0 { 0.78 } else { 0.96 };
+                    let gain = 0.39 + 0.55 * prism.wall_light(edge);
                     prism.exposed(
                         edge,
                         n,
@@ -1947,6 +1996,67 @@ fn render(
 #[cfg(test)]
 mod contact_tests {
     use super::*;
+
+    #[test]
+    fn a_wall_casts_onto_the_same_ground_when_the_camera_orbits() {
+        let source = crate::import::Source {
+            name: "Äng".into(),
+            original_size: [12, 12],
+            image: image::RgbaImage::from_pixel(12, 12, image::Rgba([148, 157, 94, 255])),
+        };
+        let mut world = World::new(crate::import::interpret_with(
+            std::sync::Arc::new(source),
+            vec![],
+            crate::import::ImportRules::CleanBiomes,
+        ));
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(220., 180.));
+        let x = 86;
+        let y = 80;
+        let z = sample(&world, 0, x, y, 255).z;
+        let step = pitch(0);
+        let center = pos2(x as f32 + 0.5, y as f32 + 0.5) * step;
+        let ground_ink = |world: &World, turn: f32| {
+            let mut cam = Camera {
+                voxel: true,
+                turn,
+                scale: 160.,
+                ..Camera::default()
+            };
+            cam.pin(rect, rect.center(), center, z);
+            let corners = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(i, j)| {
+                cam.project(rect, (x + i) as f32 * step, (y + j) as f32 * step, z)
+            });
+            let mesh = mesh(rect, cam, world);
+            let top = mesh
+                .vertices
+                .windows(4)
+                .find(|quad| {
+                    corners.iter().all(|p| quad.iter().any(|v| v.pos.distance(*p) < 0.02))
+                })
+                .expect("markytan under provpunkten");
+            top[0].color
+        };
+        let sunlit = ground_ink(&world, 25.);
+        let wall = Column {
+            owner: 0,
+            floor: building::FOLLOW,
+            bottom: 0,
+            eave: 48,
+            top: 48,
+            side: Material::Stone,
+            cap: Material::Stone,
+        };
+        world.build.apply(
+            (77..82)
+                .flat_map(|x| (81..88).map(move |y| ((x, y), Some(wall))))
+                .collect(),
+        );
+        let shadow = ground_ink(&world, 25.);
+        assert!(shadow.g() + 15 < sunlit.g());
+        for heading in [115., 205., 295.] {
+            assert_eq!(ground_ink(&world, heading), shadow);
+        }
+    }
 
     #[test]
     fn foundation_shades_shared_corners_and_leaves_clearance_below_a_high_deck() {

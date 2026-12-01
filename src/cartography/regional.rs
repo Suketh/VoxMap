@@ -54,13 +54,13 @@ fn tones(x: i32, y: i32) -> Tone {
     // individual modelled rows become smaller than a pixel.
     let strip = noise(x * 4, y, 16, 911);
     [
-        10. * broad + 5. * patch + 2. * tuft,
-        9. * broad + 14. * patch + 5. * tuft,
+        13. * broad + 8. * patch + 2. * tuft,
+        13. * broad + 16. * patch + 4. * tuft,
         8. * broad + 13. * noise(x * 2 + y, y, 8, 783) + 3. * tuft,
         7. * broad + 13. * strip,
         6. * broad + 5. * patch + 14. * (seam.abs() - 0.62),
         5. * broad + 11. * dune.max(0.).powi(2) - 3.,
-        4. * broad + (5. * swell - 2.) * (0.55 + 0.45 * patch),
+        8. * broad + 3. * patch + 8. * swell * (0.55 + 0.45 * patch),
         4. * broad - 12. * (1. - 3. * seam.abs()).max(0.) + 1.,
         9. * broad + 5. * patch + 3. * tuft,
         4. * broad + 13. * (1. - 2. * seam.abs()).max(0.) - 3.,
@@ -142,8 +142,9 @@ pub(crate) fn regional_rgb(
         (ICE, [1.24, 0.83, 0.65])
     } else {
         match kind {
-            Some(Plain | Hill) => (MEADOW, [1.08, 0.85, 0.57]),
-            Some(Forest | Tree) => (CANOPY, [0.91, 1.04, 0.42]),
+            // Dry grass warms toward straw, sheltered patches retain more blue.
+            Some(Plain | Hill) => (MEADOW, [1.36, 0.70, -0.22]),
+            Some(Forest | Tree) => (CANOPY, [1.12, 0.93, 0.25]),
             Some(Jungle) => (CANOPY, [0.57, 0.92, 0.58]),
             Some(Taiga) => (CONIFERS, [0.75, 1.00, 0.68]),
             Some(Crops) => (FIELD, [1.03, 0.97, 0.60]),
