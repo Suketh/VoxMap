@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 use image::imageops::{crop_imm, resize, FilterType};
 
+mod grass;
 mod micro;
 pub(crate) mod walk;
 mod water;
@@ -14,10 +15,11 @@ const BORDER: usize = 8;
 const INNER: usize = TILE - 2 * BORDER;
 const COLUMNS: usize = 5;
 const ROWS: usize = 8;
-// Flat primitives sample white at the corner or centre of tile zero. Two
-// unused quadrants carry glass and bark, each with its own mip gutter.
+// Flat primitives sample white at the corner or centre of tile zero. Three
+// unused corners carry glass, bark and the forest floor with private mip gutters.
 const GLASS_ORIGIN: [usize; 2] = [16, 144];
 const BARK_ORIGIN: [usize; 2] = [144, 16];
+const WOODLAND_ORIGIN: [usize; 2] = [144, 144];
 const PATCH_INNER: usize = 88;
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -64,6 +66,7 @@ pub enum Surface {
     Wicker,
     Glass,
     Bark,
+    WoodlandFloor,
 }
 impl Surface {
     pub fn for_material(m: Material) -> Self {
@@ -78,7 +81,7 @@ impl Surface {
             Material::Slate => Self::Slate,
             Material::Leaf | Material::Birch => Self::Leaves,
             Material::Pine => Self::Needles,
-            Material::Crop => Self::Meadow,
+            Material::Crop => Self::Thatch,
             Material::Palm => Self::PalmFronds,
             Material::Broadleaf => Self::Tropical,
             Material::Sand => Self::Sand,
@@ -112,7 +115,8 @@ impl Surface {
         match kind {
             Water | River | Lake => Self::ShallowWater,
             Sea => Self::OpenWater,
-            Plain | Tree | Forest => Self::Meadow,
+            Plain | Tree => Self::Meadow,
+            Forest => Self::WoodlandFloor,
             Hill => Self::Gravel,
             Mountain => Self::Granite,
             Jungle => Self::JungleFloor,
@@ -138,7 +142,13 @@ impl Surface {
         label: &str,
         selected: bool,
     ) -> bool {
-        let uv = egui::Rect::from_min_max(self.uv(0.04, 0.04), self.uv(0.96, 0.96));
+        let uv = if matches!(self, Self::Meadow | Self::WoodlandFloor) {
+            // At 26 × 20 px, show a clump of blades and clover at the scale
+            // the builder sees on the ground.
+            egui::Rect::from_min_max(self.atlas_uv(0.27, 0.35), self.atlas_uv(0.65, 0.64))
+        } else {
+            egui::Rect::from_min_max(self.uv(0.04, 0.04), self.uv(0.96, 0.96))
+        };
         let image = egui::Image::new((atlas, egui::vec2(26., 20.)))
             .uv(uv)
             .tint(self.light(rgb, 1.));
@@ -163,7 +173,7 @@ impl Surface {
     }
     fn mirrored_coords(self, u: f32, v: f32) -> (f32, f32) {
         let fold = |x: f32| 1. - (x - 2. * (x * 0.5).floor() - 1.).abs();
-        let (u, v) = if self == Self::Meadow {
+        let (u, v) = if matches!(self, Self::Meadow | Self::WoodlandFloor) {
             (
                 u + 0.20 * (v * 2.1 + u * 0.7).sin(),
                 v + 0.17 * (u * 1.8 - v * 0.6).sin(),
@@ -174,18 +184,7 @@ impl Surface {
         (fold(u), fold(v))
     }
     fn atlas_uv(self, u: f32, v: f32) -> Pos2 {
-        let slot = self as usize;
-        let (origin, inner) = match self {
-            Self::Glass => (GLASS_ORIGIN, PATCH_INNER),
-            Self::Bark => (BARK_ORIGIN, PATCH_INNER),
-            _ => (
-                [
-                    (slot % COLUMNS) * TILE + BORDER,
-                    (slot / COLUMNS) * TILE + BORDER,
-                ],
-                INNER,
-            ),
-        };
+        let (origin, inner) = atlas_region(self as usize);
         let coord = |i: usize, t: f32| origin[i] as f32 + 0.5 + t * (inner - 1) as f32;
         pos2(
             coord(0, u) / (COLUMNS * TILE) as f32,
@@ -196,7 +195,7 @@ impl Surface {
     /// separately would stretch the last cell across the whole texture.
     pub fn quad_uv(self, u: [f32; 2], v: [f32; 2]) -> [Pos2; 4] {
         let ([a, b], [c, d]) = (u, v);
-        if self == Self::Meadow {
+        if matches!(self, Self::Meadow | Self::WoodlandFloor) {
             // The grass warp couples both axes. All other tiles have separable UVs.
             return [self.uv(a, c), self.uv(b, c), self.uv(b, d), self.uv(a, d)];
         }
@@ -218,7 +217,8 @@ impl Surface {
     pub fn period(self) -> f32 {
         match self {
             Self::Wicker | Self::Glass | Self::Bark => 0.5,
-            Self::Meadow => 1.5,
+            Self::Meadow => 0.875,
+            Self::WoodlandFloor => 0.75,
             Self::Water
             | Self::ShallowWater
             | Self::OpenWater
@@ -245,12 +245,14 @@ impl Surface {
         }
         let t = ((value - 0.52) / 0.65).clamp(0., 1.);
         let gain = value * 255. / self.midpoint();
-        // Keep dry blades golden among the olive turf even on the sun-facing side.
-        let [mut r, mut g, b] = base.map(f32::from);
-        if self == Self::Meadow {
-            r *= 0.88;
-            g *= 0.95;
-        }
+        // Dry tips catch the sun in an open meadow; moss keeps a cooler,
+        // darker green under a deciduous canopy in the same daylight.
+        let [r, g, b] = base.map(f32::from);
+        let (r, g) = match self {
+            Self::Meadow => (r * 0.88, g * 0.95),
+            Self::WoodlandFloor => (r * 0.77, g * 0.88),
+            _ => (r, g),
+        };
         Color32::from_rgb(
             (r * gain * (0.90 + 0.15 * t)) as u8,
             (g * gain * (0.98 + 0.03 * t)) as u8,
@@ -271,6 +273,24 @@ const BIOME_SURFACES: [Surface; 9] = [
     Surface::Furrows,
 ];
 
+pub(super) fn atlas_region(slot: usize) -> ([usize; 2], usize) {
+    if slot == Surface::WoodlandFloor as usize {
+        (WOODLAND_ORIGIN, PATCH_INNER)
+    } else if slot == Surface::Glass as usize {
+        (GLASS_ORIGIN, PATCH_INNER)
+    } else if slot == Surface::Bark as usize {
+        (BARK_ORIGIN, PATCH_INNER)
+    } else {
+        (
+            [
+                (slot % COLUMNS) * TILE + BORDER,
+                (slot / COLUMNS) * TILE + BORDER,
+            ],
+            INNER,
+        )
+    }
+}
+
 pub fn options() -> TextureOptions {
     TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear))
 }
@@ -288,13 +308,21 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
             h - 4,
         )
         .to_image();
+        if skin == Surface::Meadow {
+            grass::fill(atlas, skin, &cut);
+            grass::fill(atlas, Surface::WoodlandFloor, &cut);
+            continue;
+        }
+        if skin == Surface::JungleFloor {
+            grass::leaf_litter(atlas, &cut);
+        }
         let tile = resize(&cut, INNER as u32, INNER as u32, FilterType::Lanczos3);
-        // The middle-frequency band preserves connected grass clumps, leaf sprays and
+        // The middle-frequency band preserves connected leaf sprays and
         // pebbles under minification. Keep the edges from the same source patch.
         let courses = micro::has_courses(skin);
         let body_width = match skin {
             _ if courses => 18,
-            Surface::Meadow | Surface::Gravel | Surface::Lime => 28,
+            Surface::Gravel | Surface::Lime => 28,
             Surface::Leaves
             | Surface::Needles
             | Surface::Juniper
@@ -363,7 +391,6 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
                     }
                 } else {
                     let (shape_gain, grain_gain) = match skin {
-                        Surface::Meadow => (1.48, 0.40),
                         Surface::Gravel => (1.48, 0.78),
                         Surface::Granite => (0.74, 0.21),
                         Surface::Lime => (1.25, 0.50),
@@ -375,13 +402,7 @@ fn fill_sheet(atlas: &mut ColorImage, bytes: &[u8], slots: [Surface; 9]) {
                         0.
                     };
                     std::array::from_fn(|k| {
-                        let offset =
-                            fracture + shape_gain * (low[k] - mean[k]) + grain_gain * grain[k];
-                        if skin == Surface::Meadow {
-                            offset - 0.40 * (offset - 10.).max(0.)
-                        } else {
-                            offset
-                        }
+                        fracture + shape_gain * (low[k] - mean[k]) + grain_gain * grain[k]
                     })
                 }
             } else {
@@ -516,6 +537,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn woodland_litter_preserves_the_blades_from_the_grass_sheet() {
+        let atlas = image();
+        let source = image::load_from_memory(include_bytes!("../assets/landskapsmaterial.png"))
+            .unwrap()
+            .into_rgb8();
+        let field = crop_imm(
+            &source,
+            2,
+            2,
+            source.width() / 3 - 4,
+            source.height() / 3 - 4,
+        );
+        let (origin, width) = atlas_region(Surface::WoodlandFloor as usize);
+        let grass = resize(
+            &field.to_image(),
+            width as u32,
+            width as u32,
+            FilterType::Lanczos3,
+        );
+        let luma = |[r, g, b]: [u8; 3]| (i32::from(r) + 2 * i32::from(g) + i32::from(b)) / 4;
+        let mut edges = 0;
+        let mut preserved = 0;
+        for y in 0..width {
+            for x in 1..width {
+                let expected = luma(grass.get_pixel(x as u32, y as u32).0)
+                    - luma(grass.get_pixel((x - 1) as u32, y as u32).0);
+                if expected.abs() < 12 {
+                    continue;
+                }
+                let index = (origin[1] + y) * atlas.size[0] + origin[0] + x;
+                let value = |c: Color32| luma([c.r(), c.g(), c.b()]);
+                let actual = value(atlas.pixels[index]) - value(atlas.pixels[index - 1]);
+                edges += 1;
+                preserved += usize::from(actual.signum() == expected.signum());
+            }
+        }
+        assert!(edges > width * 3 && preserved * 10 > edges * 9);
+        assert!(Surface::for_material(Material::Crop) != Surface::Meadow);
+    }
+
+    #[test]
     fn grass_and_canopies_keep_visible_clumps_after_minification() {
         let atlas = image();
         for surface in [Surface::Meadow, Surface::Leaves, Surface::Needles] {
@@ -547,7 +609,14 @@ mod tests {
             let variance =
                 patches.iter().map(|p| (p - mean).powi(2)).sum::<f32>() / patches.len() as f32;
             assert!((mean - surface.midpoint()).abs() < 3.);
-            assert!(variance.sqrt() > 1.2 * edges / (INNER * INNER) as f32);
+            let edge_contrast = edges / (INNER * INNER) as f32;
+            if surface == Surface::Meadow {
+                // Blades and clover veins resolve at building zoom. At four mip
+                // levels down, their groups must still read as patches of turf.
+                assert!(edge_contrast > 14. && variance.sqrt() > 8.);
+            } else {
+                assert!(variance.sqrt() > 1.2 * edge_contrast);
+            }
         }
     }
 

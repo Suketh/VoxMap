@@ -14,6 +14,7 @@ const NAMED: &str = "Borgfors-atlas.png";
 const RESTORED: &str = "Borgfors-aterstalld.png";
 const STREET: &str = "Borgfors-gardsgatan.png";
 const STREET_CLEAR: &str = "Borgfors-gardsgatan-utan-dis.png";
+const GRASS: &str = "Borgfors-grasmark.png";
 const BANK: &str = "Borgfors-strandtomt.png";
 const STONE: &str = "Borgfors-strandsten.png";
 const STONE_PROJECT: &str = "Borgfors-strandsten.voxmap";
@@ -23,12 +24,16 @@ const FISH_PROJECT: &str = "Borgfors-fiskelage.voxmap";
 const VILLAGE_BEFORE: &str = "Borgfors-fiskeby-fore.png";
 const VILLAGE_AFTER: &str = "Borgfors-fiskeby.png";
 const VILLAGE_PROJECT: &str = "Borgfors-fiskeby.voxmap";
+const SMITHY: [f32; 2] = [509.7, 388.35];
 
 #[derive(Clone, Copy)]
 enum Framing {
     Bookmark(&'static str),
-    // Centre every scale on the same plot by the smithy, as in the Gårdsgatan bookmark.
-    Plot { scale: f32, voxel: bool },
+    Plot {
+        center: [f32; 2],
+        scale: f32,
+        voxel: bool,
+    },
     Island { voxel: bool },
 }
 impl Framing {
@@ -49,10 +54,14 @@ impl Framing {
                     .unwrap()
                     .camera
             }
-            Self::Plot { scale, voxel } => {
-                let point = pos2(509.7, 388.35);
+            Self::Plot {
+                center,
+                scale,
+                voxel,
+            } => {
+                let point = pos2(center[0], center[1]);
                 let mut camera = Camera {
-                    center: [point.x, point.y],
+                    center,
                     scale,
                     voxel,
                     ..Camera::default()
@@ -94,7 +103,14 @@ impl Shot {
         }
     }
     const fn plot(file: &'static str, scale: f32, voxel: bool) -> Self {
-        Self::new(file, Framing::Plot { scale, voxel })
+        Self::new(
+            file,
+            Framing::Plot {
+                center: SMITHY,
+                scale,
+                voxel,
+            },
+        )
     }
     const fn island(file: &'static str, voxel: bool) -> Self {
         Self::new(file, Framing::Island { voxel })
@@ -104,6 +120,14 @@ const SHOTS: &[Shot] = &[
     Shot::view(VALLEY, "Floddalen"),
     Shot::view("Borgfors-byn.png", "Bron och byn"),
     Shot::view("Borgfors-skogen.png", "Skogsbrynet"),
+    Shot::new(
+        GRASS,
+        Framing::Plot {
+            center: [520.5, 382.9],
+            scale: 310.,
+            voxel: true,
+        },
+    ),
     Shot::view(STREET, "Gårdsgatan"),
     Shot {
         haze: false,
@@ -141,6 +165,7 @@ const ROUTES: [(&str, Framing); 3] = [
     (
         "Region i kartvy",
         Framing::Plot {
+            center: SMITHY,
             scale: 5.2,
             voxel: false,
         },
@@ -148,6 +173,7 @@ const ROUTES: [(&str, Framing); 3] = [
     (
         "Region i voxelvy",
         Framing::Plot {
+            center: SMITHY,
             scale: 5.2,
             voxel: true,
         },
@@ -357,6 +383,36 @@ impl App for Probe {
 
 fn verify_exports(dir: &Path, pixels_per_point: f32) {
     let load = |name: &str| image::open(dir.join(name)).unwrap().into_rgb8();
+    // Sample open ground between the birches at a fixed image resolution.
+    // A blurred meadow still has variation between patches, but very few
+    // adjacent pixels show the transition from a blade to its shadow.
+    let grass = load(GRASS);
+    let (w, h) = grass.dimensions();
+    let patch = image::imageops::crop_imm(
+        &grass,
+        w * 34 / 100,
+        h * 28 / 100,
+        w * 34 / 100,
+        h * 36 / 100,
+    );
+    let patch = image::imageops::resize(
+        &patch.to_image(),
+        240,
+        160,
+        image::imageops::FilterType::Triangle,
+    );
+    let mut edges = 0;
+    for y in 1..patch.height() {
+        for x in 1..patch.width() {
+            let a = patch[(x, y)][1].abs_diff(patch[(x - 1, y - 1)][1]);
+            let b = patch[(x - 1, y)][1].abs_diff(patch[(x, y - 1)][1]);
+            edges += u32::from(u16::from(a) + u16::from(b) >= 20);
+        }
+    }
+    assert!(
+        edges * 3 > (patch.width() - 1) * (patch.height() - 1),
+        "Grässtråna måste synas i byggzoom"
+    );
     let changed = |a: &image::RgbImage, b: &image::RgbImage| {
         assert_eq!(a.dimensions(), b.dimensions());
         a.pixels()

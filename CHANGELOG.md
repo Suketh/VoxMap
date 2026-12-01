@@ -2,6 +2,8 @@
 
 ## Strandbryn och Björns byggbibliotek · integrationsbygge 0.3.6
 
+- I byggzoom och gångläge syns nu ängens böjda strån och klöverblad. Under björkar och ekar övergår ängen i mossig skogsmark med löv. Måla en egen äng med **Terräng → Måla biom → Öppen gräsmark**. [Se gräset före och efter i Borgfors](assets/Borgfors-grasmark.jpg)
+
 - I Borgfors växer nu björk längs stranden och gran och ek högre upp på sluttningen. Med biompenseln ställer du in trädslag och täthet eller öppnar en glänta. **Markera → Flytta objekt** flyttar ett enskilt träd med dess krona. Skogsinställningar och flyttade skogsträd sparas i projektformat 17. [Öppna skogsbrynet i Borgfors](USER_GUIDE.md#börja-i-den-färdiga-världen)
 
 - Berg visar nu sammanhängande lager och sprickor i dalvyn. Vid husen framträder grästuvor, stråknippen, enskilda takpannor och skiftningen från strandbotten till djupare vatten. Gångläget använder samma materialatlas för bland annat blyglas, bark och grus. [Jämför samma tre utsikter före och efter](assets/Borgfors-materialdjup.jpg)

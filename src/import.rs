@@ -47,7 +47,7 @@ impl Terrain {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Plain => "Öppen mark",
+            Plain => "Öppen gräsmark",
             Water => "Vatten (automatiskt)",
             Sea => "Hav",
             Lake => "Sjö",

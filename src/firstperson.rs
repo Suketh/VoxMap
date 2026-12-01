@@ -138,7 +138,14 @@ impl Paint {
 
 /// Which vertical voxel face did the ray enter? Use its intersection to anchor
 /// the wall grain instead of snapping it to the centre of every marcher step.
-fn wall(prev: Pos2, q: Pos2, dir: [f32; 2], step: f32) -> (f32, f32, f32) {
+struct Wall {
+    u: f32,
+    retreat: f32,
+    light: f32,
+    normal: [f32; 2],
+}
+
+fn wall(prev: Pos2, q: Pos2, dir: [f32; 2], step: f32) -> Wall {
     let back = |p: f32, d: f32| {
         let local = p.rem_euclid(step);
         if d > 0. {
@@ -161,19 +168,53 @@ fn wall(prev: Pos2, q: Pos2, dir: [f32; 2], step: f32) -> (f32, f32, f32) {
     };
     if axis_x {
         let retreat = if moved_x { dx } else { 0. };
-        (
-            q.y - dir[1] * retreat,
+        Wall {
+            u: q.y - dir[1] * retreat,
             retreat,
-            if dir[0] > 0. { 1.08 } else { 0.72 },
-        )
+            light: if dir[0] > 0. { 1.08 } else { 0.72 },
+            normal: [-dir[0].signum(), 0.],
+        }
     } else {
         let retreat = if moved_y { dy } else { 0. };
-        (
-            q.x - dir[0] * retreat,
+        Wall {
+            u: q.x - dir[0] * retreat,
             retreat,
-            if dir[1] > 0. { 0.78 } else { 1.00 },
-        )
+            light: if dir[1] > 0. { 0.78 } else { 1.00 },
+            normal: [0., -dir[1].signum()],
+        }
     }
+}
+
+// The tops of the little grass terraces are samples of a continuous slope.
+// Follow that slope for the colour coordinates so a blade crosses a short
+// riser without being reflected or stretched across a whole strip of pixels.
+fn turf_slope(w: &World, q: Pos2, step: f32, ground: f32, dir: [f32; 2]) -> Option<(f32, f32)> {
+    let cx = ((q.x / step).floor() + 0.5) * step;
+    let cy = ((q.y / step).floor() + 0.5) * step;
+    let (u, v) = (cx - 0.5, cy - 0.5);
+    let (x, y) = (u.floor() as i32, v.floor() as i32);
+    let cells = [
+        w.cell(x, y),
+        w.cell(x + 1, y),
+        w.cell(x, y + 1),
+        w.cell(x + 1, y + 1),
+    ];
+    if cells.iter().any(|c| !c.land() || c.lake) {
+        return None;
+    };
+    let [a, b, c, d] = cells.map(|c| f32::from(c.height));
+    let (u, v) = (u - u.floor(), v - v.floor());
+    let cross = a + d - b - c;
+    let sx = b - a + cross * v;
+    let sy = c - a + cross * u;
+    let z = a + u * (b - a) + v * (c - a) + u * v * cross;
+    if (z - ground).abs() > 0.02 || (sx == 0. && sy == 0.) {
+        return None;
+    }
+    Some((
+        (z + sx * (q.x - cx) + sy * (q.y - cy)) * ZS,
+        (sx * dir[0] + sy * dir[1]) * ZS,
+    ))
 }
 
 /// Renders what the walker sees into a `width` × `height` image.
@@ -222,8 +263,9 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
                     + 0.39 * (0.75 + 0.60 * gx - 0.33 * gy) / (1. + gx * gx + gy * gy).sqrt())
                 .clamp(0.65, 1.15);
                 let step = (1 << level) as f32 / 16.;
-                let (wall_u, retreat, side_light) = wall(prev_q, q, dir, step);
-                let wall_depth = (t - retreat).max(NEAR);
+                let wall = wall(prev_q, q, dir, step);
+                let wall_depth = (t - wall.retreat).max(NEAR);
+                let side_light = wall.light;
                 let fog = (t / FAR).powf(0.95).min(1.);
                 let mut draw = |from: usize,
                                 to: usize,
@@ -234,12 +276,58 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
                                 y_eave: f32,
                                 y_face: f32,
                                 roof: bool| {
+                    let turf =
+                        !roof && matches!(top.skin, Surface::Meadow | Surface::WoodlandFloor);
+                    // Across a terraced slope one screen pixel can see past
+                    // several narrow lips. Filter the grass across that band
+                    // at middle distance, leaving the nearby blades sharp.
+                    let turf_footprint = if turf {
+                        (t - 0.70).max(0.) * 8. / f
+                    } else {
+                        0.
+                    };
+                    // Above a grassy step the rear samples cover the top. Its
+                    // vertical face starts at the projection of the near lip.
+                    let turf_lip = if turf && z * ZS > prev {
+                        row_of(z * ZS, f / wall_depth)
+                    } else {
+                        f32::INFINITY
+                    };
+                    let soil = (turf && z - prev / ZS > terrain::TURF_DEPTH).then(|| {
+                        Paint::new(Surface::Soil, terrain::TURF_SOIL_RGB, side_light * 0.85)
+                    });
+                    let slope = if turf && soil.is_none() && step <= 0.125 {
+                        turf_slope(w, q, step, z, dir)
+                    } else {
+                        None
+                    };
                     for row in from..to.min(bottom) {
                         if filled[row] {
                             continue;
                         }
                         let y = row as f32 + 0.5;
-                        pixels[row * width + col] = if y >= y_face {
+                        let on_top = if turf { y <= turf_lip } else { y >= y_face };
+                        pixels[row * width + col] = if let Some((at_ray, slope)) = slope {
+                            let angle = (y - horizon) / f + slope;
+                            let depth = if angle.abs() > 0.001 {
+                                ((eye - at_ray + slope * t) / angle)
+                                    .clamp((t - 1.5 * step).max(NEAR), t + 1.5 * step)
+                            } else {
+                                t
+                            };
+                            let paint = if on_top { top } else { side };
+                            let footprint = (depth / f / angle.abs().max(0.001))
+                                .max(depth / f)
+                                .max(turf_footprint);
+                            paint.sample(
+                                atlas,
+                                me.pos[0] + dir[0] * depth,
+                                me.pos[1] + dir[1] * depth,
+                                footprint,
+                                fog,
+                                1.,
+                            )
+                        } else if on_top {
                             // Intersect this pixel's ray with the top plane. This keeps
                             // the ground texels continuous between height-field steps.
                             let offset = y - horizon;
@@ -256,23 +344,42 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
                             if roof && p.roof_flip {
                                 v = -v;
                             }
-                            let footprint = (depth / f).max(depth / offset.abs().max(1.));
+                            let footprint = (depth / f)
+                                .max(depth / offset.abs().max(1.))
+                                .max(turf_footprint);
                             top.sample(atlas, u, v, footprint, fog, 1.)
                         } else {
                             let world_z = (eye + (horizon - y) * wall_depth / f) / ZS;
-                            let (paint, shade) = if y < y_eave {
-                                (upper, 1.)
+                            let depth = (z - world_z).max(0.);
+                            let (paint, shade) =
+                                if let Some(soil) = soil.filter(|_| depth > terrain::TURF_DEPTH) {
+                                    (soil, 1.)
+                                } else if y < y_eave {
+                                    (upper, 1.)
+                                } else {
+                                    (side, if (y - y_eave).abs() < 2.2 { 0.88 } else { 1. })
+                                };
+                            let (u, v) = if turf && paint.skin != Surface::Soil {
+                                let edge =
+                                    (q.x - dir[0] * wall.retreat, q.y - dir[1] * wall.retreat);
+                                (
+                                    edge.0 + wall.normal[0] * depth * 0.25,
+                                    edge.1 + wall.normal[1] * depth * 0.25,
+                                )
                             } else {
-                                (side, if (y - y_eave).abs() < 2.2 { 0.88 } else { 1. })
+                                (wall.u, -world_z * 0.25)
                             };
-                            paint.sample(
-                                atlas,
-                                wall_u,
-                                -world_z * 0.25,
-                                wall_depth / f * (0.25 / ZS),
-                                fog,
-                                shade,
-                            )
+                            let footprint = if turf {
+                                // At a grazing angle neighbouring rays hit far
+                                // apart along the same wall.
+                                let across =
+                                    (dir[0] * wall.normal[0] + dir[1] * wall.normal[1]).abs();
+                                (wall_depth / f * (1. / across.max(0.04)).max(0.25 / ZS))
+                                    .max(turf_footprint)
+                            } else {
+                                wall_depth / f * (0.25 / ZS)
+                            };
+                            paint.sample(atlas, u, v, footprint, fog, shade)
                         };
                         filled[row] = true;
                     }
@@ -316,7 +423,18 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
                 if (raised || p.column.is_none()) && ground_row < bottom {
                     let (skin, base) = p.ground_material(q, gradient, step);
                     let top = Paint::new(skin, base, if p.water() { 1. } else { lit });
-                    let riser = Paint::new(skin, base, side_light * 0.85);
+                    let side = side_light * 0.85;
+                    let side = if matches!(skin, Surface::Meadow | Surface::WoodlandFloor) {
+                        let ledge = ((p.ground * ZS - prev) * f / wall_depth / 5.).clamp(0., 1.);
+                        let height = (p.ground - prev / ZS).max(0.);
+                        // Short steps share the light of the continuous sward.
+                        // A taller soil cut can still shade like a vertical face.
+                        let exposure = (height / (terrain::TURF_DEPTH * 3.)).clamp(0.12, 1.);
+                        lit + (side - lit) * ledge * exposure
+                    } else {
+                        side
+                    };
+                    let riser = Paint::new(skin, base, side);
                     draw(
                         ground_row,
                         bottom,
@@ -359,6 +477,40 @@ mod tests {
 
     fn lindeby() -> World {
         crate::example::village().0
+    }
+
+    #[test]
+    fn grass_coordinates_continue_across_short_steps_and_stop_at_a_bank() {
+        let mut world = lindeby();
+        let width = world.base.level.w;
+        // A bank rises one height unit per terrain cell towards +x.
+        for y in 381..=384 {
+            for x in 520..=524 {
+                let i = y * width + x;
+                let mut edit = crate::world::Edit::from(world.levels[0].cells[i]);
+                edit.height = (12 + x - 520) as u8;
+                world.set(i, Some(edit));
+            }
+        }
+        let step = 1. / 16.;
+        let dir = [1., 0.];
+        let q = pos2(521.98, 382.5);
+        let lip = |q: Pos2| {
+            let x = ((q.x / step).floor() + 0.5) * step;
+            world.surface_sample(x, q.y).2
+        };
+        let next = pos2(q.x + step, q.y);
+        let (h0, rise0) = turf_slope(&world, q, step, lip(q), dir).unwrap();
+        let (h1, rise1) = turf_slope(&world, next, step, lip(next), dir).unwrap();
+        assert!(lip(next) > lip(q));
+        assert_eq!(rise0, rise1);
+        assert!((h0 + step * rise0 - h1).abs() < 0.00001);
+        assert!(turf_slope(&world, q, step, lip(q) + 1., dir).is_none());
+        let i = 382 * width + 522;
+        let mut bank = crate::world::Edit::from(world.levels[0].cells[i]);
+        bank.lake = true;
+        world.set(i, Some(bank));
+        assert!(turf_slope(&world, q, step, h0 / ZS, dir).is_none());
     }
 
     #[test]

@@ -1,9 +1,14 @@
 mod alpine;
 pub(crate) use alpine::map_rock;
+mod grass;
+use grass::tuft_anchor;
+pub(crate) use grass::{TURF_DEPTH, TURF_SOIL_RGB};
 mod woodland;
 pub(crate) use woodland::{woodland_at, woodland_context, woodland_shore};
 #[cfg(test)]
 mod gable_tests;
+#[cfg(test)]
+mod grass_tests;
 pub mod pan;
 pub mod preview;
 mod proposal_preview;
@@ -128,6 +133,7 @@ struct Sample {
     ice: bool,
     natural_upland: bool,
     natural_outcrop: bool,
+    woodland_opening: bool,
     kind: Option<crate::import::Terrain>,
     sediment: Option<Surface>,
     land: bool,
@@ -318,6 +324,11 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
     });
     let over_water = !is_land && object.is_some();
     Sample {
+        woodland_opening: matches!(
+            kind,
+            Some(crate::import::Terrain::Forest | crate::import::Terrain::Taiga)
+        ) && (bank.as_ref().is_some_and(|b| b.distance < 1.)
+            || grass::woodland_opening(w, c, pos2(px, py), step)),
         natural_upland: w.base.seed.is_some() && kind.is_none() && c.land() && !c.lake,
         natural_outcrop: built.is_none()
             && object.is_some_and(|c| {
@@ -378,7 +389,11 @@ impl Sample {
             return skin;
         }
         if let Some(kind) = self.kind {
-            if self.natural_upland && kind == Terrain::Mountain {
+            if self.woodland_opening
+                || kind == Terrain::Tree
+                || (kind == Terrain::Hill && g > b + 22 && r < g + 32)
+                || (self.natural_upland && kind == Terrain::Mountain)
+            {
                 return Surface::Meadow;
             }
             if kind == Terrain::Mountain && b >= r && r > 178 {
@@ -968,36 +983,6 @@ fn textured_corners(mesh: &mut Mesh, points: [Pos2; 4], uv: [Pos2; 4], colors: [
     mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
 }
 impl Prism<'_> {
-    fn tuft(&mut self, z: f32, rgb: [u8; 3], shade: f32, seed: u32) {
-        let middle = self.base[0].lerp(self.base[2], 0.45) - vec2(0., z * self.rise);
-        let h = self.rise * (0.12 + ((seed >> 5) % 10) as f32 * 0.007);
-        let uv = Surface::Plain.uv(0., 0.);
-        for side in [-1., 0., 1.] {
-            let x = side * h * 0.2;
-            let stem = middle + vec2(x, 0.);
-            let tip = middle + vec2(x + side * h * 0.58, -h * (1. - 0.27 * side.abs()));
-            let ink = Surface::Plain.light(rgb, shade * (0.70 + side * 0.12));
-            let start = self.mesh.vertices.len() as u32;
-            for pos in [stem - vec2(h * 0.13, 0.), tip, stem + vec2(h * 0.16, 0.)] {
-                self.mesh.vertices.push(Vertex {
-                    pos,
-                    uv,
-                    color: ink,
-                });
-            }
-            self.mesh.indices.extend([start, start + 1, start + 2]);
-            if (seed >> 12).is_multiple_of(9) && side != 0. {
-                let a = vec2(h * 0.23, 0.);
-                let b = vec2(0., h * 0.18);
-                textured(
-                    self.mesh,
-                    [tip - a, tip - b, tip + a, tip + b],
-                    [uv; 4],
-                    Surface::Plain.light([217, 199, 137], shade),
-                );
-            }
-        }
-    }
     /// A ground top with explicit texture coordinates (the draped fine map).
     fn uv_top(&mut self, z: [f32; 4], uv: [Pos2; 4], colors: [Color32; 4]) {
         textured_corners(
@@ -1768,7 +1753,7 @@ fn render(
             }
             // A smoothed roof corner can borrow height from an adjacent column on the same floor.
             // Ground tufts also extend a little above a bare cell.
-            let ceiling = s.object.map_or(s.z + 0.25, |c| {
+            let ceiling = s.object.map_or(s.z + 0.31, |c| {
                 let top = if pitched(c, level) {
                     f32::from(c.floor + 255) / 16.
                 } else {
@@ -1960,12 +1945,25 @@ fn render(
                     * ledge_contrast
                     * (0.42 + 0.58 * material_detail);
                 let side = 0.09 + 0.83 * prism.wall_light(edge);
+                let turf = matches!(side_skin, Surface::Meadow | Surface::WoodlandFloor);
+                let ledge = if turf && s.z - n.z <= TURF_DEPTH {
+                    ledge * 0.48
+                } else {
+                    ledge
+                };
+                let face_light = shade + (side - shade) * ledge;
                 Finish::terrain(
                     side_skin,
                     side_rgb,
-                    shade + (side - shade) * ledge,
+                    face_light,
                     material_detail,
-                    |finish| prism.face(edge, n.z, s.z, finish, None),
+                    |finish| {
+                        if turf && detailed && finish.skin != Surface::Plain {
+                            prism.turf_face(edge, n.z, s.z, finish, face_light);
+                        } else {
+                            prism.face(edge, n.z, s.z, finish, None);
+                        }
+                    },
                 );
             }
             if let Some((c, outcrop)) = s.object.zip(rock.filter(|_| s.natural_outcrop)) {
@@ -2004,10 +2002,10 @@ fn render(
                     shadow(c.heights(s.z)[2], 1),
                     profile,
                 );
-            } else if ground_skin == Surface::Meadow && level == 0 {
-                let seed = building::noise(wx, wy);
-                if seed.is_multiple_of(37) {
-                    prism.tuft(s.z, rgb, shade, seed);
+            } else if level <= 1 && matches!(ground_skin, Surface::Meadow | Surface::WoodlandFloor) {
+                let woodland = ground_skin == Surface::WoodlandFloor;
+                if let Some((seed, offset)) = tuft_anchor(wx, wy, level, woodland) {
+                    prism.tuft(s.z, rgb, shade, seed, offset, woodland);
                 }
             }
             if let Some(block) = cached {

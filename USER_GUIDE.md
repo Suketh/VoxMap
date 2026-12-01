@@ -82,6 +82,8 @@ Provvärlden öppnas vid sjöboden i Borgfors. Välj **Markera** och klicka på 
 
 I **Floddalen** kan du växla **Solljus** och **Dis i fjärran** var för sig i voxelvyn. Med solljus syns bergens skuggor över sluttningarna. Diset gör avlägsna kammar ljusare och svalare. När du zoomar in för att bygga avtar diset helt. Båda valen följer med i bildexporten.
 
+Välj **Terräng → Måla biom → Öppen gräsmark** för att måla en äng. Vid **Vyer → Skogsbrynet** kan du zooma in på gläntan mellan björkarna för att se strån och klöverblad. Tryck **7** och klicka på gläntan för att se marken från gånghöjd.
+
 På en egen karta kan du dra en **Bergsrygg** med **Forma mark** och tippa vyn för att se hur bergslagren följer sluttningen. Måla vatten med sjöpenseln och zooma in vid stranden för att se bottenfärgen och de korta vågorna. I **Borgfors → Vyer → Gårdsgatan** finns halm, tegel och skiffer att jämföra i samma ljus. [Se materialen i dalen, på gården och i gångläget](assets/Borgfors-materialdjup.jpg)
 
 I **Vyer → Gårdsgatan** syns gårdens trappa och odlingslådor samt smedjans städ och öppna arbetsbås. För att prova dem på en egen karta väljer du **Bygg → Objektbibliotek** och söker efter **Korsvirkesgård** eller **Bysmedja**. **Rotera (R)** vrider både miniatyren och förlagan som placeras vid nästa klick. För ett fristående staket väljer du **Flätgärde**. Materialet **Pilflätning** finns även under **Byggblock → Material**.
@@ -97,7 +99,7 @@ Följande recept utgår från scenens faktiska ankare och penselvärden. Positio
 | Moment | Gör så här |
 | --- | --- |
 | Grund och byggmark | Välj **Ny värld → Skapa landskap**, ange frö **84219** och gå till **X 512, Y 384** i kontinentens mitt. Med **Forma mark → Plana ut**, rund radie **18**, hårdhet **0,78** och målhöjd **14** får du plats för båda stränderna. |
-| Skog och odling | Måla **Skog** runt mitten med radie **21**. Lägg mörkare **Barrskog** kring **505, 377** och **520, 379**. Måla **Öppen mark** runt **509, 380** och **513, 389** och en fläck **Åker** vid **517, 391** med radie cirka **2,6**. Gör mjuka övergångar med lägre hårdhet. |
+| Skog och odling | Måla **Skog** runt mitten med radie **21**. Lägg mörkare **Barrskog** kring **505, 377** och **520, 379**. Måla **Öppen gräsmark** runt **509, 380** och **513, 389** och en fläck **Åker** vid **517, 391** med radie cirka **2,6**. Gör mjuka övergångar med lägre hårdhet. |
 | Skogsbrynet vid vattnet | Måla blandad skog vid **521, 381** med radie **4** och täthet **88 %**. Måla gran kring **517, 382** och ek kring **523, 381** med radie drygt **2** och täthet runt **80 %**. Lägg björk vid **520, 384** med täthet **58 %**. Öppna en liten **Glänta** vid **521, 383**. |
 | Bortre bergskammen | Välj **Forma mark → Bergsrygg**, radie **5,9**, styrka **44** och branthet **0,37**. Dra från **504, 370** förbi **507, 368**, **512, 370** och **519, 367** till **524,5, 369**. Ett klick ger en topp. Ett sammanhängande drag skapar toppar och sadlar och kan ångras i ett steg. |
 | Förbergen och passet | Välj styrka **35** och branthet **0,36**. Dra den vänstra ryggen från **496, 378,5** via **500,5, 376** och **503, 377,5** till **505,5, 375**. Använd sedan radie **4,8**, styrka **25** och branthet **0,31** för det högra förberget mellan **524, 379,5** och **529, 374**. Lämna skogen mellan ryggarna för ett öppet pass bakom borgen. |
