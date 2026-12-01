@@ -15,17 +15,24 @@ mod houses;
 mod import;
 mod landscape;
 mod materials;
+mod more_assets;
 mod presets;
 mod project;
+mod reference_assets;
+mod reference_caves;
+mod reference_map;
+mod roads;
 mod sculpt;
 mod settlement;
 mod shore;
+mod style;
 mod sunlight;
 mod surroundings;
 mod terrain;
 #[cfg(test)]
 mod tests;
 mod view;
+mod village;
 mod world;
 
 fn options() -> eframe::NativeOptions {
@@ -53,7 +60,10 @@ fn create_editor(
 }
 
 fn main() -> eframe::Result<()> {
-    let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    let initial = std::env::args_os()
+        .nth(1)
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(std::path::PathBuf::from("--referens")));
     eframe::run_native(
         "VoxMap",
         options(),

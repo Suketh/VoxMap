@@ -372,6 +372,59 @@ mod tests {
     }
 
     #[test]
+    fn rotated_drape_and_proposal_share_the_cached_scene_without_mixing_atlas_regions() {
+        let w = flat_world();
+        let r = Rect::from_min_size(pos2(0., 0.), vec2(120., 96.));
+        let plan = Plan::from([((80, 80), Some(block(Material::Timber, Material::Tile)))]);
+        let mut cam = Camera {
+            scale: 26.,
+            turn: 125.,
+            voxel: true,
+            ..Default::default()
+        };
+        cam.pin(r, r.center(), pos2(5., 5.), 6.);
+        let ctx = eframe::egui::Context::default();
+        let mut drape = crate::drape::Drape::new(&ctx);
+        let _ = ctx.run(
+            eframe::egui::RawInput {
+                max_texture_side: Some(4096),
+                ..Default::default()
+            },
+            |ctx| {
+                assert!(drape.ensure_fine(ctx, &w, cam, r, 0, true));
+            },
+        );
+        let mapping = drape.mapping();
+        let paint = Some((mapping, 1.));
+        let mut cache = super::super::pan::PanCache::default();
+        cache.mesh_scene(r, cam, &w, None, paint);
+        cache.mesh_scene(r, cam, &w, None, paint);
+        let mut cached = cache.mesh_scene(r, cam, &w, Some(&plan), paint);
+        let direct = super::super::mesh_scene(r, cam, &w, Some(&plan), paint);
+        assert_eq!(cached.vertices, direct.vertices);
+        assert_eq!(cached.indices, direct.indices);
+        mapping.rescale(&mut cached);
+        assert!(cached
+            .vertices
+            .iter()
+            .any(|v| v.color.a() == 166 && v.uv.x < mapping.material.x));
+        // Boundary cells taper into the sea. Only interior points have the
+        // known height of six needed to invert the projection unambiguously.
+        let interior = Rect::from_min_max(
+            mapping.drape([pos2(1., 1.); 4]).unwrap()[0],
+            mapping.drape([pos2(11., 11.); 4]).unwrap()[0],
+        );
+        let mut checked = 0;
+        for v in cached.vertices.iter().filter(|v| interior.contains(v.uv)) {
+            let at = cam.plane(r, v.pos, 6.);
+            let expected = mapping.drape([at; 4]).unwrap()[0];
+            assert!(expected.distance(v.uv) < 0.00001);
+            checked += 1;
+        }
+        assert!(checked > 4);
+    }
+
+    #[test]
     fn high_foreground_terrain_hides_a_low_proposal() {
         let q = (64, 64);
         let point = pos2(4.03, 4.03);

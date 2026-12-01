@@ -100,35 +100,56 @@ fn slope_light(w: &World, p: Pos2) -> f32 {
     let (gx, gy) = (h(x + 1, y) - h(x - 1, y), h(x, y + 1) - h(x, y - 1));
     (1. + (gx + gy) * 0.035).clamp(0.6, 1.3)
 }
-/// The wall a ray meets faces against its dominant direction.
-fn wall_light(dir: [f32; 2]) -> f32 {
-    if dir[0].abs() > dir[1].abs() {
+/// The wall a ray meets is lit by the actual voxel face normal it crossed.
+fn face_light(prev: Pos2, q: Pos2, dir: [f32; 2]) -> f32 {
+    let px = (prev.x * 16.).floor() as i32;
+    let py = (prev.y * 16.).floor() as i32;
+    let qx = (q.x * 16.).floor() as i32;
+    let qy = (q.y * 16.).floor() as i32;
+    if qx != px && qy == py {
         if dir[0] > 0. {
-            0.92
+            0.96
         } else {
-            0.7
+            0.70
         }
+    } else if qy != py && qx == px {
+        if dir[1] > 0. {
+            0.84
+        } else {
+            0.60
+        }
+    } else if dir[0].abs() > dir[1].abs() {
+        if dir[0] > 0. { 0.94 } else { 0.70 }
     } else if dir[1] > 0. {
-        0.86
+        0.84
     } else {
-        0.64
+        0.62
     }
+}
+
+fn tex_grain(ix: i32, iy: i32, iz: i32) -> f32 {
+    let n = crate::building::noise(ix ^ iz.wrapping_mul(131), iy ^ iz.wrapping_mul(17));
+    0.94 + (n % 13) as f32 * 0.01
 }
 
 /// Colours for one sampled span, already lit and fogged.
 struct Paint {
-    top: Color32,
-    upper: Color32,
-    lower: Color32,
+    top: [f32; 3],
+    upper: [f32; 3],
+    lower: [f32; 3],
+    fog: f32,
 }
 impl Paint {
     fn new(face: [f32; 3], side: [f32; 3], lit: f32, wall: f32, fog: f32) -> Self {
-        let f = |c: [f32; 3], k: f32| ink(mix(c.map(|v| v * k), SKY_LOW, fog));
         Self {
-            top: f(face, lit),
-            upper: f(face, lit * 0.9 * (0.5 + 0.5 * wall)),
-            lower: f(side, wall),
+            top: face.map(|v| v * lit),
+            upper: face.map(|v| v * lit * 0.92 * (0.55 + 0.45 * wall)),
+            lower: side.map(|v| v * wall),
+            fog,
         }
+    }
+    fn sample(&self, base: [f32; 3], shade: f32) -> Color32 {
+        ink(mix(base.map(|v| v * shade), SKY_LOW, self.fog))
     }
 }
 
@@ -153,11 +174,11 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
         let off = (col as f32 + 0.5 - width as f32 * 0.5) / f;
         // Forward component is 1, so `t` is the depth along the view axis.
         let dir = [fx - fy * off, fy + fx * off];
-        let wall = wall_light(dir);
         filled.fill(false);
         // Everything from `bottom` down is covered by ground or something standing on it.
         let mut bottom = height;
         let mut prev = standing * ZS;
+        let mut prev_q = me.at();
         let mut t = NEAR;
         let row_of = |h: f32, scale: f32| horizon - (h - eye) * scale;
         let first = |y: f32| (y - 0.5).ceil().max(0.) as usize;
@@ -166,24 +187,33 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
             let level = ((dt * 16.).log2().ceil().max(0.) as usize).min(10);
             let q = pos2(me.pos[0] + dir[0] * t, me.pos[1] + dir[1] * t);
             let p = terrain::probe(w, level, q);
+            let wall = face_light(prev_q, q, dir);
             let scale = f / t;
-            let fog = (t / FAR).powf(1.2).min(1.);
+            let fog = (t / FAR).powf(0.95).min(1.);
             let lit = slope_light(w, q);
             let raised = p.under > p.ground + 0.05;
             let solid_top = if raised { p.ground } else { p.top } * ZS;
             let y_face = row_of(prev, scale);
+            let ix = (q.x * 16.).floor() as i32;
+            let iy = (q.y * 16.).floor() as i32;
             let mut draw = |from: usize, to: usize, paint: &Paint, y_eave: f32, face: f32| {
                 for row in from..to.min(bottom) {
                     if filled[row] {
                         continue;
                     }
                     let y = row as f32 + 0.5;
+                    let world_z = (eye + (horizon - y) / scale) / ZS;
+                    let iz = (world_z * 16.).floor() as i32;
+                    let grain = tex_grain(ix, iy, iz);
                     pixels[row * width + col] = if y >= face {
-                        paint.top
+                        paint.sample(paint.top, tex_grain(ix, iy, 0))
                     } else if y < y_eave {
-                        paint.upper
+                        let course = if iz.rem_euclid(3) == 0 { 0.93 } else { 1.0 };
+                        paint.sample(paint.upper, grain * course)
                     } else {
-                        paint.lower
+                        let mortar = if iz.rem_euclid(4) == 0 { 0.91 } else { 1.0 };
+                        let eave_ao = if (y_eave - y).abs() < 2.2 { 0.88 } else { 1.0 };
+                        paint.sample(paint.lower, grain * mortar * eave_ao)
                     };
                     filled[row] = true;
                 }
@@ -223,6 +253,7 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
                 }
             }
             prev = solid_top;
+            prev_q = q;
             // Nothing further away can rise above what is already drawn.
             if row_of(ceiling, f / t) >= bottom as f32 {
                 break;

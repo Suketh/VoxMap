@@ -12,7 +12,19 @@ fn panning_keeps_visible_geometry_and_rebuilds_after_edits_and_zoom() {
             ed.paint_world(&ctx.debug_painter().with_clip_rect(r), r, ctx, false);
         });
         let cached = &ed.mesh.as_ref().unwrap().geometry;
-        let direct = terrain::mesh(r, ed.camera, &ed.world);
+        let drape = ed.mesh.as_ref().unwrap().drape.map(|_| {
+            (
+                ed.drape.as_ref().unwrap().mapping(),
+                ed.ground_drape_alpha().unwrap(),
+            )
+        });
+        let mut direct = terrain::mesh_scene(r, ed.camera, &ed.world, None, drape);
+        if let Some((mapping, _)) = drape {
+            mapping.rescale(&mut direct);
+            assert_eq!(cached.texture_id, ed.drape.as_ref().unwrap().id());
+        } else {
+            assert_eq!(cached.texture_id, ed.materials.id());
+        }
         assert_eq!(cached.indices, direct.indices);
         assert_eq!(cached.vertices, direct.vertices);
     };
