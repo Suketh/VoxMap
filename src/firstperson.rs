@@ -1,8 +1,10 @@
 // First-person view from a figure standing in the world. The height field the voxel
 // view draws is ray-marched per screen column (voxel-space style) into an image.
 use crate::{
+    building::Material,
+    materials::{walk, Surface},
     terrain,
-    world::{World, MAX_HEIGHT, OCEAN},
+    world::{World, MAX_HEIGHT},
 };
 use eframe::egui::{pos2, Color32, ColorImage, Pos2};
 
@@ -86,70 +88,91 @@ impl Walker {
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
 }
-fn rgb(c: [u8; 3]) -> [f32; 3] {
-    c.map(f32::from)
-}
 fn ink(c: [f32; 3]) -> Color32 {
     let [r, g, b] = c.map(|v| v.clamp(0., 255.) as u8);
     Color32::from_rgb(r, g, b)
 }
-/// Sun from the north-west, like the relief in the map and voxel views.
-fn slope_light(w: &World, p: Pos2) -> f32 {
+fn gradient(w: &World, p: Pos2) -> [f32; 2] {
     let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
     let h = |i, j| w.cell(i, j).height as f32;
-    let (gx, gy) = (h(x + 1, y) - h(x - 1, y), h(x, y + 1) - h(x, y - 1));
-    (1. + (gx + gy) * 0.035).clamp(0.6, 1.3)
-}
-/// The wall a ray meets is lit by the actual voxel face normal it crossed.
-fn face_light(prev: Pos2, q: Pos2, dir: [f32; 2]) -> f32 {
-    let px = (prev.x * 16.).floor() as i32;
-    let py = (prev.y * 16.).floor() as i32;
-    let qx = (q.x * 16.).floor() as i32;
-    let qy = (q.y * 16.).floor() as i32;
-    if qx != px && qy == py {
-        if dir[0] > 0. {
-            0.96
-        } else {
-            0.70
-        }
-    } else if qy != py && qx == px {
-        if dir[1] > 0. {
-            0.84
-        } else {
-            0.60
-        }
-    } else if dir[0].abs() > dir[1].abs() {
-        if dir[0] > 0. { 0.94 } else { 0.70 }
-    } else if dir[1] > 0. {
-        0.84
-    } else {
-        0.62
-    }
+    [
+        (h(x + 1, y) - h(x - 1, y)) * 0.125,
+        (h(x, y + 1) - h(x, y - 1)) * 0.125,
+    ]
 }
 
-fn tex_grain(ix: i32, iy: i32, iz: i32) -> f32 {
-    let n = crate::building::noise(ix ^ iz.wrapping_mul(131), iy ^ iz.wrapping_mul(17));
-    0.94 + (n % 13) as f32 * 0.01
-}
-
-/// Colours for one sampled span, already lit and fogged.
+#[derive(Clone, Copy)]
 struct Paint {
-    top: [f32; 3],
-    upper: [f32; 3],
-    lower: [f32; 3],
-    fog: f32,
+    skin: Surface,
+    tint: [f32; 3],
+    repeats: f32,
 }
 impl Paint {
-    fn new(face: [f32; 3], side: [f32; 3], lit: f32, wall: f32, fog: f32) -> Self {
+    fn new(skin: Surface, rgb: [u8; 3], light: f32) -> Self {
+        let c = skin.light(rgb, light);
         Self {
-            top: face.map(|v| v * lit),
-            upper: face.map(|v| v * lit * 0.92 * (0.55 + 0.45 * wall)),
-            lower: side.map(|v| v * wall),
-            fog,
+            skin,
+            tint: [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.),
+            repeats: 1. / skin.period(),
         }
     }
-    fn sample(&self, base: [f32; 3], shade: f32) -> Color32 {
-        ink(mix(base.map(|v| v * shade), SKY_LOW, self.fog))
+    fn sample(
+        self,
+        atlas: &walk::Atlas,
+        u: f32,
+        v: f32,
+        footprint: f32,
+        fog: f32,
+        shade: f32,
+    ) -> Color32 {
+        let texel = atlas.sample(
+            self.skin,
+            u * self.repeats,
+            v * self.repeats,
+            footprint * self.repeats,
+        );
+        let surface = std::array::from_fn(|i| self.tint[i] * texel[i] * shade);
+        ink(mix(surface, SKY_LOW, fog))
+    }
+}
+
+/// Which vertical voxel face did the ray enter? Use its intersection to anchor
+/// the wall grain instead of snapping it to the centre of every marcher step.
+fn wall(prev: Pos2, q: Pos2, dir: [f32; 2], step: f32) -> (f32, f32, f32) {
+    let back = |p: f32, d: f32| {
+        let local = p.rem_euclid(step);
+        if d > 0. {
+            local / d
+        } else if d < 0. {
+            (step - local) / -d
+        } else {
+            f32::INFINITY
+        }
+    };
+    let dx = back(q.x, dir[0]);
+    let dy = back(q.y, dir[1]);
+    let moved_x = (prev.x / step).floor() != (q.x / step).floor();
+    let moved_y = (prev.y / step).floor() != (q.y / step).floor();
+    let axis_x = match (moved_x, moved_y) {
+        (true, false) => true,
+        (false, true) => false,
+        (true, true) => dx < dy,
+        _ => dir[0].abs() > dir[1].abs(),
+    };
+    if axis_x {
+        let retreat = if moved_x { dx } else { 0. };
+        (
+            q.y - dir[1] * retreat,
+            retreat,
+            if dir[0] > 0. { 1.08 } else { 0.72 },
+        )
+    } else {
+        let retreat = if moved_y { dy } else { 0. };
+        (
+            q.x - dir[0] * retreat,
+            retreat,
+            if dir[1] > 0. { 0.78 } else { 1.00 },
+        )
     }
 }
 
@@ -168,7 +191,7 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
     let eye = (standing + EYE) * ZS;
     let ceiling = (MAX_HEIGHT as f32 + 17.) * ZS;
     let [fx, fy] = me.forward();
-    let water = mix(rgb(OCEAN), SKY_LOW, 0.3);
+    let atlas = walk::shared();
     let mut filled = vec![false; height];
     for col in 0..width {
         let off = (col as f32 + 0.5 - width as f32 * 0.5) / f;
@@ -178,6 +201,7 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
         // Everything from `bottom` down is covered by ground or something standing on it.
         let mut bottom = height;
         let mut prev = standing * ZS;
+        let mut prev_object_top = prev;
         let mut prev_q = me.at();
         let mut t = NEAR;
         let row_of = |h: f32, scale: f32| horizon - (h - eye) * scale;
@@ -187,63 +211,124 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
             let level = ((dt * 16.).log2().ceil().max(0.) as usize).min(10);
             let q = pos2(me.pos[0] + dir[0] * t, me.pos[1] + dir[1] * t);
             let p = terrain::probe(w, level, q);
-            let wall = face_light(prev_q, q, dir);
             let scale = f / t;
-            let fog = (t / FAR).powf(0.95).min(1.);
-            let lit = slope_light(w, q);
             let raised = p.under > p.ground + 0.05;
             let solid_top = if raised { p.ground } else { p.top } * ZS;
-            let y_face = row_of(prev, scale);
-            let ix = (q.x * 16.).floor() as i32;
-            let iy = (q.y * 16.).floor() as i32;
-            let mut draw = |from: usize, to: usize, paint: &Paint, y_eave: f32, face: f32| {
-                for row in from..to.min(bottom) {
-                    if filled[row] {
-                        continue;
+            let y_top = row_of(p.top * ZS, scale);
+            if first(y_top) < bottom {
+                let gradient = if p.water() { [0., 0.] } else { gradient(w, q) };
+                let [gx, gy] = gradient;
+                let lit = (0.75
+                    + 0.39 * (0.75 + 0.60 * gx - 0.33 * gy) / (1. + gx * gx + gy * gy).sqrt())
+                .clamp(0.65, 1.15);
+                let step = (1 << level) as f32 / 16.;
+                let (wall_u, retreat, side_light) = wall(prev_q, q, dir, step);
+                let wall_depth = (t - retreat).max(NEAR);
+                let fog = (t / FAR).powf(0.95).min(1.);
+                let mut draw = |from: usize,
+                                to: usize,
+                                top: Paint,
+                                upper: Paint,
+                                side: Paint,
+                                z: f32,
+                                y_eave: f32,
+                                y_face: f32,
+                                roof: bool| {
+                    for row in from..to.min(bottom) {
+                        if filled[row] {
+                            continue;
+                        }
+                        let y = row as f32 + 0.5;
+                        pixels[row * width + col] = if y >= y_face {
+                            // Intersect this pixel's ray with the top plane. This keeps
+                            // the ground texels continuous between height-field steps.
+                            let offset = y - horizon;
+                            let depth = if offset.abs() < 0.0001 {
+                                t
+                            } else {
+                                ((eye - z * ZS) * f / offset).clamp((t - dt).max(NEAR), t)
+                            };
+                            let (mut u, mut v) =
+                                (me.pos[0] + dir[0] * depth, me.pos[1] + dir[1] * depth);
+                            if roof && p.roof_swap {
+                                std::mem::swap(&mut u, &mut v);
+                            }
+                            if roof && p.roof_flip {
+                                v = -v;
+                            }
+                            let footprint = (depth / f).max(depth / offset.abs().max(1.));
+                            top.sample(atlas, u, v, footprint, fog, 1.)
+                        } else {
+                            let world_z = (eye + (horizon - y) * wall_depth / f) / ZS;
+                            let (paint, shade) = if y < y_eave {
+                                (upper, 1.)
+                            } else {
+                                (side, if (y - y_eave).abs() < 2.2 { 0.88 } else { 1. })
+                            };
+                            paint.sample(
+                                atlas,
+                                wall_u,
+                                -world_z * 0.25,
+                                wall_depth / f * (0.25 / ZS),
+                                fog,
+                                shade,
+                            )
+                        };
+                        filled[row] = true;
                     }
-                    let y = row as f32 + 0.5;
-                    let world_z = (eye + (horizon - y) / scale) / ZS;
-                    let iz = (world_z * 16.).floor() as i32;
-                    let grain = tex_grain(ix, iy, iz);
-                    pixels[row * width + col] = if y >= face {
-                        paint.sample(paint.top, tex_grain(ix, iy, 0))
-                    } else if y < y_eave {
-                        let course = if iz.rem_euclid(3) == 0 { 0.93 } else { 1.0 };
-                        paint.sample(paint.upper, grain * course)
-                    } else {
-                        let mortar = if iz.rem_euclid(4) == 0 { 0.91 } else { 1.0 };
-                        let eave_ao = if (y_eave - y).abs() < 2.2 { 0.88 } else { 1.0 };
-                        paint.sample(paint.lower, grain * mortar * eave_ao)
-                    };
-                    filled[row] = true;
-                }
-            };
-            if raised || p.side.is_some() {
-                // A crown, eave or wall: cap colour above the eave, side colour below.
-                let face = rgb(p.surface);
-                let side = p.side.map_or(face, rgb);
-                let paint = Paint::new(face, side, lit, wall, fog);
-                let y_top = row_of(p.top * ZS, scale);
-                let y_end = if raised {
-                    row_of(p.under * ZS, scale)
-                } else {
-                    bottom as f32
                 };
-                let face_row = if raised { f32::MAX } else { y_face };
-                draw(
-                    first(y_top),
-                    first(y_end),
-                    &paint,
-                    row_of(p.eave * ZS, scale),
-                    face_row,
-                );
-            }
-            if raised || p.side.is_none() {
-                let face = if p.water { water } else { rgb(p.ground_rgb) };
-                let lit = if p.water { 1. } else { lit };
-                let paint = Paint::new(face, face.map(|v| v * 0.72), lit, wall, fog);
-                let y_top = row_of(solid_top, scale);
-                draw(first(y_top), bottom, &paint, f32::MIN, y_face);
+                if let Some(column) = p.column {
+                    let cap_skin = Surface::for_material(column.cap);
+                    let wood = column.side == Material::Timber
+                        && matches!(
+                            column.cap,
+                            Material::Leaf
+                                | Material::Birch
+                                | Material::Pine
+                                | Material::Palm
+                                | Material::Broadleaf
+                                | Material::Juniper
+                        );
+                    let side_skin = if wood {
+                        Surface::Bark
+                    } else {
+                        Surface::for_material(column.side)
+                    };
+                    let end = if raised {
+                        first(row_of(p.under * ZS, scale))
+                    } else {
+                        bottom
+                    };
+                    let prior = if raised { prev_object_top } else { prev };
+                    draw(
+                        first(y_top),
+                        end,
+                        Paint::new(cap_skin, column.cap.rgb(), lit),
+                        Paint::new(cap_skin, column.cap.rgb(), side_light * 0.95),
+                        Paint::new(side_skin, column.side.rgb(), side_light),
+                        p.top,
+                        row_of(p.eave * ZS, scale),
+                        row_of(prior, scale),
+                        true,
+                    );
+                }
+                let ground_row = first(row_of(solid_top, scale));
+                if (raised || p.column.is_none()) && ground_row < bottom {
+                    let (skin, base) = p.ground_material(q, gradient, step);
+                    let top = Paint::new(skin, base, if p.water() { 1. } else { lit });
+                    let riser = Paint::new(skin, base, side_light * 0.85);
+                    draw(
+                        ground_row,
+                        bottom,
+                        top,
+                        riser,
+                        riser,
+                        p.ground,
+                        f32::MIN,
+                        row_of(prev, scale),
+                        false,
+                    );
+                }
             }
             let top_row = first(row_of(solid_top, scale));
             if top_row < bottom {
@@ -252,6 +337,7 @@ pub fn render(w: &World, me: &Walker, width: usize, height: usize) -> ColorImage
                     break;
                 }
             }
+            prev_object_top = p.top * ZS;
             prev = solid_top;
             prev_q = q;
             // Nothing further away can rise above what is already drawn.
@@ -276,13 +362,35 @@ mod tests {
     }
 
     #[test]
+    fn borgfors_river_and_open_water_reach_the_walker_as_distinct_materials() {
+        let (world, _) = crate::example::Scene::Borgfors.build();
+        let river = pos2(512., 385.5);
+        let outside = pos2(-2., -2.);
+        let material = |p| {
+            let hit = terrain::probe(&world, 0, p);
+            assert!(hit.water());
+            hit.ground_material(p, [0.; 2], 1. / 16.)
+        };
+        let (river_skin, river_rgb) = material(river);
+        let (sea_skin, sea_rgb) = material(outside);
+        assert!(river_skin == Surface::ShallowWater && sea_skin == Surface::OpenWater);
+        assert_ne!(river_rgb, sea_rgb);
+    }
+
+    #[test]
     fn view_shows_ground_below_and_sky_above_the_horizon() {
         let w = lindeby();
         let me = Walker::new(pos2(512.0, 384.0), 0.);
-        let started = std::time::Instant::now();
         let img = render(&w, &me, 480, 270);
-        eprintln!("480×270 på {:?}", started.elapsed());
         if let Some(path) = std::env::var_os("VOXMAP_PREVIEW") {
+            let mut timings = Vec::new();
+            for _ in 0..5 {
+                let started = std::time::Instant::now();
+                std::hint::black_box(render(&w, &me, 480, 270));
+                timings.push(started.elapsed());
+            }
+            timings.sort_unstable();
+            eprintln!("Lindeby 480×270, fem varma bildrutor: {timings:?}");
             let raw: Vec<u8> = img
                 .pixels
                 .iter()

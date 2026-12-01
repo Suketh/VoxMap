@@ -115,6 +115,18 @@ fn ease(x: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 
+// Gravel seen through the last strip of shallow water. The bed disappears
+// with depth while the level and outline of the painted channel stay intact.
+fn shoal(water: [u8; 3], bed: [u8; 3], x: f32, y: f32, visibility: f32) -> [u8; 3] {
+    let light = (x * 9.2 - y * 5.7 + 1.4 * (y * 2.9 + x * 1.7).sin()).cos();
+    let stones = (light.max(0.).powi(3) - 0.25) * 23.;
+    blend(
+        water,
+        bed.map(|ch| (f32::from(ch) + stones) as u8),
+        ease(visibility),
+    )
+}
+
 // The same signed shoreline that shapes the water clips the vegetation on land.
 // Clumps stay attached to world coordinates when the brush reshapes a bank.
 pub fn bank_detail(
@@ -290,16 +302,18 @@ pub fn painted_bank(w: &World, x: f32, y: f32) -> Option<Bank> {
         let t = ease(2. * distance);
         (
             water + (bank_z / dry - water) * t,
-            blend([143, 142, 108], bank_rgb.map(|v| (v / dry) as u8), t),
+            blend([115, 116, 87], bank_rgb.map(|v| (v / dry) as u8), t),
             Soil,
         )
     } else {
         (
             water,
-            blend(
+            shoal(
                 water_rgb.map(|v| (v / (1. - dry)) as u8),
-                [134, 172, 156],
-                ease(dry * 2.),
+                [139, 164, 139],
+                x,
+                y,
+                dry * 2.,
             ),
             Lake,
         )
@@ -372,7 +386,7 @@ pub fn sandy_shore(world: &World, x: f32, y: f32) -> Option<Bank> {
     let (height, rgb, terrain) = if distance <= 0. {
         (
             0.,
-            blend([64, 139, 148], [172, 195, 175], ease(land * 2.)),
+            shoal([64, 139, 148], [160, 181, 154], x, y, land * 2.),
             Sea,
         )
     } else {

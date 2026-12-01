@@ -82,6 +82,8 @@ Provvärlden öppnas vid sjöboden i Borgfors. Välj **Markera** och klicka på 
 
 I **Floddalen** kan du växla **Solljus** och **Dis i fjärran** var för sig i voxelvyn. Med solljus syns bergens skuggor över sluttningarna. Diset gör avlägsna kammar ljusare och svalare. När du zoomar in för att bygga avtar diset helt. Båda valen följer med i bildexporten.
 
+På en egen karta kan du dra en **Bergsrygg** med **Forma mark** och tippa vyn för att se hur bergslagren följer sluttningen. Måla vatten med sjöpenseln och zooma in vid stranden för att se bottenfärgen och de korta vågorna. I **Borgfors → Vyer → Gårdsgatan** finns halm, tegel och skiffer att jämföra i samma ljus. [Se materialen i dalen, på gården och i gångläget](assets/Borgfors-materialdjup.jpg)
+
 I **Vyer → Gårdsgatan** syns gårdens trappa och odlingslådor samt smedjans städ och öppna arbetsbås. För att prova dem på en egen karta väljer du **Bygg → Objektbibliotek** och söker efter **Korsvirkesgård** eller **Bysmedja**. **Rotera (R)** vrider både miniatyren och förlagan som placeras vid nästa klick. För ett fristående staket väljer du **Flätgärde**. Materialet **Pilflätning** finns även under **Byggblock → Material**.
 
 För en naturlig strand, dra en sjö genom ett gräs- eller skogsområde och zooma in. Fuktig jord, grus, småsten och växtlighet följer strandkanten. Placera en **Vassrugge** på den torra delen för att bestämma exakt var vassen ska stå. En rugge som placeras från biblioteket går att markera och flytta. Träd som uppstår vid biommålning redigeras med biompenseln.

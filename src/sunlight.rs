@@ -35,7 +35,7 @@ struct Uniforms {
 const VERTEX: &str = "
 out vec2 uv;
 out float airLight;
-out float reliefShadow;
+out vec2 terrainLight; // sun occlusion and signed slope facing the light
 out float worldX;
 uniform bool sunlight;
 uniform ivec2 grid;
@@ -51,7 +51,7 @@ float elevation(vec2 base, float z) {
 }
 void main() {
     airLight = 0.0;
-    reliefShadow = 0.0;
+    terrainLight = vec2(0.0);
     if (grid.x == 0) {
         uv = vec2((gl_VertexID == 1) ? 2.0 : 0.0, (gl_VertexID == 2) ? 2.0 : 0.0);
         float across = (uv.x - 0.5) * camera.z;
@@ -76,18 +76,26 @@ void main() {
             if (mid > elevation(base,mid)) upper=mid; else lower=mid;
         }
         float depth = (down + lower*axes.w)/axes.z;
-        airLight = air.y * 0.64 * smoothstep(1.8,29.0,air.x-depth);
+        airLight = air.y * 0.53 * smoothstep(1.8,29.0,air.x-depth);
         vec2 hit = base + axes.yx * (lower*axes.w/axes.z);
         worldX = hit.x;
         if (sunlight) {
+            vec2 sunward = vec2(-1.0, 0.55);
+            vec2 hitUV = (hit - tile.xy) * tile.z;
+            // Read the bare land (green), comparing opposite shoulders of the
+            // slope at the same physical spacing even as the height tile changes.
+            float span = max(1.5, 1.0 / (tile.z * float(textureSize(heights,0).x)));
+            vec2 shoulder = sunward * span * tile.z;
+            float toward = textureLod(heights,hitUV + shoulder,0.0).g * 127.5;
+            float away = textureLod(heights,hitUV - shoulder,0.0).g * 127.5;
+            terrainLight.y = air.z * clamp((away-toward)/(span*6.0), -1.0, 1.0);
             for (int i=1; i<=8; i++) {
                 float dist = 0.5*float(i*i);
-                vec2 upSun = hit + vec2(-dist,dist*0.55);
-                float ridge = textureLod(heights,(upSun-tile.xy)*tile.z,0.0).g*127.5;
-                float obstruction = ridge - (lower + dist*2.9);
-                reliefShadow = max(reliefShadow, smoothstep(0.4,2.7+0.13*dist,obstruction));
+                float ridge = textureLod(heights, hitUV+sunward*dist*tile.z,0.0).g*127.5;
+                float obstruction = ridge - (lower + dist*2.45);
+                terrainLight.x = max(terrainLight.x, smoothstep(0.35,1.8+0.22*dist,obstruction));
             }
-            reliefShadow *= air.z;
+            terrainLight.x *= air.z;
         }
     }
     gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
@@ -96,7 +104,7 @@ const FRAGMENT: &str = "
 uniform sampler2D scene;
 in vec2 uv;
 in float airLight;
-in float reliefShadow;
+in vec2 terrainLight;
 in float worldX;
 uniform bool sunlight;
 uniform float dusk_x;
@@ -134,9 +142,10 @@ void main() {
     vec3 tint = mix(vec3(0.91, 0.96, 1.06), vec3(1.12, 1.053, 0.94), sun);
     vec3 lit = (mix(vec3(l), c, 1.075) - 0.42) * 1.055 + 0.42;
     vec2 d = vec2(3.5) / vec2(textureSize(scene, 0));
-    vec3 glow = (glowAt(uv+d) + glowAt(uv-d) + glowAt(uv+vec2(d.x,-d.y)) + glowAt(uv+vec2(-d.x,d.y))) * 0.025 * (1.0 - night);
-    vec3 skylight = mix(vec3(1.0),vec3(0.76,0.83,0.91),reliefShadow);
-    vec3 dayColor = lit * tint * skylight;
+    vec3 glow = (glowAt(uv+d) + glowAt(uv-d) + glowAt(uv+vec2(d.x,-d.y)) + glowAt(uv+vec2(-d.x,d.y))) * 0.016 * (1.0 - night);
+    vec3 skylight = mix(vec3(1.0),vec3(0.67,0.77,0.89),terrainLight.x);
+    vec3 slope = 1.0 + vec3(0.13,0.092,0.055) * terrainLight.y;
+    vec3 dayColor = lit * tint * skylight * slope;
     vec3 nightColor = mix(lit * vec3(0.055, 0.075, 0.13), c * vec3(1.08, 1.02, 0.92), fireCore);
     vec3 shaded = mix(dayColor, nightColor, night);
     shaded += clamp(lit, 0.0, 1.0) * fireLight * 2.3 + fireLight * 0.11;

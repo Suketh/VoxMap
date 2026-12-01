@@ -662,6 +662,8 @@ impl World {
                             (0, -dist),
                             (dist, dist),
                             (-dist, -dist),
+                            (dist, -dist),
+                            (-dist, dist),
                         ]
                         .into_iter()
                         .any(|(a, b)| {
@@ -715,9 +717,9 @@ impl World {
                         ]
                     } else {
                         [
-                            40. + shallow * 32. + grain,
-                            111. + shallow * 49. + grain,
-                            137. + shallow * 29. + grain,
+                            30. + shallow * 26. + grain,
+                            85. + shallow * 50. + grain,
+                            111. + shallow * 36. + grain,
                         ]
                     }
                 } else {

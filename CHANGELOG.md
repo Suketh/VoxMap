@@ -2,6 +2,7 @@
 
 ## Strandbryn och Björns byggbibliotek · integrationsbygge 0.3.6
 
+- Berg visar nu sammanhängande lager och sprickor i dalvyn. Vid husen framträder grästuvor, stråknippen, enskilda takpannor och skiftningen från strandbotten till djupare vatten. Gångläget använder samma materialatlas för bland annat blyglas, bark och grus. [Jämför samma tre utsikter före och efter](assets/Borgfors-materialdjup.jpg)
 - Ändringar i både nya och tidigare sparade kartor får lokala återställningskopior. Efter ett avbrott kan du öppna en kopia, fortsätta bygga och välja var du vill spara världen. [Återställ osparat arbete](USER_GUIDE.md#återställ-osparat-arbete)
 - I nya Referensbyar kan du markera, flytta och vrida alla sju huvudhus. Husen följer med vid ångring och sparning. [Prova den blå smedjan](USER_GUIDE.md#flytta-smedjan-i-referensbyn)
 - I samma värld går det att planera ett strandbryn, bygga byar efter lokala stilrecept och placera Björns nya träd, byggnader, båtar och facklor.

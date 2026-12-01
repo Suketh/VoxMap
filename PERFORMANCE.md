@@ -1,5 +1,18 @@
 # Prestanda och provscener
 
+## Materialdjup i Borgfors och Lindeby
+
+Tre körningar per version i Windowseditorn på GeForce RTX 4090, releaseprofil med låsta beroenden och 1 920 × 860 pixlars rityta. Tabellen visar medianen av körningarnas P95 för samma rörelse in och ut i byggzoom. [Bilder från samma kameravinklar](assets/Borgfors-materialdjup.jpg)
+
+| Zoomrutt | Före | Med nya material och skuggor |
+| --- | ---: | ---: |
+| Borgfors, Gårdsgatan | 20,62 ms | 17,49 ms |
+| Lindeby, tät bebyggelse | 41,13 ms | 33,30 ms |
+
+Lindebys tre nya P95-värden var 33,30, 33,72 och 33,22 ms. Editorn återanvänder texturkoordinater längs kanterna på byggmaterialen och hoppar över materialberäkningen för mark som täcks helt av en byggnad. Kör om rutterna med `cargo test --release --locked build_zoom_native_routes -- --ignored --nocapture --test-threads=1`. Integrerad grafik återstår att mäta.
+
+Gångläget läser samma material som voxelvyn ur en gemensam, förfiltrerad kopia på cirka 2,6 MiB. I Lindebys gångprov vid 480 × 270 pixlar tog en bild 20,01 ms före ändringen och 20,62 ms i slutbygget (median av fem mätningar per version på Core Ultra 9 285K). GPU-atlasen ligger kvar på 1 280 × 2 048 pixlar.
+
 ## Områdesanalys och fiskeläge
 
 På samma Windowsdator lästes en konkav Borgforsregion på 64 × 64 terrängrutor med 128 hörn elva gånger i releasebygget. Räkningen av land, vatten och strandnära land tog 1,40 ms i median och högst 2,10 ms i den körningen. Panelen använder samma resultat tills markeringen eller världen ändras. Upprepa med `cargo test --release --locked full_size_concave_survey_with_128_vertices -- --nocapture`.
