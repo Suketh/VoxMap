@@ -4,13 +4,13 @@ Målet är att en spelledare ska kunna börja med en egen karta, bygga en spelpl
 
 ## Arbetsplan för 0.3.6+samverkan och framåt
 
-**Första leveransen är en referensby där alla sju huvudhus går att markera, flytta och spara.** Vid provet den 1 december 2026 gick det att välja noll av sju förplacerade hus. En blå smedja placerad ur biblioteket gick däremot att välja på samma karta. Med 106 befintliga förlagor ger en fungerande kedja från bibliotek till spelbar plats mer omedelbar nytta än ännu en omgång nya föremål. [Testresultat, provbilder och begränsningar](AUDIT.md#prov-av-036samverkan-den-1-december-2026)
+**Första byggprovet är genomfört.** Alla sju huvudhus går att markera i en nyskapad Referensby. Editorprovet flyttar och vrider smedjan, ångrar, gör om och öppnar kartan igen. I baslinjen från den 1 december 2026 gick det att markera 0 av 7. Nästa arbetsgren gäller återställning av osparade projekt. Mätningen av Lindebys byggzoom kan pågå parallellt. [Baslinje och provbilder](AUDIT.md#prov-av-036samverkan-den-1-december-2026) · [Prova smedjan](USER_GUIDE.md#flytta-smedjan-i-referensbyn)
 
 ### De första arbetsgrenarna för dig och Björn
 
 | Föreslagen arbetsgren | Avgränsning | Godkännande före sammanslagning |
 | --- | --- | --- |
-| **A · Björn kan ta referensbyn** | Använd den vanliga biblioteksplaceringen för de sju befintliga huvudhusen. Bevara deras positioner, material, höjder, gatunät och tillhörande mark. | Välj **7/7** i startvärlden. Flytta den blå smedjan, vrid den, ångra och gör om. Öppna den sparade kartan igen och kontrollera tomten, grannhusen och husens identiteter. Granska hur äldre sparade kopior av referensbyn ska hanteras innan en eventuell migrering införs. |
+| **A · Genomförd i Referensbyn** | Använd den vanliga biblioteksplaceringen för de sju befintliga huvudhusen. Bevara deras positioner, material, höjder, gatunät och tillhörande mark. | Välj **7/7** i startvärlden. Flytta den blå smedjan, vrid den, ångra och gör om. Öppna den sparade kartan igen och kontrollera tomten, grannhusen och husens identiteter. Granska hur äldre sparade kopior av referensbyn ska hanteras innan en eventuell migrering införs. |
 | **B · Du kan ta projektåterställningen** | Spara en separat återställningspunkt för både ett namngivet projekt och en ny osparad värld. Visa världens namn och tid när användaren får välja att återställa eller avstå. | Avsluta en testprocess efter en återställningspunkt. Återfå en flyttad byggnad, ett ortnamn och en linjeväg. Prova skadad senaste punkt och avbruten återställning. Den manuellt sparade originalfilen ska vara byteidentisk under hela provet. |
 | **C · Gemensamt prestandaprov** | Instrumentera tät byggzoom i Lindeby. Dela upp bildtid i geometri, synliga byggnader/vegetation, uppladdning och ritning. Ange cacheträffar och byt en sak åt gången. | Förslag till första budget på samma RTX 4090 och samma rutt är **P95 högst 33,3 ms** vid zoom i tre körningar. Utgångsläget var 40,69–49,95 ms. Kontrollera samtidigt bildkvalitet och träfftest på tak vid roterad kamera. Kör därefter vid 1 920 × 1 080 på en namngiven dator med integrerad grafik innan ni sätter dess kvalitetsprofil. |
 
