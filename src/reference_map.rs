@@ -4,6 +4,7 @@
 use crate::{
     building::{self, Brush, Material, Plan, Settings, Spot},
     import::{self, ImportRules, Source},
+    presets::Preset,
     reference_assets::{self as extra, pad, put},
     view::{Bookmark, Camera},
     world::World,
@@ -49,37 +50,6 @@ pub fn build() -> (World, Camera) {
 
     // Skulptera berg och placera grottor, gruvor med vagnar, bergsslott & lägereldar
     crate::reference_caves::build_mountains_and_caves(&mut world, &mut plan);
-
-    // Rad 1 (ljusa halvan, y = 160): De 4 första referenshusen
-    let houses: [(&str, Spot, fn(&mut Plan, Spot)); 7] = [
-        (
-            "1. Korsvirkeshus (skorsten)",
-            (104, 160),
-            stamp_chimney_timber,
-        ),
-        (
-            "2. Liten borg (tvillingtorn)",
-            (172, 160),
-            stamp_twin_tower_keep,
-        ),
-        (
-            "3. Rött gathus med sidobod",
-            (240, 160),
-            stamp_red_townhouse,
-        ),
-        ("4. Stentorn med takterrass", (308, 160), stamp_stucco_tower),
-        // Rad 4 (ljusa halvan, y = 308): De 3 övriga referenshusen
-        ("5. Blå smedja (L-form)", (104, 308), stamp_blue_forge),
-        ("6. Blommig stuga", (166, 308), stamp_flower_cottage),
-        (
-            "7. Skifferstuga med veranda",
-            (232, 308),
-            stamp_slate_dwelling,
-        ),
-    ];
-    for &(_, at, builder) in &houses {
-        builder(&mut plan, at);
-    }
 
     // Rad 2 (y = 204): Torg & byliv längs norra sidan av huvudgatan
     extra::stamp_signpost(&mut plan, (84, 204));
@@ -141,7 +111,48 @@ pub fn build() -> (World, Camera) {
         },
     );
 
-    for &(name, at, _) in &houses {
+    for (name, at, preset) in [
+        (
+            "1. Korsvirkeshus (skorsten)",
+            (104, 160),
+            Preset::ChimneyTimber,
+        ),
+        (
+            "2. Liten borg (tvillingtorn)",
+            (172, 160),
+            Preset::TwinTowerKeep,
+        ),
+        (
+            "3. Rött gathus med sidobod",
+            (240, 160),
+            Preset::RedTownhouse,
+        ),
+        (
+            "4. Stentorn med takterrass",
+            (308, 160),
+            Preset::StuccoTower,
+        ),
+        ("5. Blå smedja (L-form)", (104, 308), Preset::BlueForge),
+        ("6. Blommig stuga", (166, 308), Preset::FlowerCottage),
+        (
+            "7. Skifferstuga med veranda",
+            (232, 308),
+            Preset::SlateDwelling,
+        ),
+    ] {
+        let settings = Settings {
+            brush: Brush::Library,
+            preset,
+            ..Default::default()
+        };
+        let mut plan = building::design(&world, &settings, at, None)
+            .unwrap_or_else(|err| panic!("Placering av {name} i Referensbyn: {err}"));
+        // Behåll markhöjden under varje kolumn på byns ursprungliga tomter.
+        for column in plan.values_mut().flatten() {
+            column.floor = building::FOLLOW;
+        }
+        world.place_stamp(&settings, at, plan, None);
+
         let focus = pos2(
             (at.0 as f32 + 0.5) / building::SUB as f32,
             (at.1 as f32 + 0.5) / building::SUB as f32,
@@ -731,6 +742,23 @@ pub(crate) fn stamp_slate_dwelling(plan: &mut Plan, at: Spot) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn red_townhouse_keeps_its_original_heights_on_the_sloping_plot() {
+        let (world, _) = build();
+        let mut original = Plan::new();
+        stamp_red_townhouse(&mut original, (240, 160));
+        for (spot, column) in original {
+            let (x, y) = building::center(spot);
+            let ground = world.surface(x, y).0;
+            let placed = world.build.get(0, spot).unwrap();
+            assert_eq!(
+                placed.heights(ground),
+                column.unwrap().heights(ground),
+                "{spot:?}"
+            );
+        }
+    }
 
     #[test]
     fn reference_map_builds_all_seven_buildings() {

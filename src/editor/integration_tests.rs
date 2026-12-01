@@ -151,3 +151,151 @@ fn new_world_dialog_opens_the_agent_assignment_in_a_fresh_borgfors() {
     }
     assert!(editor.undo.is_empty());
 }
+
+#[test]
+fn reference_village_houses_can_be_selected_and_the_forge_moved_undone_and_reopened() {
+    use crate::presets::Preset::*;
+    use egui::{Event, Key, PointerButton};
+
+    let ctx = egui::Context::default();
+    let mut editor = Editor::new(&ctx, Some("--referens".into()));
+    editor.change_tool(Tool::Select);
+    let frame = |editor: &mut Editor, events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1068., 700.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                editor.shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| editor.canvas(ui));
+            },
+        );
+    };
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+
+    frame(&mut editor, vec![]);
+    let rect = editor.canvas;
+    editor.camera.scale = 120.;
+    for preset in [
+        ChimneyTimber,
+        TwinTowerKeep,
+        RedTownhouse,
+        StuccoTower,
+        FlowerCottage,
+        SlateDwelling,
+        BlueForge,
+    ] {
+        let house = editor
+            .world
+            .houses
+            .values()
+            .find(|h| h.preset == Some(preset))
+            .unwrap_or_else(|| panic!("{} saknar objektpost i startbyn", preset.label()));
+        let id = house.id;
+        let (x, y) = building::center(house.center());
+        let roof = editor.camera.display_height(pos2(x, y), &editor.world);
+        editor.camera.pin(rect, rect.center(), pos2(x, y), roof);
+        let at = rect.center();
+        frame(&mut editor, vec![Event::PointerMoved(at), button(at, true)]);
+        frame(&mut editor, vec![button(at, false)]);
+        assert_eq!(editor.selected_house, Some(id), "{}", preset.label());
+    }
+
+    let original_houses = editor.world.houses.clone();
+    let original_cells = editor.world.build.cells().clone();
+    let forge = editor.selection().unwrap().clone();
+    let destination = (80, 420);
+    // Keep both the roof and the free plot visible while dragging.
+    let at = rect.center_top() + vec2(0., 100.);
+    let (x, y) = building::center(forge.center());
+    let roof = editor.camera.display_height(pos2(x, y), &editor.world);
+    editor.camera.pin(rect, at, pos2(x, y), roof);
+    let drop =
+        at + (editor.ground_anchor(rect, destination) - editor.ground_anchor(rect, forge.door));
+    assert!(rect.contains(drop));
+    frame(&mut editor, vec![Event::PointerMoved(at), button(at, true)]);
+    frame(&mut editor, vec![Event::PointerMoved(drop)]);
+    frame(&mut editor, vec![button(drop, false)]);
+    assert_eq!(
+        editor.world.houses[&forge.id].door, destination,
+        "{}",
+        editor.status
+    );
+    frame(
+        &mut editor,
+        vec![Event::Key {
+            key: Key::R,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+    );
+    let moved = &editor.world.houses[&forge.id];
+    assert_eq!(
+        (moved.door, moved.turn),
+        (destination, (forge.turn + 1) % 4)
+    );
+    for (p, col) in &original_cells {
+        if col.owner == forge.id {
+            let under = forge
+                .underneath
+                .iter()
+                .find(|(q, _)| q == p)
+                .map(|(_, c)| *c);
+            assert_eq!(editor.world.build.get(0, *p), under, "gamla tomten {p:?}");
+            let (x, y) = forge.local(*p);
+            let rotated = building::offset(destination, x, y, moved.turn);
+            let target = editor
+                .world
+                .build
+                .get(0, rotated)
+                .expect("flyttad byggcell");
+            assert_eq!(
+                (
+                    target.owner,
+                    target.side,
+                    target.cap,
+                    target.bottom,
+                    target.eave,
+                    target.top
+                ),
+                (forge.id, col.side, col.cap, col.bottom, col.eave, col.top),
+                "smedjans material och form på {rotated:?}"
+            );
+        } else {
+            assert_eq!(
+                editor.world.build.get(0, *p),
+                Some(*col),
+                "grannobjekt på {p:?}"
+            );
+        }
+    }
+
+    let moved_cells = editor.world.build.cells().clone();
+    let moved_houses = editor.world.houses.clone();
+    editor.history(false); // rotation
+    editor.history(false); // move
+    assert_eq!(editor.world.houses, original_houses);
+    assert_eq!(editor.world.build.cells(), &original_cells);
+    editor.history(true);
+    editor.history(true);
+    assert_eq!(editor.world.houses, moved_houses);
+    assert_eq!(editor.world.build.cells(), &moved_cells);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Referensbyn.voxmap");
+    editor.path = Some(path.clone());
+    assert!(editor.save(false), "{}", editor.status);
+    let reopened = Editor::new(&ctx, Some(path));
+    assert_eq!(reopened.world.houses, moved_houses);
+    assert_eq!(reopened.world.build.cells(), &moved_cells);
+    assert_eq!(reopened.world.roads, editor.world.roads);
+}

@@ -1,5 +1,13 @@
 # Bygg och spela i Borgfors
 
+## Flytta smedjan i Referensbyn
+
+1. Öppna **Ny värld… → Referensby**. Välj **Vyer → 5. Blå smedja (L-form)** och klicka på **Markera**.
+2. Klicka på smedjans tak. Dra huset till ledig mark, eller välj **Flytta objekt** och klicka på den nya tomten. **R** vrider det markerade huset 90°.
+3. **Ctrl+Z** ångrar ett steg och **Ctrl+Y** gör om det. Välj **Spara som…** för att spara din by och öppna filen igen med **Ctrl+O**.
+
+De sju huvudhusen får egna objekt-ID:n när en ny Referensby skapas. I äldre sparade exemplar ligger de ursprungliga husen fortfarande som enskilda byggceller. Du kan fortsätta redigera en sådan karta och placera flyttbara hus från biblioteket.
+
 ## Prova strandassistenten
 
 ### Planera ett strandbryn
