@@ -1,6 +1,6 @@
 [package]
 name = "voxmap"
-version = "0.3.6+samkorning"
+version = "0.3.6+samverkan"
 edition = "2021"
 description = "Lokal kart- och voxeleditor för Bellaria"
 
@@ -20,6 +20,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 winit = { version = "=0.30.13", default-features = false }
+
+[target.'cfg(unix)'.dev-dependencies]
+winit = { version = "=0.30.13", default-features = false, features = ["x11"] }
 
 [profile.dev.package.png]
 opt-level = 2

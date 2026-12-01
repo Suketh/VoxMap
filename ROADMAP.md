@@ -25,6 +25,8 @@ Ett fiskeläge med fyra individuellt valbara delar har nu prov för platsanalys,
 
 Fiskebyn utökar nu fiskeläget med två bostäder. Varje vald bostad behåller en sammanhängande gångväg till bryggfästet även när andra delar väljs bort. De godkända stigarna kan redigeras med de vanliga byggverktygen. [Prova fiskebyn](USER_GUIDE.md#bygg-en-fiskeby)
 
+Det första gemensamma specialistuppdraget är ett fiskeläge med strandbryn. Arkitekten och Naturvårdaren prövar samma strand och kan välja en ny hamntomt om planteringen saknar plats. Valda delar går att förhandsvisa och ångra tillsammans. [Prova samarbetet](USER_GUIDE.md#planera-ett-strandbryn)
+
 1. Inför beständiga referenser för orter och områden innan historiska händelser och godkänd lore länkas till dem. Prova namnbyte, radering och återöppning med en länkad händelse.
 2. Använd därefter ett nordiskt kustkungarike som sammanhängande prov för bosättningar, vägar och historia. Separata framtidsscenarier och egna agentarbetsflöden följer när den underliggande världsmodellen stöder dem.
 

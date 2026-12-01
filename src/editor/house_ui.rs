@@ -246,6 +246,24 @@ impl Editor {
                     }
                 }
             });
+            ui.label("Byggnadsstil");
+            ui.horizontal_wrapped(|ui| {
+                for style in building::VillageStyle::CONCRETE {
+                    if ui
+                        .selectable_label(h.style == style, style.label())
+                        .clicked()
+                    {
+                        match self.world.restyle_house(h.id, style) {
+                            Ok(Some(cmd)) => {
+                                self.record(cmd);
+                                self.status = format!("Ändrade stil till {}.", style.label());
+                            }
+                            Ok(None) => {}
+                            Err(e) => self.status = e.into(),
+                        }
+                    }
+                }
+            });
         }
         let hint = if self.moving_house {
             "Klicka på den nya platsen. Esc avbryter."
@@ -257,6 +275,29 @@ impl Editor {
             "Dra huset för att flytta det. Piltangenterna flyttar en byggcell. Guldpunkten visar tröskeln."
         };
         ui.label(RichText::new(hint).color(MUTED));
+        ui.separator();
+        if ui
+            .button("🗑 Ta bort (Delete)")
+            .on_hover_text("Tar bort markerad byggnad eller asset (kan ångras med Ctrl+Z)")
+            .clicked()
+        {
+            self.delete_selected_house();
+        }
+    }
+    pub(super) fn delete_selected_house(&mut self) {
+        let Some(id) = self.selected_house else {
+            return;
+        };
+        match self.world.delete_house(id) {
+            Ok(cmd) => {
+                self.selected_house = None;
+                self.moving_house = false;
+                self.mesh = None;
+                self.record(cmd);
+                self.status = "Byggnaden togs bort (Ctrl+Z ångrar).".into();
+            }
+            Err(e) => self.status = e.into(),
+        }
     }
     pub(super) fn commit_house(&mut self, door: Spot, turn: i32, slate: bool) -> bool {
         let Some(id) = self.selected_house else {
@@ -277,7 +318,7 @@ impl Editor {
             }
         }
     }
-    fn house_hit(&self, r: Rect, screen: Pos2) -> Option<u32> {
+    pub(super) fn house_hit(&self, r: Rect, screen: Pos2) -> Option<u32> {
         let p = self.camera.pick(r, screen, &self.world).0;
         let level = crate::terrain::world_lod(self.camera, &self.world);
         let scale = 16. / (1_u32 << level) as f32;

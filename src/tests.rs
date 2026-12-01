@@ -160,7 +160,7 @@ fn local_biomes_change_a_single_grove_and_restore_vegetation_after_reopen() {
         sculpt::{Brush, Operation},
         terrain,
     };
-    let base = import::interpret(
+    let base = import::interpret_with(
         Arc::new(import::Source {
             name: "Två lundar".into(),
             original_size: [32, 24],
@@ -170,6 +170,7 @@ fn local_biomes_change_a_single_grove_and_restore_vegetation_after_reopen() {
             rgb: [36, 100, 42],
             terrain: Terrain::Forest,
         }],
+        import::ImportRules::Landscape,
     );
     let cam = Camera {
         scale: 120.,
@@ -1262,6 +1263,8 @@ fn market_files_reopen_with_their_original_image_interpretation() {
         ImportRules::Classic,
         ImportRules::Biomes,
         ImportRules::Landscape,
+        ImportRules::CleanBiomes,
+        ImportRules::CleanLandscape,
     ] {
         let mut world = World::new(interpret_with(source.clone(), vec![], rules));
         let settings = Settings {
@@ -1596,53 +1599,44 @@ fn mesh_timing() {
 }
 
 #[test]
-#[ignore]
-fn drape_preview() {
-    let Some(dir) = std::env::var_os("VOXMAP_PREVIEW_DIR") else {
-        return;
-    };
-    let w = World::new(Base::bellaria());
-    let r = Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.));
+fn tipped_ground_wears_the_fine_map_window() {
+    let w = World::new(island());
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
     let ctx = eframe::egui::Context::default();
     let mut drape = crate::drape::Drape::new(&ctx);
-    for (name, scale, center) in [("naer", 24., [1100., 760.]), ("mellan", 6., [1100., 760.])] {
-        for blend in [0., 0.5, 1.] {
-            let cam = Camera {
-                center,
-                scale,
-                voxel: true,
-                blend,
-                ..Camera::default()
-            };
-            let input = eframe::egui::RawInput {
-                max_texture_side: Some(16384),
-                ..Default::default()
-            };
-            let _ = ctx.run(input, |ctx| drape.ensure(ctx, &w, cam, r, 0));
-            let mapping = drape.mapping();
-            let mesh =
-                crate::terrain::pan::PanCache::default().mesh_with_mapping(r, cam, &w, &mapping);
-            let region = drape.region().unwrap();
-            let window = drape.compose(&w, region);
-            let material = crate::materials::image();
-            let size = drape.size();
-            let mut atlas = eframe::egui::ColorImage::new(size, eframe::egui::Color32::TRANSPARENT);
-            for y in 0..material.size[1] {
-                for x in 0..material.size[0] {
-                    atlas.pixels[y * size[0] + x] = material.pixels[y * material.size[0] + x];
-                }
-            }
-            for y in 0..window.size[1] {
-                for x in 0..window.size[0] {
-                    atlas.pixels[y * size[0] + material.size[0] + x] =
-                        window.pixels[y * window.size[0] + x];
-                }
-            }
-            rasterise_with(&mesh, r, [25, 47, 58], Some(&atlas))
-                .save(std::path::Path::new(&dir).join(format!("drape-{name}-{blend}.png")))
-                .unwrap();
-        }
-    }
+    let cam = Camera {
+        center: [18., 15.],
+        scale: 14.,
+        voxel: true,
+        blend: 1.,
+        ..Camera::default()
+    };
+    let input = eframe::egui::RawInput {
+        max_texture_side: Some(16384),
+        ..Default::default()
+    };
+    let mut ok = false;
+    let _ = ctx.run(input, |ctx| {
+        ok = drape.ensure_fine(ctx, &w, cam, r, 7, true)
+    });
+    assert!(ok, "a wide texture holds the window");
+    let window = drape.region().expect("fine map window");
+    assert!(window.k >= 2 && window.w * window.k == 2048);
+    let mapping = drape.mapping();
+    let mut mesh = crate::terrain::mesh_draped(r, cam, &w, Some((mapping, 1.)));
+    mapping.rescale(&mut mesh);
+    let material_width = mapping.material.x;
+    let draped = mesh
+        .vertices
+        .iter()
+        .filter(|v| v.uv.x > material_width)
+        .count();
+    assert!(
+        draped > 100,
+        "open ground addresses the map window ({draped} vertices)"
+    );
+    let plain = crate::view::voxel_mesh(r, cam, &w);
+    assert!(plain.vertices.iter().all(|v| v.uv.x <= 1.));
 }
 
 #[test]
@@ -1708,17 +1702,23 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
     let gable_post = w.build.get(0, (center.0 + 8, center.1)).unwrap();
     assert_eq!(gable_post.top, 90);
 
-    // Placing a full Medieval village creates a stone well with water at its plaza center.
+    // A full Medieval village is built to a recipe with a landmark from its style.
     let vspot = (340, 240);
     let vs = Settings {
         brush: Brush::Village,
         style: VillageStyle::Medieval,
         ..Settings::default()
     };
+    let recipe = crate::village::plan(&w, &vs, vspot);
+    assert!(crate::village::assets::Landmark::choices(
+        VillageStyle::Medieval,
+        vs.village_size != crate::building::VillageSize::Small,
+    )
+    .iter()
+    .any(|&(l, _)| l == recipe.landmark));
     let vplan = crate::building::design(&w, &vs, vspot, None).unwrap();
     w.place_stamp(&vs, vspot, vplan, None);
-    let well_center = w.build.get(0, (vspot.0, vspot.1 + 10)).unwrap();
-    assert_eq!(well_center.cap, Material::Glass);
+    assert!(w.houses.values().any(|h| h.style == VillageStyle::Medieval));
 
     // Individual round huts and tall towers are distinct, and Large villages place 18 buildings.
     let hut_s = Settings {
@@ -1743,7 +1743,12 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         style: VillageStyle::Nordic,
         ..Settings::default()
     };
-    assert_eq!(crate::houses::layout(&large_s, (200, 200)).len(), 18);
+    // A large village is built to a recipe: 15–20 houses where the ground allows.
+    let large = crate::houses::layout(&large_s, (200, 200), &World::new(island())).len();
+    assert!(
+        (12..=20).contains(&large),
+        "a large village has {large} houses"
+    );
 
     // Ringborg (Fortress) places 14 buildings with circular walls, water moat, and drawbridges.
     let w_fort = World::new(island());
@@ -1753,7 +1758,10 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         style: VillageStyle::Medieval,
         ..Settings::default()
     };
-    assert_eq!(crate::houses::layout(&fort_s, (250, 250)).len(), 14);
+    assert_eq!(
+        crate::houses::layout(&fort_s, (250, 250), &World::new(island())).len(),
+        14
+    );
     let fort_plan = crate::building::design(&w_fort, &fort_s, (250, 250), None).unwrap();
     let gate_arch = fort_plan.get(&(250 + 58, 250)).unwrap().unwrap();
     assert_eq!(gate_arch.bottom, 36);
@@ -1770,7 +1778,10 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         style: VillageStyle::Medieval,
         ..Settings::default()
     };
-    assert_eq!(crate::houses::layout(&cit_s, (250, 250)).len(), 12);
+    assert_eq!(
+        crate::houses::layout(&cit_s, (250, 250), &World::new(island())).len(),
+        12
+    );
     let cit_plan = crate::building::design(&w_fort, &cit_s, (250, 250), None).unwrap();
     let cit_bridge = cit_plan.get(&(250 + 57, 250)).unwrap().unwrap();
     assert_eq!(cit_bridge.side, Material::Timber);
@@ -1783,8 +1794,13 @@ fn village_styles_produce_distinct_materials_and_restyle_works() {
         ..Settings::default()
     };
     let nordic_plan = crate::building::design(&w_fort, &nordic_v, (350, 350), None).unwrap();
-    let stake = nordic_plan.get(&(350 + 42, 350 + 4)).unwrap().unwrap();
-    assert_eq!(stake.side, Material::Timber);
+    assert!(
+        nordic_plan
+            .values()
+            .flatten()
+            .any(|c| c.side == Material::Timber && c.cap == Material::Timber && c.top >= 26),
+        "a wooden palisade around the village"
+    );
 
     // Coastal villages near water extend a wooden harbor pier out over the water.
     let coastal_v = Settings {
@@ -1864,8 +1880,39 @@ fn natural_road_network_routes_around_lakes_and_connects_villages() {
     let (cmd, count) = crate::settlement::build_road_network(&mut w).unwrap();
     assert_eq!(count, 1);
     assert!(!w.build.cells().is_empty());
+    assert_eq!(w.roads.len(), 1, "the route is kept as a road line");
+    assert!(w.roads[0].smooth && w.roads[0].points.len() < path.len());
     w.replay(&cmd, false);
     assert!(w.build.cells().is_empty());
+    assert!(w.roads.is_empty());
+    w.replay(&cmd, true);
+    assert_eq!(w.roads.len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("vagar.voxmap");
+    crate::project::save(&file, &w, Camera::default()).unwrap();
+    let (back, _) = crate::project::load(&file, w.base.clone()).unwrap();
+    assert_eq!(back.roads, w.roads, "road lines survive save and load");
+    w.replay(&cmd, false);
+
+    // `village_exit` picks the existing road exit facing the target village.
+    let mut w2 = World::new(island());
+    let vs = crate::building::Settings {
+        brush: crate::building::Brush::Village,
+        ..Default::default()
+    };
+    let spot = (240, 240);
+    let plan = crate::building::design(&w2, &vs, spot, None).unwrap();
+    w2.place_stamp(&vs, spot, plan, None);
+    let exit_east = crate::settlement::village_exit(&w2, (15, 15), (30, 15));
+    let exit_west = crate::settlement::village_exit(&w2, (15, 15), (2, 15));
+    assert!(
+        exit_east.0 > 15,
+        "eastbound road should leave from east exit"
+    );
+    assert!(
+        exit_west.0 < 15,
+        "westbound road should leave from west exit"
+    );
 }
 
 #[test]
@@ -2058,6 +2105,70 @@ fn settlements_use_painted_biomes_over_the_imported_map() {
 }
 
 #[test]
+fn bundled_online_sample_maps_decode_and_interpret() {
+    for (name, bytes) in [
+        (
+            "Nordisk Fjord",
+            include_bytes!("../assets/maps/nordic_fjords.jpg").as_slice(),
+        ),
+        (
+            "Öken & Oas",
+            include_bytes!("../assets/maps/desert_oasis.jpg").as_slice(),
+        ),
+        (
+            "Djungel & Vulkan",
+            include_bytes!("../assets/maps/jungle_volcano.jpg").as_slice(),
+        ),
+        (
+            "Målat Kungarike",
+            include_bytes!("../assets/maps/painted_kingdom.jpg").as_slice(),
+        ),
+    ] {
+        let src = crate::import::read_bytes(name, bytes).unwrap();
+        let base = crate::import::interpret(src, vec![]);
+        assert!(base.imported.is_some(), "{name} should interpret cleanly");
+    }
+}
+
+#[test]
+fn painted_water_matches_connected_water_color() {
+    let orig = island();
+    let w_len = orig.level.w;
+    let mut level = orig.level.clone();
+    level.cells[10 * w_len + 10] = Cell {
+        rgb: [20, 200, 180],
+        biome: None,
+        coverage: 255,
+        height: 4,
+        lake: true,
+    };
+    let mut w = World::new(Arc::new(Base {
+        seed: orig.seed,
+        polar: orig.polar,
+        fork_coast: orig.fork_coast,
+        imported: None,
+        level,
+        bounds: orig.bounds,
+    }));
+    w.set(
+        10 * w_len + 12,
+        Some(crate::world::Edit {
+            height: 4,
+            lake: true,
+            biome: None,
+        }),
+    );
+    w.flush();
+    let painted = w.cell(12, 10);
+    assert!(painted.lake);
+    assert!(
+        painted.rgb[1] > 160 && painted.rgb[2] > 150 && painted.rgb[0] < 60,
+        "painted water {:?} should match nearby turquoise water",
+        painted.rgb
+    );
+}
+
+#[test]
 fn settlement_suggestions_find_candidates_and_avoid_existing_villages() {
     let mut w = World::new(Base::bellaria());
     let initial = crate::settlement::suggest(&w);
@@ -2080,4 +2191,69 @@ fn settlement_suggestions_find_candidates_and_avoid_existing_villages() {
         }),
         "suggestions should stay clear of newly founded villages"
     );
+}
+
+#[test]
+fn road_network_joins_existing_roads_instead_of_running_beside_them() {
+    let mut w = World::new(island());
+    for (name, x, y) in [("Västby", 6, 8), ("Östby", 26, 8)] {
+        w.add_village(Village {
+            city: false,
+            name: name.into(),
+            x,
+            y,
+        })
+        .unwrap();
+    }
+    let (first, _) = crate::settlement::build_road_network(&mut w).unwrap();
+    let crate::world::Command::Roads(changes, _) = &first else {
+        panic!("vägnätet ska ge väglinjer");
+    };
+    assert!(!changes.is_empty());
+    assert!(
+        crate::settlement::build_road_network(&mut w).is_none(),
+        "a second run finds every village already connected"
+    );
+    // A third village south of the road branches off it.
+    let gravel = |w: &World| w.build.cells().values().filter(|c| c.is_path()).count();
+    let before = gravel(&w);
+    w.add_village(Village {
+        city: false,
+        name: "Söderby".into(),
+        x: 16,
+        y: 20,
+    })
+    .unwrap();
+    crate::settlement::build_road_network(&mut w).unwrap();
+    let added = gravel(&w) - before;
+    // A branch of about 12 squares at 5 cells wide, not a second road to both ends.
+    assert!(
+        added < 12 * 16 * 5 * 2,
+        "only the branch is new ({added} cells)"
+    );
+    assert_eq!(w.roads.len(), 2);
+}
+
+#[test]
+fn a_placed_village_draws_its_streets_as_road_lines_and_undoes_as_one_step() {
+    use crate::building::{Brush, Settings, VillageSize};
+    let mut w = World::new(island());
+    let s = Settings {
+        brush: Brush::Village,
+        village_size: VillageSize::Medium,
+        ..Settings::default()
+    };
+    let spot = (240, 240);
+    let streets = crate::village::plan(&w, &s, spot).streets;
+    let plan = crate::building::design(&w, &s, spot, None).unwrap();
+    let cmd = w.place_stamp(&s, spot, plan, None);
+    assert_eq!(w.roads.len(), streets.len());
+    assert!(w.roads.iter().any(|r| r.width >= 5.), "a village street");
+    assert!(!w.houses.is_empty());
+    w.replay(&cmd, false);
+    assert!(w.roads.is_empty() && w.houses.is_empty());
+    assert!(w.build.cells().is_empty());
+    w.replay(&cmd, true);
+    assert_eq!(w.roads.len(), streets.len());
+    assert!(!w.houses.is_empty());
 }

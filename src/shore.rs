@@ -8,7 +8,9 @@ use crate::{
 use serde::Deserialize;
 
 pub mod batch;
+mod cooperation;
 pub mod fishing;
+mod naturalist;
 pub mod ollama;
 #[cfg(test)]
 mod reserve_tests;
@@ -25,22 +27,32 @@ pub enum Intent {
     ShoreStone,
     FishingLanding,
     FishingVillage,
+    ShoreGrove,
+    HarborGrove,
     Unsupported,
 }
 
 impl Intent {
     pub fn search(self, area: &ShoreArea) -> Result<Search, &'static str> {
-        let preset =
-            match self {
-                Self::Boathouse => Preset::Boathouse,
-                Self::ReedBed => Preset::ReedBed,
-                Self::ShoreStone => Preset::ShoreStone,
-                Self::FishingLanding => return Ok(FishingRecipe::Landing.search(area)),
-                Self::FishingVillage => return Ok(FishingRecipe::Village.search(area)),
-                Self::Unsupported => return Err(
-                    "Be om en fiskeby, ett fiskeläge, en sjöbod, en vassrugge eller en strandsten.",
-                ),
-            };
+        let preset = match self {
+            Self::Boathouse => Preset::Boathouse,
+            Self::ReedBed => Preset::ReedBed,
+            Self::ShoreStone => Preset::ShoreStone,
+            Self::FishingLanding => return Ok(FishingRecipe::Landing.search(area)),
+            Self::FishingVillage => return Ok(FishingRecipe::Village.search(area)),
+            Self::ShoreGrove => return Ok(Search::Grove(naturalist::GroveSearch::new(area))),
+            Self::HarborGrove => {
+                return Ok(Search::HarborGrove(cooperation::HarborGroveSearch::new(
+                    area,
+                )));
+            }
+            Self::Unsupported => {
+                return Err(concat!(
+                    "Be om ett strandbryn, ett fiskeläge med strandbryn, en fiskeby, ",
+                    "ett fiskeläge, en sjöbod, en vassrugge eller en strandsten."
+                ))
+            }
+        };
         Ok(Search::Single(SiteSearch::new(area, preset)))
     }
 }
@@ -53,6 +65,8 @@ pub struct ShoreArea {
 }
 
 impl ShoreArea {
+    pub const MAX_SIDE: u32 = 64;
+
     pub fn rectangle(a: Point, b: Point, world: &World) -> Result<Self, &'static str> {
         let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
         let (end_x, end_y) = (a[0].max(b[0]) + 1, a[1].max(b[1]) + 1);
@@ -79,7 +93,7 @@ impl ShoreArea {
                 max[i] = max[i].max(p[i]);
             }
         }
-        if max[0] - min[0] > 64 || max[1] - min[1] > 64 {
+        if max[0] - min[0] > Self::MAX_SIDE || max[1] - min[1] > Self::MAX_SIDE {
             return Err("Markera en strandremsa på högst 64 × 64 terrängrutor.");
         }
         let mut area = Self {
@@ -122,6 +136,7 @@ pub struct Proposal {
     pub plan: Plan,
     /// The entire walk to the waterfront for this residence, including any shared stretch.
     pub access: Plan,
+    habitat: Option<naturalist::Habitat>,
 }
 
 fn settings(preset: Preset, turn: i32) -> Settings {
@@ -141,6 +156,11 @@ pub(crate) fn reserved(world: &World, min: [i32; 2], max: [i32; 2]) -> bool {
 }
 
 impl Proposal {
+    /// Shortest distance from a planting's anchor to water, in four-connected build cells.
+    pub fn water_steps(&self, world: &World) -> Option<i32> {
+        self.habitat?.water_steps(world, self.anchor)
+    }
+
     fn design(
         world: &World,
         area: &ShoreArea,
@@ -160,9 +180,15 @@ impl Proposal {
 
     fn valid_for(&self, world: &World, area: &ShoreArea) -> bool {
         let (x, y) = self.anchor;
+        let suitable = match self.habitat {
+            Some(habitat) => habitat.suits(world, area, self),
+            None => {
+                matches!(self.preset, Preset::TimberHall | Preset::FisherCottage)
+                    || near_water(world, x.div_euclid(SUB), y.div_euclid(SUB))
+            }
+        };
         building::dry(world, self.anchor)
-            && (matches!(self.preset, Preset::TimberHall | Preset::FisherCottage)
-                || near_water(world, x.div_euclid(SUB), y.div_euclid(SUB)))
+            && suitable
             && (self.preset != Preset::Pier
                 || (fishing::pier_reaches_water(world, self.anchor, self.turn)
                     && fishing::pier_approach_clear(world, area, self.anchor, self.turn)))
@@ -234,6 +260,7 @@ impl SiteSearch {
                         turn,
                         plan,
                         access: Plan::new(),
+                        habitat: None,
                     }));
                 }
             }
@@ -245,6 +272,8 @@ impl SiteSearch {
 pub enum Search {
     Single(SiteSearch),
     Fishing(FishingRecipe, fishing::FishingSearch),
+    Grove(naturalist::GroveSearch),
+    HarborGrove(cooperation::HarborGroveSearch),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -281,6 +310,8 @@ impl Search {
                 .step(world, area)
                 .map(|result| result.map(|part| vec![part])),
             Self::Fishing(_, search) => search.step(world, area),
+            Self::Grove(search) => search.step(world, area),
+            Self::HarborGrove(search) => search.step(world, area),
         }
     }
 
@@ -288,6 +319,15 @@ impl Search {
         match self {
             Self::Single(s) => (s.preset.label(), s.checked),
             Self::Fishing(recipe, s) => (recipe.label(), s.checked),
+            Self::Grove(s) => ("Strandbryn", s.checked),
+            Self::HarborGrove(s) => s.progress(),
+        }
+    }
+
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::HarborGrove(_) => "Fiskeläge med strandbryn",
+            _ => self.progress().0,
         }
     }
 }

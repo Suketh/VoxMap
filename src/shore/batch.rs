@@ -27,8 +27,10 @@ pub(super) fn footprint_at(preset: Preset, anchor: Spot, turn: i32) -> [i32; 4] 
 }
 
 pub(super) fn overlaps(a: &Proposal, b: &Proposal) -> bool {
-    let [left, top, right, bottom] = footprint(a);
-    let [x, y, r, b] = footprint(b);
+    rects_overlap(footprint(a), footprint(b))
+}
+
+pub(super) fn rects_overlap([left, top, right, bottom]: [i32; 4], [x, y, r, b]: [i32; 4]) -> bool {
     left < r && x < right && top < b && y < bottom
 }
 
@@ -105,6 +107,7 @@ mod tests {
                             turn: 0,
                             plan,
                             access: Plan::new(),
+                            habitat: None,
                         };
                         if p.valid_for(world, area)
                             && parts.iter().all(|other| !overlaps(other, &p))
@@ -132,6 +135,7 @@ mod tests {
                 turn: 0,
                 plan,
                 access: Plan::new(),
+                habitat: None,
             }
         };
         let a = reeds(20);
@@ -157,6 +161,7 @@ mod tests {
             turn: first.turn,
             plan: first.plan.clone(),
             access: first.access.clone(),
+            habitat: None,
         };
         let before = world.build.generation;
         let mut duplicate_parts = pair(&world, &area);

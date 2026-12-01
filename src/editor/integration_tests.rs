@@ -36,7 +36,42 @@ fn village_suggestion_rechecks_a_new_reserve_before_placing_even_its_marker() {
 }
 
 #[test]
-fn new_world_dialog_opens_the_biome_interpretation_with_a_fresh_camera() {
+fn rerolling_a_city_keeps_its_atlas_entry_and_respects_the_next_edit() {
+    let ctx = egui::Context::default();
+    let mut editor = Editor::new(&ctx, Some("--borgfors".into()));
+    let site = editor.suggestions.first().expect("ledig byplats").clone();
+    let spot = building::snapped(site.x as f32 + 0.5, site.y as f32 + 0.5, 1);
+    let city = Village {
+        name: "Tallbacken".into(),
+        city: true,
+        x: site.x,
+        y: site.y,
+    };
+    assert!(
+        editor.found_settlement(city.clone(), spot, true, Some(&site)),
+        "{}",
+        editor.status
+    );
+    assert!(editor.suggestions_dirty);
+    assert!(editor.last_placed.is_some());
+    editor.reroll_last_or_pick();
+    assert!(editor.status.starts_with("Slumpade"), "{}", editor.status);
+    assert!(editor.world.villages.contains(&city));
+    assert_eq!(editor.undo.len(), 1);
+    let name = editor.world.rename("Västlandet").unwrap().unwrap();
+    editor.record(name);
+    editor.reroll_last_or_pick();
+    assert_eq!(editor.world.name.as_deref(), Some("Västlandet"));
+    assert!(editor.world.villages.contains(&city));
+    editor.history(false); // Världsnamnet
+    assert!(editor.world.villages.contains(&city));
+    editor.history(false); // Byn med hus och vägar
+    assert!(!editor.world.villages.contains(&city));
+    editor.history(true);
+    assert!(editor.world.villages.contains(&city));
+}
+
+fn click_new_world_option(option: &str) -> (Editor, egui::Context) {
     let ctx = egui::Context::default();
     let mut editor = Editor::new(&ctx, Some("--borgfors".into()));
     editor.new_seed = Some(42);
@@ -69,7 +104,7 @@ fn new_world_dialog_opens_the_biome_interpretation_with_a_fresh_camera() {
             })
             .expect(name)
     };
-    let target = label("Bellaria med biomer");
+    let target = label(option);
     assert_ne!(target, label("Bellaria"));
     for pressed in [true, false] {
         frame(
@@ -86,8 +121,33 @@ fn new_world_dialog_opens_the_biome_interpretation_with_a_fresh_camera() {
         );
     }
     assert!(editor.new_seed.is_none());
+    (editor, ctx)
+}
+
+#[test]
+fn new_world_dialog_opens_the_biome_interpretation_with_a_fresh_camera() {
+    let (editor, _) = click_new_world_option("Bellaria med biomer");
     assert!(editor.world.base.imported.is_some());
     assert!(editor.tool == Tool::Pan && editor.fit);
     assert!(editor.walker.is_none() && !editor.first_person && editor.motion.is_none());
     assert!(editor.path.is_none() && editor.revision != editor.saved);
+}
+
+#[test]
+fn new_world_dialog_opens_the_agent_assignment_in_a_fresh_borgfors() {
+    let (mut editor, ctx) = click_new_world_option("Prova agentuppdrag i Borgfors");
+    assert!(editor.tool == Tool::Shore && !editor.first_person && !editor.fit);
+    assert_eq!(
+        editor.shore.area.as_ref().unwrap().region.border,
+        shore_ui::harbor_demo_area(&editor.world).region.border
+    );
+    editor.canvas = Rect::from_min_size(Pos2::ZERO, vec2(900., 650.));
+    let start = std::time::Instant::now();
+    while editor.shore.visible_plan().is_none() {
+        assert!(start.elapsed().as_secs() < 5);
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::SidePanel::left("agenttest").show(ctx, |ui| editor.shore_panel(ui));
+        });
+    }
+    assert!(editor.undo.is_empty());
 }

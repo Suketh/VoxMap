@@ -46,6 +46,7 @@ fn stone(world: &World, area: &ShoreArea, anchor: Spot) -> Proposal {
         turn,
         plan,
         access: Plan::new(),
+        habitat: None,
     };
     assert!(proposal.valid_for(world, area));
     proposal
@@ -132,6 +133,7 @@ fn touching_only_the_pier_approach_prevents_individual_approval() {
         turn,
         plan,
         access: Plan::new(),
+        habitat: None,
     };
     assert!(pier.valid_for(&world, &area));
     // The gangway starts at y=160; the first pier cell starts at y=164.

@@ -188,8 +188,8 @@ impl Base {
     pub fn from_seed(seed: u32, polar: bool) -> Arc<Self> {
         Self::terrain_from_seed(seed, polar, false)
     }
-    pub fn from_fork_seed(seed: u32) -> Arc<Self> {
-        Self::terrain_from_seed(seed, false, true)
+    pub fn from_fork_seed(seed: u32, polar: bool) -> Arc<Self> {
+        Self::terrain_from_seed(seed, polar, true)
     }
     fn terrain_from_seed(seed: u32, polar: bool, fork_coast: bool) -> Arc<Self> {
         let (w, h) = (1024usize, 768usize);
@@ -268,13 +268,12 @@ impl Base {
                             + fine * 3. * gentle)
                             .round() as u8
                     } else {
-                        let elev =
-                            (3. + coast.min(0.75) * 8. + ridge * n * 51. + fine * 3.).round() as u8;
-                        if polar {
-                            (1. + (elev as f32 - 1.) * (coast / 0.095).clamp(0., 1.)).round() as u8
-                        } else {
-                            elev
-                        }
+                        (3. + coast.min(0.75) * 8. + ridge * n * 51. + fine * 3.).round() as u8
+                    };
+                    let elev = if polar {
+                        (1. + (elev as f32 - 1.) * (coast / 0.095).clamp(0., 1.)).round() as u8
+                    } else {
+                        elev
                     };
                     let lush = noise(px, py, 65., 0x7531);
                     let meadow = [
@@ -428,7 +427,17 @@ pub enum Command {
     Build(crate::building::Changes, Option<Village>),
     Paint(Vec<(usize, Option<Edit>, Option<Edit>)>),
     Village(Village),
+    /// Gravel squares and the road lines they were drawn from. Each road edit
+    /// replaces the road at an index: `None` before inserts, `None` after removes.
+    Roads(crate::building::Changes, Vec<RoadEdit>),
+    /// Several commands undone and redone as one step.
+    Batch(Vec<Command>),
 }
+pub type RoadEdit = (
+    usize,
+    Option<crate::roads::Road>,
+    Option<crate::roads::Road>,
+);
 /// Deterministic smooth mask in `0..=1`: ~95% of coastline is `0` (gentle slope), ~5% is `1` (cliff).
 fn smooth_cliff_mask(x: f32, y: f32) -> f32 {
     let a = x / 16.;
@@ -454,11 +463,21 @@ pub struct World {
     pub levels: Vec<Level>,
     pub edits: BTreeMap<usize, Edit>,
     pub villages: Vec<Village>,
+    pub roads: Vec<crate::roads::Road>,
+    pub night_after_x: Option<f32>,
     pub(crate) painted_cells: usize,
     pub(crate) painted_water: usize,
     dirty: Option<Area>,
 }
 impl World {
+    /// Returnerar 0.0 i dagsljus och upp till 1.0 i mörkerzonen om kartan är delad.
+    pub fn darkness_at(&self, x: f32) -> f32 {
+        let Some(split) = self.night_after_x else {
+            return 0.0;
+        };
+        ((x - split) / 6.0 + 0.5).clamp(0.0, 1.0)
+    }
+
     pub fn new(base: Arc<Base>) -> Self {
         let mut levels = vec![base.level.clone()];
         while levels.len() < 3 || levels.last().unwrap().w.max(levels.last().unwrap().h) > 1 {
@@ -484,6 +503,8 @@ impl World {
             levels,
             edits: BTreeMap::new(),
             villages: vec![],
+            roads: Vec::new(),
+            night_after_x: None,
             painted_cells: 0,
             painted_water: 0,
             dirty: None,
@@ -651,11 +672,54 @@ impl World {
                             break;
                         }
                     }
-                    [
-                        40. + shallow * 32. + grain,
-                        111. + shallow * 49. + grain,
-                        137. + shallow * 29. + grain,
-                    ]
+                    let mut connected: Option<[u8; 3]> = None;
+                    'ring: for dist in (1..=48i32).step_by(1) {
+                        if dist > 8 && dist % 2 == 1 {
+                            continue;
+                        }
+                        for (a, b) in [
+                            (dist, 0),
+                            (-dist, 0),
+                            (0, dist),
+                            (0, -dist),
+                            (dist, dist),
+                            (-dist, dist),
+                            (dist, -dist),
+                            (-dist, -dist),
+                        ] {
+                            let nx = px + a;
+                            let ny = py + b;
+                            if (0..self.base.level.w as i32).contains(&nx)
+                                && (0..self.base.level.h as i32).contains(&ny)
+                            {
+                                let n = self.base.level.get(nx, ny);
+                                if !n.land() {
+                                    connected = Some(if n.rgb == [0, 0, 0] {
+                                        crate::import::Terrain::Sea.color()
+                                    } else {
+                                        n.rgb
+                                    });
+                                    break 'ring;
+                                } else if n.lake {
+                                    connected = Some(n.rgb);
+                                    break 'ring;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(c_rgb) = connected {
+                        [
+                            (c_rgb[0] as f32 + shallow * 6. + grain).clamp(0., 255.),
+                            (c_rgb[1] as f32 + shallow * 8. + grain).clamp(0., 255.),
+                            (c_rgb[2] as f32 + shallow * 6. + grain).clamp(0., 255.),
+                        ]
+                    } else {
+                        [
+                            40. + shallow * 32. + grain,
+                            111. + shallow * 49. + grain,
+                            137. + shallow * 29. + grain,
+                        ]
+                    }
                 } else {
                     let h = |x, y| level.get(x, y).height as f32;
                     let dx = (h(px + 1, py) - h(px - 1, py)) * 0.28;
@@ -790,6 +854,77 @@ impl World {
                     self.villages.pop();
                 }
             }
+            Command::Batch(cmds) => {
+                if forward {
+                    cmds.iter().for_each(|c| self.replay(c, true));
+                } else {
+                    cmds.iter().rev().for_each(|c| self.replay(c, false));
+                }
+            }
+            Command::Roads(changes, edits) => {
+                self.build.replay(changes, forward);
+                let mut step = |(i, before, after): &RoadEdit| {
+                    let (old, new) = if forward {
+                        (before, after)
+                    } else {
+                        (after, before)
+                    };
+                    match (old, new) {
+                        (None, Some(r)) => self.roads.insert(*i, r.clone()),
+                        (Some(_), None) => {
+                            self.roads.remove(*i);
+                        }
+                        (Some(_), Some(r)) => self.roads[*i] = r.clone(),
+                        (None, None) => {}
+                    }
+                };
+                if forward {
+                    edits.iter().for_each(&mut step);
+                } else {
+                    edits.iter().rev().for_each(&mut step);
+                }
+            }
         }
+    }
+    /// Lay a road leg from `a` to `b` with its gravel `plan`. A leg that starts
+    /// where a road of the same width ends continues that road.
+    pub fn place_road(
+        &mut self,
+        width: i32,
+        a: crate::building::Spot,
+        b: crate::building::Spot,
+        plan: crate::building::Plan,
+    ) -> Command {
+        use crate::roads::{Road, RoadClass};
+        let (pa, pb) = ([a.0 as f32, a.1 as f32], [b.0 as f32, b.1 as f32]);
+        let edit = match self
+            .roads
+            .iter()
+            .rposition(|r| !r.smooth && r.width == width as f32 && r.points.last() == Some(&pa))
+        {
+            Some(i) if self.roads[i].points.len() < Road::MAX_POINTS => {
+                let before = self.roads[i].clone();
+                let mut after = before.clone();
+                after.points.push(pb);
+                (i, Some(before), Some(after))
+            }
+            _ => (
+                self.roads.len(),
+                None,
+                Some(Road {
+                    class: RoadClass::for_width(width),
+                    width: width as f32,
+                    points: vec![pa, pb],
+                    smooth: false,
+                }),
+            ),
+        };
+        let changes = self.build.apply(plan);
+        match &edit {
+            (i, None, Some(r)) => self.roads.insert(*i, r.clone()),
+            (i, Some(_), Some(r)) => self.roads[*i] = r.clone(),
+            _ => {}
+        }
+        Command::Roads(changes, vec![edit])
     }
 }

@@ -173,3 +173,31 @@ fn a_hand_placed_wicker_block_requires_the_same_format_as_the_fence() {
     std::fs::write(&path, data.to_string()).unwrap();
     assert!(project::load(&path, world.base.clone()).is_err());
 }
+
+#[test]
+fn library_objects_fit_the_footprints_used_to_select_move_and_delete_them() {
+    let mut seen = Vec::new();
+    for (_, group) in Preset::GROUPS {
+        for &preset in group {
+            assert!(
+                !seen.contains(&preset),
+                "duplicate catalog entry {preset:?}"
+            );
+            seen.push(preset);
+            let mut stamp = building::Plan::new();
+            preset.stamp(&mut stamp, (0, 0), 0, 16);
+            assert!(!stamp.is_empty(), "empty stamp {preset:?}");
+            let (half_width, _) = preset.extent();
+            for ((x, y), col) in stamp {
+                assert!(
+                    x.abs() <= half_width && preset.depth_range().contains(&y),
+                    "{preset:?} has an uneditable cell at ({x}, {y})"
+                );
+                assert!(
+                    col.is_some_and(|c| c.valid()),
+                    "invalid column in {preset:?}"
+                );
+            }
+        }
+    }
+}

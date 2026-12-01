@@ -19,7 +19,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[cfg(test)]
 mod compatibility;
 const SOURCE: &str = "Bellaria-sammansatt/4/v1";
-const LATEST_VERSION: u32 = 15;
+const LATEST_VERSION: u32 = 16;
 
 // The fork wrote a heading even at the default angle. Its version-5 seeded
 // files shared the upstream source name but used different coastal elevations.
@@ -77,6 +77,10 @@ struct Project {
     seed: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     image: Option<EmbeddedImage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    roads: Vec<crate::roads::Road>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    night_after_x: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -211,7 +215,22 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
         .cloned()
         .collect();
     let construction = Packed::encode(&world.build);
-    let version = if world.base.fork_coast
+    let version = if !world.roads.is_empty()
+        || world.night_after_x.is_some()
+        || (world.painted_cells > 0
+            && world
+                .edits
+                .values()
+                .any(|e| e.biome == Some(crate::import::Terrain::Mountain)))
+        || (world.base.fork_coast && world.base.polar)
+        || world
+            .base
+            .imported
+            .as_ref()
+            .is_some_and(|m| m.rules.clean())
+    {
+        16
+    } else if world.base.fork_coast
         || camera.turn != crate::view::SKEW
         || world
             .bookmarks
@@ -223,7 +242,8 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
                     h.kind,
                     crate::building::HouseKind::Cottage | crate::building::HouseKind::Longhouse
                 )
-        }) {
+        })
+    {
         15
     } else if has_reserve(&world.regions) {
         13
@@ -265,7 +285,11 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
                 crate::import::ImportRules::Classic => "kartbild/v1",
                 crate::import::ImportRules::Biomes => "kartbild/v2",
                 crate::import::ImportRules::Landscape => "kartbild/v3",
+                crate::import::ImportRules::CleanBiomes => "kartbild/biomer-v4",
+                crate::import::ImportRules::CleanLandscape => "kartbild/landskap-v4",
             }
+        } else if world.base.fork_coast && world.base.polar {
+            "landskap/fork-v2"
         } else if world.base.fork_coast {
             "landskap/fork-v1"
         } else if world.base.polar {
@@ -290,6 +314,8 @@ pub fn save(path: &Path, world: &World, camera: Camera) -> Result<()> {
             .transpose()?,
         construction,
         houses,
+        roads: world.roads.clone(),
+        night_after_x: world.night_after_x,
     };
     let parent = path
         .parent()
@@ -326,7 +352,21 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     {
         return Err("Atlasuppgifterna kräver projektformat 10.".into());
     }
+    // The fork always stored the camera heading. Upstream first wrote it in format 15.
+    // Older fork builds shared image source IDs. Restore the current fork's
+    // interpretation when its writer is identifiable, then save an explicit ID.
+    let from_fork = data.version <= 12 && data.camera.turn.is_some();
     let base = match (data.source.as_str(), data.seed) {
+        (source @ ("kartbild/biomer-v4" | "kartbild/landskap-v4"), None) if data.version >= 16 => {
+            let rules = if source == "kartbild/biomer-v4" {
+                crate::import::ImportRules::CleanBiomes
+            } else {
+                crate::import::ImportRules::CleanLandscape
+            };
+            data.image
+                .ok_or("Bildunderlaget saknas.")?
+                .into_base(data.size, rules)?
+        }
         ("kartbild/v1", None) if data.version >= 4 => {
             data.image
                 .ok_or("Bildunderlaget saknas.")?
@@ -335,28 +375,43 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         ("kartbild/v3", None) if data.version >= 6 => data
             .image
             .ok_or("Projektet saknar sin kartbild.")?
-            .into_base(data.size, crate::import::ImportRules::Landscape)?,
-        ("kartbild/v2", None) if data.version == 5 || data.version >= 7 => data
-            .image
-            .ok_or("Bildunderlaget saknas.")?
-            .into_base(data.size, crate::import::ImportRules::Biomes)?,
+            .into_base(
+                data.size,
+                if from_fork {
+                    crate::import::ImportRules::CleanLandscape
+                } else {
+                    crate::import::ImportRules::Landscape
+                },
+            )?,
+        ("kartbild/v2", None) if data.version == 5 || data.version >= 7 => {
+            data.image.ok_or("Bildunderlaget saknas.")?.into_base(
+                data.size,
+                if from_fork {
+                    crate::import::ImportRules::CleanBiomes
+                } else {
+                    crate::import::ImportRules::Biomes
+                },
+            )?
+        }
         (SOURCE, None) if base.is_bellaria() => base,
         (SOURCE, None) => Base::bellaria(),
-        (source @ ("landskap/v1" | "landskap/v2" | "landskap/fork-v1"), Some(seed))
-            if data.version >= 2
-                && match source {
-                    "landskap/v2" => data.version >= 8,
-                    "landskap/fork-v1" => data.version >= 15,
-                    _ => true,
-                } =>
+        (
+            source @ ("landskap/v1" | "landskap/v2" | "landskap/fork-v1" | "landskap/fork-v2"),
+            Some(seed),
+        ) if data.version >= 2
+            && match source {
+                "landskap/v2" => data.version >= 8,
+                "landskap/fork-v1" => data.version >= 15,
+                "landskap/fork-v2" => data.version >= 16,
+                _ => true,
+            } =>
         {
-            let polar = source == "landskap/v2";
-            let fork_coast = source == "landskap/fork-v1"
-                || (source == "landskap/v1" && data.version == 5 && data.camera.turn.is_some());
+            let polar = matches!(source, "landskap/v2" | "landskap/fork-v2");
+            let fork_coast = matches!(source, "landskap/fork-v1" | "landskap/fork-v2") || from_fork;
             if base.seed == Some(seed) && base.polar == polar && base.fork_coast == fork_coast {
                 base
             } else if fork_coast {
-                Base::from_fork_seed(seed)
+                Base::from_fork_seed(seed, polar)
             } else {
                 Base::from_seed(seed, polar)
             }
@@ -366,6 +421,12 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
     let l = &base.level;
     if data.size != [l.w, l.h] {
         return Err("Okänt kartunderlag eller filformat.".into());
+    }
+    if data
+        .night_after_x
+        .is_some_and(|x| data.version < 16 || !(0.0..=l.w as f32).contains(&x))
+    {
+        return Err("Ogiltig mörkerzon i kartfilen.".into());
     }
     let cam = Camera::from(data.camera);
     if !cam.valid() {
@@ -438,6 +499,17 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
         return Err("Okänd huscell i kartfilen.".into());
     }
     world.build.apply(plan);
+    if data.roads.len() > 100_000
+        || (!data.roads.is_empty() && data.version < 12)
+        || data
+            .roads
+            .iter()
+            .any(|r| !r.valid(world.base.level.w, world.base.level.h))
+    {
+        return Err("Ogiltiga vägar i kartfilen.".into());
+    }
+    world.roads = data.roads;
+    world.night_after_x = data.night_after_x;
     if data.version < 3 {
         world.recognize_houses();
     }

@@ -24,13 +24,21 @@ pub(super) fn pier_reaches_water(world: &World, anchor: Spot, turn: i32) -> bool
         && !building::dry(world, offset(anchor, 0, depth - 3, turn))
 }
 
-pub(super) fn pier_approach_clear(world: &World, area: &ShoreArea, pier: Spot, turn: i32) -> bool {
-    // Keep the short walk from the open front of the boathouse to the pier clear.
+pub(super) fn pier_approach(pier: Spot, turn: i32) -> [i32; 4] {
     let a = offset(pier, -1, -6, turn);
     let b = offset(pier, 1, -3, turn);
-    let min = [a.0.min(b.0), a.1.min(b.1)];
-    let max = [a.0.max(b.0) + 1, a.1.max(b.1) + 1];
-    if !area.region.encloses_build_box(min, max) || super::reserved(world, min, max) {
+    [
+        a.0.min(b.0),
+        a.1.min(b.1),
+        a.0.max(b.0) + 1,
+        a.1.max(b.1) + 1,
+    ]
+}
+
+pub(super) fn pier_approach_clear(world: &World, area: &ShoreArea, pier: Spot, turn: i32) -> bool {
+    // Keep the short walk from the open front of the boathouse to the pier clear.
+    let [x, y, r, b] = pier_approach(pier, turn);
+    if !area.region.encloses_build_box([x, y], [r, b]) || super::reserved(world, [x, y], [r, b]) {
         return false;
     }
     for y in -6..-2 {
@@ -77,6 +85,7 @@ fn layout(
             turn: rotation,
             plan,
             access: Plan::new(),
+            habitat: None,
         };
         if result.iter().any(|other| batch::overlaps(&part, other)) {
             return None;
@@ -162,6 +171,25 @@ impl FishingSearch {
         world: &World,
         area: &ShoreArea,
     ) -> Result<Option<Vec<Proposal>>, &'static str> {
+        self.search(world, area, false)
+    }
+
+    // A cooperating planner can reject a perfectly valid harbor because
+    // its own elements do not fit. Resume at the next intact bank or mirror.
+    pub(super) fn next_harbor(
+        &mut self,
+        world: &World,
+        area: &ShoreArea,
+    ) -> Result<Option<Vec<Proposal>>, &'static str> {
+        self.search(world, area, true)
+    }
+
+    fn search(
+        &mut self,
+        world: &World,
+        area: &ShoreArea,
+        yield_each: bool,
+    ) -> Result<Option<Vec<Proposal>>, &'static str> {
         // A centre may fall just inland or offshore on a sloping bank. Shift the
         // foot within its tile, rotate toward the water and mirror the work yard.
         const SHIFTS: [i32; 3] = [0, -SUB / 3, SUB / 3];
@@ -204,7 +232,7 @@ impl FishingSearch {
                     continue;
                 }
                 if let Some(score) = self.tree_cover(world, &parts) {
-                    if score == 0 {
+                    if score == 0 || yield_each {
                         return Ok(Some(parts));
                     }
                     // Keep the best intact wooded bank as a fallback while looking for a clearing.

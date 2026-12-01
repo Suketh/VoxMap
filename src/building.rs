@@ -333,6 +333,23 @@ impl Column {
     }
 }
 
+/// The tallest child represents the parent. Ties follow the same quadrant order for
+/// committed construction and provisional geometry at a coarser zoom.
+pub(crate) fn representative(
+    (x, y): Spot,
+    column: impl FnMut(Spot) -> Option<Column>,
+) -> Option<Column> {
+    [
+        (2 * x, 2 * y),
+        (2 * x + 1, 2 * y),
+        (2 * x, 2 * y + 1),
+        (2 * x + 1, 2 * y + 1),
+    ]
+    .into_iter()
+    .filter_map(column)
+    .max_by_key(|c| c.top)
+}
+
 // Each level stores only occupied squares. A local change propagates once per parent.
 #[derive(Default)]
 pub struct Construction {
@@ -374,16 +391,7 @@ impl Construction {
         for n in 1..self.levels.len() {
             let mut next = HashSet::new();
             for (x, y) in parents {
-                let four = [
-                    (2 * x, 2 * y),
-                    (2 * x + 1, 2 * y),
-                    (2 * x, 2 * y + 1),
-                    (2 * x + 1, 2 * y + 1),
-                ];
-                let rep = four
-                    .iter()
-                    .filter_map(|p| self.get(n - 1, *p))
-                    .max_by_key(|c| c.top);
+                let rep = representative((x, y), |p| self.get(n - 1, p));
                 if self.get(n, (x, y)) != rep {
                     if let Some(c) = rep {
                         self.levels[n].insert((x, y), c);
@@ -404,21 +412,25 @@ pub enum Brush {
     Library,
     Road,
     Wall,
+    Bridge,
     House,
     Village,
     MarketStall,
     Tree,
+    Torch,
     Forest,
     Block,
     Erase,
 }
 impl Brush {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Road,
         Self::Wall,
+        Self::Bridge,
         Self::House,
         Self::Village,
         Self::Tree,
+        Self::Torch,
         Self::Forest,
         Self::Block,
         Self::Erase,
@@ -429,21 +441,23 @@ impl Brush {
         match self {
             Self::Road => "Väg",
             Self::Wall => "Mur",
+            Self::Bridge => "Bro",
             Self::House => "Hus",
             Self::Village => "By",
             Self::MarketStall => "Marknadsstånd",
             Self::Library => "Objektbibliotek",
             Self::Tree => "Träd",
+            Self::Torch => "Fackla",
             Self::Forest => "Skog",
             Self::Block => "Byggblock",
             Self::Erase => "Sudd",
         }
     }
     pub fn line(self) -> bool {
-        matches!(self, Self::Road | Self::Wall)
+        matches!(self, Self::Road | Self::Wall | Self::Bridge)
     }
     pub fn paint(self) -> bool {
-        matches!(self, Self::Forest | Self::Block | Self::Erase)
+        matches!(self, Self::Forest | Self::Block | Self::Erase | Self::Torch)
     }
 }
 #[derive(Clone)]
@@ -465,6 +479,7 @@ pub struct Settings {
     pub house_kind: HouseKind,
     pub village_size: VillageSize,
     pub enclosure: bool,
+    pub plain_village: bool,
     pub material: Material,
 }
 impl Default for Settings {
@@ -487,6 +502,7 @@ impl Default for Settings {
             house_kind: HouseKind::Cottage,
             village_size: VillageSize::Small,
             enclosure: true,
+            plain_village: false,
             material: Material::Stone,
         }
     }
@@ -522,9 +538,56 @@ pub(crate) fn dry(w: &World, p: Spot) -> bool {
     let c = w.cell(p.0.div_euclid(SUB), p.1.div_euclid(SUB));
     c.land() && !c.lake
 }
-fn datum(w: &World, p: Spot) -> u16 {
+pub(crate) fn datum(w: &World, p: Spot) -> u16 {
     let (x, y) = center(p);
     (w.surface(x, y).0 * 16.).round() as u16
+}
+
+pub(crate) fn plain_house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool) {
+    let cap = if slate {
+        Material::Slate
+    } else {
+        Material::Tile
+    };
+    let end = if long { 10 } else { 7 };
+    let floor = [(-end, -5), (end, -5), (end, 5), (-end, 5), (0, 0)]
+        .map(|(x, y)| datum(w, offset(p, x, y, turn)))
+        .into_iter()
+        .max()
+        .unwrap();
+    for y in -6i32..=6 {
+        for x in -end - 1..=end + 1 {
+            let overhang = x.abs() == end + 1 || y.abs() == 6;
+            let frame = x.abs() == end || y.abs() == 5;
+            let side = if frame && (x.abs() == end && y.abs() >= 4 || x % 7 == -1) {
+                Material::Timber
+            } else if y == 5 && (0..=1).contains(&x) {
+                Material::Door
+            } else if (y.abs() == 5 && matches!(x, -5 | -4 | 4 | 5))
+                || (x.abs() == end && y.abs() <= 1)
+            {
+                Material::Glass
+            } else {
+                Material::Plaster
+            };
+            let mut c = Column {
+                owner: 0,
+                floor,
+                bottom: if overhang { 41 } else { 0 },
+                eave: 44,
+                top: (48 + (6 - y.abs()) * 5) as u8,
+                side,
+                cap,
+            };
+            if c.bottom == 0 && !overhang && !frame && (4..=5).contains(&x) && (-2..=0).contains(&y)
+            {
+                c.eave = c.top;
+                c.top = 91;
+                c.cap = Material::Stone;
+            }
+            plan.insert(offset(p, x, y, turn), Some(c));
+        }
+    }
 }
 
 pub(crate) fn house(plan: &mut Plan, w: &World, p: Spot, turn: i32, slate: bool, long: bool) {
@@ -562,16 +625,15 @@ pub(crate) fn house_with_kind(
     } else {
         style
     };
-    let (wall, frame_mat, chimney_mat) = match style {
-        VillageStyle::Nordic => (Material::Timber, Material::Stone, Material::Stone),
-        VillageStyle::Coastal => (Material::Plaster, Material::Slate, Material::Stone),
-        VillageStyle::Desert => (Material::Sandstone, Material::Sand, Material::Sandstone),
-        VillageStyle::Jungle => (Material::Timber, Material::Timber, Material::Stone),
-        VillageStyle::Classic | VillageStyle::Medieval | VillageStyle::Auto => {
-            (Material::Plaster, Material::Timber, Material::Stone)
-        }
-    };
-    let cap = style.roofs()[usize::from(slate)].0;
+    let palette = crate::style::BiomeStyle::of(style).palette;
+    let (wall, frame_mat, default_cap, alt_cap, chimney_mat) = (
+        palette.wall,
+        palette.frame,
+        palette.roof,
+        palette.alt_roof,
+        palette.chimney,
+    );
+    let cap = if slate { alt_cap } else { default_cap };
     let long = kind == HouseKind::Longhouse;
     let end = if long { 10 } else { 7 };
     let floor = [(-end, -5), (end, -5), (end, 5), (-end, 5), (0, 0)]
@@ -1023,7 +1085,7 @@ fn market_stall(plan: &mut Plan, p: Spot, turn: i32, floor: u16, dye: Dye) {
     }
 }
 
-fn tree(plan: &mut Plan, p: Spot, pine: bool, w: &World) {
+pub(crate) fn tree(plan: &mut Plan, p: Spot, pine: bool, w: &World) {
     let h = noise(p.0, p.1);
     let radius = if pine { 5 } else { 7 } + (h % 3) as i32;
     let mat = if pine {
@@ -1134,12 +1196,7 @@ pub fn along(a: Spot, b: Spot, mut f: impl FnMut(Spot)) {
     }
 }
 pub(crate) fn road_column(p: Spot) -> Column {
-    let material = if noise(p.0, p.1) % 9 < 2 {
-        Material::Earth
-    } else {
-        Material::Gravel
-    };
-    Column::solid(material, 2)
+    path_column(noise(p.0, p.1))
 }
 
 pub(crate) fn line_cells(a: Spot, b: Spot, width: i32, mut visit: impl FnMut(Spot)) {
@@ -1160,6 +1217,84 @@ pub(crate) fn line(plan: &mut Plan, a: Spot, b: Spot, width: i32, wall: bool, he
         plan.insert(q, Some(c));
     });
 }
+/// One square of a gravel road, speckled with bare earth.
+pub(crate) fn path_column(h: u32) -> Column {
+    Column::solid(
+        if h % 9 < 2 {
+            Material::Earth
+        } else {
+            Material::Gravel
+        },
+        2,
+    )
+}
+pub(crate) fn bridge_line(w: &World, plan: &mut Plan, a: Spot, b: Spot, width: i32) {
+    let (dx, dy) = ((b.0 - a.0) as f32, (b.1 - a.1) as f32);
+    let len = dx.hypot(dy);
+    if len < 1.0 {
+        return;
+    }
+    let (nx, ny) = (-dy / len, dx / len);
+    let za = w
+        .surface(a.0 as f32 / SUB as f32, a.1 as f32 / SUB as f32)
+        .0;
+    let zb = w
+        .surface(b.0 as f32 / SUB as f32, b.1 as f32 / SUB as f32)
+        .0;
+    let base_z = za.min(zb);
+    let floor = (base_z * 16.)
+        .round()
+        .clamp(0., (crate::world::MAX_HEIGHT as f32) * 16.) as u16;
+    let arch_peak = (len * 0.10).clamp(6.0, 34.0);
+    let half = (width.max(3) - 1) / 2;
+    let steps = len.ceil() as i32;
+    for i in 0..=steps {
+        let t = i as f32 / steps.max(1) as f32;
+        let cx = a.0 as f32 + dx * t;
+        let cy = a.1 as f32 + dy * t;
+        let slope = ((za + (zb - za) * t) - base_z) * 16.;
+        let arch = 4.0 * t * (1.0 - t) * arch_peak;
+        let deck_top = (4.0 + slope + arch).round().clamp(4., 230.) as u8;
+        let pier = i == 0 || i == steps || i % 10 == 0;
+        let post = i % 4 == 0;
+        for d in -half..=half {
+            let px = (cx + nx * d as f32).round() as i32;
+            let py = (cy + ny * d as f32).round() as i32;
+            let edge = d.abs() == half;
+            let top = if edge {
+                deck_top.saturating_add(if post { 6 } else { 4 })
+            } else {
+                deck_top
+            };
+            let bottom = if pier && edge {
+                0
+            } else {
+                deck_top.saturating_sub(3)
+            };
+            let col = Column {
+                owner: 0,
+                floor,
+                bottom,
+                eave: top.saturating_sub(1),
+                top,
+                side: if pier && edge {
+                    Material::Stone
+                } else {
+                    Material::Timber
+                },
+                cap: if edge {
+                    Material::Timber
+                } else {
+                    Material::DockPlank
+                },
+            };
+            if col.valid() {
+                plan.insert((px, py), Some(col));
+            }
+        }
+    }
+}
+
 pub fn design(
     w: &World,
     s: &Settings,
@@ -1175,9 +1310,24 @@ pub fn design(
             }
             line(&mut plan, a, p, s.width, s.brush == Brush::Wall, s.height);
         }
+        Brush::Bridge => {
+            let a = anchor.unwrap_or(p);
+            if a.0.abs_diff(p.0).max(a.1.abs_diff(p.1)) > 2048 {
+                return Err("Dela upp bron i kortare etapper.");
+            }
+            bridge_line(w, &mut plan, a, p, s.width);
+            let (width, height) = (w.base.level.w as i32 * SUB, w.base.level.h as i32 * SUB);
+            if plan
+                .keys()
+                .any(|&(x, y)| !(0..width).contains(&x) || !(0..height).contains(&y))
+            {
+                return Err("Hela bron måste rymmas på kartan.");
+            }
+        }
         Brush::House | Brush::Village | Brush::MarketStall | Brush::Library => {
             let style = s.style.resolve(w, p.0.div_euclid(SUB), p.1.div_euclid(SUB));
-            if s.brush == Brush::Village {
+            let recipe = crate::village::applies(s).then(|| crate::village::plan(w, s, p));
+            if s.brush == Brush::Village && recipe.is_none() {
                 plan = stamp_roads(s, p);
                 if !s.classic_village() {
                     village_props(&mut plan, p, s.turn, style);
@@ -1187,13 +1337,21 @@ pub fn design(
                     }
                 }
             }
-            for h in crate::houses::layout(s, p) {
+            let houses = if let Some(village) = recipe {
+                plan = village.ground;
+                village.houses
+            } else {
+                crate::houses::layout(s, p, w)
+            };
+            for h in houses {
                 let center = h.center();
                 if let Some(preset) = h.preset {
                     h.check_ground(w)?;
                     preset.stamp(&mut plan, center, h.turn, h.ground_floor(w));
                 } else if let Some(dye) = h.canopy {
                     market_stall(&mut plan, center, h.turn, h.ground_floor(w), dye);
+                } else if s.plain_village {
+                    plain_house(&mut plan, w, center, h.turn, h.slate, h.long);
                 } else {
                     house_with_kind(&mut plan, w, center, h.turn, h.slate, h.kind, style);
                 }
@@ -1206,6 +1364,20 @@ pub fn design(
             }
         }
         Brush::Tree => tree(&mut plan, p, s.pine, w),
+        Brush::Torch => {
+            plan.insert(
+                p,
+                Some(Column {
+                    owner: 0,
+                    floor: FOLLOW,
+                    bottom: 0,
+                    eave: 18,
+                    top: 20,
+                    side: Material::Timber,
+                    cap: Material::Flame,
+                }),
+            );
+        }
         Brush::Forest => {
             let r = s.radius;
             let spacing = s.spacing;
@@ -1276,23 +1448,26 @@ pub fn design(
             }
         }
     }
-    if matches!(s.brush, Brush::Tree | Brush::Wall)
-        && plan
-            .keys()
-            .any(|&q| w.build.get(0, q).is_some_and(|c| c.owner != 0))
+    if matches!(
+        s.brush,
+        Brush::Tree | Brush::Wall | Brush::Torch | Brush::Bridge
+    ) && plan
+        .keys()
+        .any(|&q| w.build.get(0, q).is_some_and(|c| c.owner != 0))
     {
         return Err("Placeringen går in i ett hus.");
     }
-    if !matches!(s.brush, Brush::Erase | Brush::Forest | Brush::Library)
-        && plan.keys().any(|&q| {
-            !dry(w, q)
-                && !(s.brush == Brush::Block
-                    && w.build
-                        .get(0, q)
-                        .and_then(|c| w.houses.get(&c.owner))
-                        .is_some_and(|h| h.preset.is_some_and(|p| p.spans_water())))
-        })
-    {
+    if !matches!(
+        s.brush,
+        Brush::Erase | Brush::Forest | Brush::Library | Brush::Bridge
+    ) && plan.keys().any(|&q| {
+        !dry(w, q)
+            && !(s.brush == Brush::Block
+                && w.build
+                    .get(0, q)
+                    .and_then(|c| w.houses.get(&c.owner))
+                    .is_some_and(|h| h.preset.is_some_and(|p| p.spans_water())))
+    }) {
         return Err("Hela placeringen behöver ligga på torr mark.");
     }
     if s.brush == Brush::Village {
@@ -1390,41 +1565,32 @@ pub(crate) fn village_slots(size: VillageSize) -> &'static [(i32, i32, HouseKind
 }
 impl Settings {
     pub(crate) fn classic_village(&self) -> bool {
-        self.style == VillageStyle::Classic && self.village_size == VillageSize::Small
+        self.plain_village
+            || (self.style == VillageStyle::Classic && self.village_size == VillageSize::Small)
     }
 }
 
 pub(crate) fn stamp_roads(s: &Settings, p: Spot) -> Plan {
-    if s.classic_village() {
-        village_roads(p, s.turn)
-    } else {
-        village_roads_sized(p, s.turn, s.village_size)
-    }
-}
-pub(crate) fn village_roads(p: Spot, turn: i32) -> Plan {
     let mut plan = Plan::new();
-    line(
-        &mut plan,
-        offset(p, -34, 0, turn),
-        offset(p, 34, 0, turn),
-        6,
-        false,
-        0,
-    );
-    for (x, y) in VILLAGE_HOUSES {
-        line(
-            &mut plan,
-            offset(p, x, y - 6 * y.signum(), turn),
-            offset(p, x, 0, turn),
-            3,
-            false,
-            0,
-        );
+    for (a, b, width) in stamp_streets(s, p) {
+        line(&mut plan, a, b, width, false, 0);
     }
     plan
 }
-pub(crate) fn village_roads_sized(p: Spot, turn: i32, size: VillageSize) -> Plan {
-    let mut plan = Plan::new();
+pub(crate) fn stamp_streets(s: &Settings, p: Spot) -> Vec<(Spot, Spot, i32)> {
+    if !s.classic_village() {
+        return village_streets(p, s.turn, s.village_size);
+    }
+    let at = |x, y| offset(p, x, y, s.turn);
+    let mut legs = vec![(at(-34, 0), at(34, 0), 6)];
+    for (x, y) in VILLAGE_HOUSES {
+        legs.push((at(x, y - 6 * y.signum()), at(x, 0), 3));
+    }
+    legs
+}
+/// Straight street segments through a village and out to its doorways.
+fn village_streets(p: Spot, turn: i32, size: VillageSize) -> Vec<(Spot, Spot, i32)> {
+    let at = |x, y| offset(p, x, y, turn);
     let half_road = match size {
         VillageSize::Small => 42,
         VillageSize::Medium => 56,
@@ -1432,53 +1598,16 @@ pub(crate) fn village_roads_sized(p: Spot, turn: i32, size: VillageSize) -> Plan
         VillageSize::Fortress => 58,
         VillageSize::Citadel => 54,
     };
-    line(
-        &mut plan,
-        offset(p, -half_road, 0, turn),
-        offset(p, half_road, 0, turn),
-        6,
-        false,
-        0,
-    );
+    let mut legs = vec![(at(-half_road, 0), at(half_road, 0), 6)];
     match size {
         VillageSize::Small => {}
-        VillageSize::Medium => {
-            line(
-                &mut plan,
-                offset(p, 0, -44, turn),
-                offset(p, 0, 44, turn),
-                5,
-                false,
-                0,
-            );
-        }
+        VillageSize::Medium => legs.push((at(0, -44), at(0, 44), 5)),
         VillageSize::Large => {
             for x in [-27, 27] {
-                line(
-                    &mut plan,
-                    offset(p, x, -42, turn),
-                    offset(p, x, 42, turn),
-                    5,
-                    false,
-                    0,
-                );
+                legs.push((at(x, -42), at(x, 42), 5));
             }
-            line(
-                &mut plan,
-                offset(p, -48, -22, turn),
-                offset(p, 48, -22, turn),
-                4,
-                false,
-                0,
-            );
-            line(
-                &mut plan,
-                offset(p, -22, 22, turn),
-                offset(p, 22, 22, turn),
-                4,
-                false,
-                0,
-            );
+            legs.push((at(-48, -22), at(48, -22), 4));
+            legs.push((at(-22, 22), at(22, 22), 4));
         }
         VillageSize::Fortress | VillageSize::Citadel => {
             let v_half = if size == VillageSize::Fortress {
@@ -1486,40 +1615,25 @@ pub(crate) fn village_roads_sized(p: Spot, turn: i32, size: VillageSize) -> Plan
             } else {
                 42
             };
-            line(
-                &mut plan,
-                offset(p, 0, -v_half, turn),
-                offset(p, 0, v_half, turn),
-                5,
-                false,
-                0,
-            );
+            legs.push((at(0, -v_half), at(0, v_half), 5));
             for y in [-23, 23] {
-                line(
-                    &mut plan,
-                    offset(p, -44, y, turn),
-                    offset(p, 44, y, turn),
-                    4,
-                    false,
-                    0,
-                );
+                legs.push((at(-44, y), at(44, y), 4));
             }
         }
     }
     for &(x, y, _) in village_slots(size) {
         let target_y = if y.abs() > 20 { 22 * y.signum() } else { 0 };
-        line(
-            &mut plan,
-            offset(p, x, y - 6 * y.signum(), turn),
-            offset(p, x, target_y, turn),
-            3,
-            false,
-            0,
-        );
+        legs.push((at(x, y - 6 * y.signum()), at(x, target_y), 3));
     }
-    plan
+    legs
 }
-fn prop_col(bottom: u8, eave: u8, top: u8, side: Material, cap: Material) -> Option<Column> {
+pub(crate) fn prop_col(
+    bottom: u8,
+    eave: u8,
+    top: u8,
+    side: Material,
+    cap: Material,
+) -> Option<Column> {
     Some(Column {
         owner: 0,
         floor: FOLLOW,
@@ -1530,7 +1644,7 @@ fn prop_col(bottom: u8, eave: u8, top: u8, side: Material, cap: Material) -> Opt
         cap,
     })
 }
-fn place_stall(plan: &mut Plan, p: Spot, turn: i32, cx: i32, cy: i32, awning: Material) {
+pub(crate) fn place_stall(plan: &mut Plan, p: Spot, turn: i32, cx: i32, cy: i32, awning: Material) {
     for dy in -1i32..=1 {
         for dx in -2i32..=2 {
             let post = dx.abs() == 2 && dy.abs() == 1;
@@ -1545,7 +1659,7 @@ fn place_stall(plan: &mut Plan, p: Spot, turn: i32, cx: i32, cy: i32, awning: Ma
         }
     }
 }
-fn place_lantern(plan: &mut Plan, p: Spot, turn: i32, cx: i32, cy: i32, post: Material) {
+pub(crate) fn place_lantern(plan: &mut Plan, p: Spot, turn: i32, cx: i32, cy: i32, post: Material) {
     plan.insert(
         offset(p, cx, cy, turn),
         prop_col(0, 28, 35, post, Material::Flame),
@@ -1692,11 +1806,7 @@ fn town_greenery(
             &[(-34, -30), (34, -30), (-34, 30), (34, 30)]
         }
     };
-    let cap = match style {
-        VillageStyle::Desert | VillageStyle::Jungle => Material::Palm,
-        VillageStyle::Nordic => Material::Pine,
-        _ => Material::Leaf,
-    };
+    let cap = crate::style::BiomeStyle::of(style).tree;
     for &(cx, cy) in spots {
         let q = offset(p, cx, cy, turn);
         if !dry(w, q) {

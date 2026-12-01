@@ -4,11 +4,25 @@ VoxMap är en lokal karteditor för rollspelsvärldar, skriven i Rust. Läs in e
 
 **[Hämta VoxMap 0.3.6 för Windows x64](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/VoxMap.exe)** · [Hämta Borgfors med fiskebyn](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/Borgfors-fiskeby.voxmap) · [Hämta Borgfors i grundutförande](https://github.com/Suketh/VoxMap/releases/download/v0.3.6/Borgfors.voxmap) · [Öppna Bellaria som färdig voxelvärld](https://github.com/Suketh/VoxMap/releases/download/v0.3.3/Bellaria.voxmap) · [Roadmap](ROADMAP.md)
 
+## Planera en strand i Borgfors
+
+I den här grenen kan Arkitekten och Naturvårdaren planera ett fiskeläge tillsammans. Starta `cargo run --release --locked -- --naturhamn` för att se var sjöboden, bryggan och lastlådorna får plats och hur växtligheten kan följa samma strand. För enbart planteringen använder du `--strandbryn`. Båda uppdragen fungerar lokalt. I panelen **Agenter** kan du titta närmare på en del via fältkartan, jämföra **Före** med **Med förslag** och kryssa för det du vill bygga. [Prova strandbrynet och fiskeläget](USER_GUIDE.md#planera-ett-strandbryn)
+
+Välj **Ny värld… → Prova agentuppdrag i Borgfors** för att öppna samma strand från programmet. [Öppna den färdigbyggda naturhamnen](assets/Borgfors-naturhamn.voxmap)
+
+![De sex delarna vid Borgfors strand före godkännandet, med Arkitektens och Naturvårdarens förslag i sidopanelen.](assets/Borgfors-naturhamn.png)
+
 ## Prova Björns tillägg i integrationsgrenen
 
 Bygg den här grenen med `cargo run --release --locked -- --borgfors`. Välj **Gubbe** med **7** och klicka på marken för att promenera i förstaperson. **Esc** öppnar kartan igen och **F** tar dig tillbaka till figuren. I voxelvyn vrider **Q** och **E** kameran. I sidopanelen finns bystilar, platsförslag och vägar mellan orterna. [Björns utvecklingsgren](https://github.com/bjornkindstrom/VoxMap/tree/vidare-v0.3)
 
-Integrationsbygget läser både 0.3.6-projekt och projekt från `vidare-v0.3`. En ändrad kamerariktning, Björns hustyper och bystilar eller den äldre forkens kustgenerator gör att en sparad värld får **projektformat 15**. Använd **Spara som** för att behålla en kopia som går att öppna i det ursprungliga programmet.
+Starta utan argument för att öppna **Referensby**. I **Ny värld…** finns även Borgfors och Bellaria. Välj ett objekt i byggbiblioteket, prova en fackla eller rita en bro över vattnet.
+
+Editorn öppnar sparade världar från båda grenarna. Linjevägar, referensbyns mörkerzon och nya karttolkningar sparas i **projektformat 16**. Äldre världar behåller sitt tidigare format så länge deras innehåll tillåter det. Med **Spara som** kan du prova på en kopia.
+
+### När ni bygger vidare tillsammans
+
+Utgå från senaste `Suketh/VoxMap:main` för varje ny arbetsgren. Öppna en pull request mot `main` från arbetsgrenen i ditt repo eller din fork. Windows-jobbet bygger editorn, kör testerna och bifogar programmet med två provvärldar så att båda kan granska samma bygge.
 
 ## Från kontinent till byggzoom
 

@@ -1,3 +1,5 @@
+#[cfg(all(test, windows))]
+mod agent_visual_tests;
 #[cfg(test)]
 mod atlas_tests;
 mod atlas_ui;
@@ -8,6 +10,9 @@ mod import_ui;
 mod integration_tests;
 #[cfg(test)]
 mod pan_tests;
+#[cfg(all(test, unix))]
+mod playground_tests;
+mod shore_map;
 mod shore_ui;
 mod terrain_ui;
 mod views_ui;
@@ -79,8 +84,8 @@ struct Motion {
     blend: (f32, f32),
 }
 const MOTION_SECONDS: f64 = 0.45;
-const ZOOM_TILT_START: f32 = 6.0;
-const ZOOM_TILT_END: f32 = 16.0;
+const ZOOM_TILT_START: f32 = 4.5;
+const ZOOM_TILT_END: f32 = 22.0;
 
 fn zoom_blend(scale: f32) -> f32 {
     let t = ((scale.ln() - ZOOM_TILT_START.ln()) / (ZOOM_TILT_END.ln() - ZOOM_TILT_START.ln()))
@@ -123,10 +128,18 @@ pub struct Editor {
     suggestions: Vec<crate::settlement::Suggestion>,
     suggestions_dirty: bool,
     line_start: Option<Spot>,
+    last_placed: Option<(Spot, Settings)>,
+    copied_settings: Option<Settings>,
+    context_menu: Option<(Pos2, Spot)>,
+    context_menu_fresh: bool,
+    random_seq: u32,
     build_drag: Option<BuildDrag>,
     new_seed: Option<u32>,
     populate_landscape: bool,
     detail: crate::detail::Detail,
+    fine: crate::cartography::fine::FineMap,
+    terrain_generation: u64,
+    drape: Option<crate::drape::Drape>,
     world: World,
     atlas: Atlas,
     materials: egui::TextureHandle,
@@ -163,6 +176,9 @@ struct CachedMesh {
     rect: Rect,
     camera: Camera,
     generation: u64,
+    proposal: Option<Arc<building::Plan>>,
+    /// Version of the draped fine map the mesh addresses, if any.
+    drape: Option<u64>,
     geometry: Arc<egui::Mesh>,
     pan: Option<crate::terrain::pan::PanCache>,
 }
@@ -191,12 +207,19 @@ impl Editor {
             Some("--fiskeby") => Some(crate::shore::FishingRecipe::Village),
             _ => None,
         };
-        let shore_demo = recipe.is_some() || initial_name == Some("--strandassistent");
+        let grove = match initial_name {
+            Some("--strandbryn") => Some(crate::shore::Intent::ShoreGrove),
+            Some("--naturhamn") => Some(crate::shore::Intent::HarborGrove),
+            _ => None,
+        };
+        let shore_demo =
+            grove.is_some() || recipe.is_some() || initial_name == Some("--strandassistent");
         let example = match initial_name {
             Some("--byggexempel") => Some(Scene::Village),
             Some("--kusthamn") => Some(Scene::Harbor),
             Some("--borgfors") => Some(Scene::Borgfors),
             _ if shore_demo => Some(Scene::Borgfors),
+            Some("--referens") => Some(Scene::ReferenceMap),
             _ => None,
         };
         let import_dialog = initial
@@ -265,7 +288,9 @@ impl Editor {
             show_regions: true,
             export_names: false,
             gazetteer: Default::default(),
-            shore: if let Some(recipe) = recipe {
+            shore: if let Some(intent) = grove {
+                shore_ui::ShorePanel::grove_demo(&world, intent, 0)
+            } else if let Some(recipe) = recipe {
                 shore_ui::ShorePanel::fishing_demo(&world, recipe)
             } else {
                 Default::default()
@@ -275,10 +300,18 @@ impl Editor {
             suggestions,
             suggestions_dirty: false,
             line_start: None,
+            last_placed: None,
+            copied_settings: None,
+            context_menu: None,
+            context_menu_fresh: false,
+            random_seq: 1,
             build_drag: None,
             new_seed: None,
             populate_landscape: true,
             detail: Default::default(),
+            fine: Default::default(),
+            terrain_generation: 0,
+            drape: None,
             world,
             atlas,
             materials,
@@ -356,6 +389,11 @@ impl Editor {
         }
     }
     fn invalidate_suggestions(&mut self, cmd: &Command) {
+        if let Command::Batch(parts) = cmd {
+            for part in parts {
+                self.invalidate_suggestions(part);
+            }
+        }
         self.suggestions_dirty |= matches!(
             cmd,
             Command::Region(_, _, _)
@@ -367,6 +405,7 @@ impl Editor {
     }
     fn record(&mut self, cmd: Command) {
         self.invalidate_suggestions(&cmd);
+        self.last_placed = None;
         self.serial += 1;
         self.undo.push(Entry {
             before: self.revision,
@@ -387,6 +426,7 @@ impl Editor {
             self.undo.pop()
         };
         if let Some(e) = entry {
+            self.last_placed = None;
             self.world.replay(&e.cmd, forward);
             self.invalidate_suggestions(&e.cmd);
             self.gazetteer = Default::default();
@@ -510,6 +550,10 @@ impl Editor {
         self.line_start = None;
         self.atlas = Atlas::new(ctx, &world);
         self.detail = Default::default();
+        self.fine = Default::default();
+        self.drape = None;
+        self.context_menu = None;
+        self.last_placed = None;
         self.world = world;
         self.shore = Default::default();
         self.air.clear();
@@ -715,6 +759,20 @@ impl Editor {
                 self.history(shift);
             } else if key(Key::Y) {
                 self.history(true);
+            } else if key(Key::C) {
+                self.copy_selected_house();
+            } else if key(Key::V) {
+                let spot = ctx
+                    .input(|i| i.pointer.hover_pos())
+                    .filter(|p| self.canvas.contains(*p))
+                    .map(|p| {
+                        let (hit, _) = self.camera.pick(self.canvas, p, &self.world);
+                        building::snapped(hit.x, hit.y, 1)
+                    })
+                    .unwrap_or_else(|| {
+                        building::snapped(self.camera.center[0], self.camera.center[1], 1)
+                    });
+                self.paste_copied_at(spot);
             }
             return;
         }
@@ -733,6 +791,9 @@ impl Editor {
         }
         if key(Key::Tab) {
             self.toggle();
+        }
+        if (key(Key::Delete) || key(Key::Backspace)) && self.selected_house.is_some() {
+            self.delete_selected_house();
         }
         if self.camera.voxel {
             let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
@@ -1145,6 +1206,7 @@ impl Editor {
     }
     fn sync(&mut self) {
         if let Some(a) = self.world.flush() {
+            self.terrain_generation = self.terrain_generation.wrapping_add(1);
             self.air.clear();
             self.atlas.update(&self.world, a);
             self.detail.update(&self.world, a);
@@ -1180,11 +1242,11 @@ impl Editor {
                 ui.checkbox(&mut self.show_coast, "Kust");
                 ui.checkbox(&mut self.show_relief, "Höjdrelief");
                 ui.checkbox(&mut self.show_places, "Orter");
-                ui.checkbox(&mut self.show_regions, "Områden");
                 ui.checkbox(&mut self.show_suggestions, "Byförslag");
                 if ui.checkbox(&mut self.show_wildlife, "Djurliv").changed() {
                     self.mesh = None;
                 }
+                ui.checkbox(&mut self.show_regions, "Områden");
                 ui.checkbox(&mut self.show_grid, "Havsrutnät");
             } else {
                 let base = self.motion.map_or(self.camera.turn, |m| m.turn.1);
@@ -1380,6 +1442,52 @@ impl Editor {
         } else {
             self.hovered = None;
         }
+        let right_click = response.secondary_clicked();
+        if right_click && self.new_seed.is_none() && self.import_dialog.is_none() {
+            if let Some(screen) = ctx
+                .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
+                .filter(|p| r.contains(*p))
+            {
+                let (hit, _) = self.camera.pick(r, screen, &self.world);
+                let hit_house = self.house_hit(r, screen).or_else(|| {
+                    let near_village = self
+                        .world
+                        .villages
+                        .iter()
+                        .any(|v| pos2(v.x as f32 + 0.5, v.y as f32 + 0.5).distance(hit) < 4.5);
+                    if !near_village {
+                        return None;
+                    }
+                    self.world
+                        .houses
+                        .iter()
+                        .filter(|(_, h)| h.live(&self.world))
+                        .min_by(|(_, a), (_, b)| {
+                            let ca = building::center(a.center());
+                            let cb = building::center(b.center());
+                            pos2(ca.0, ca.1)
+                                .distance(hit)
+                                .total_cmp(&pos2(cb.0, cb.1).distance(hit))
+                        })
+                        .filter(|(_, h)| {
+                            let c = building::center(h.center());
+                            pos2(c.0, c.1).distance(hit) < 5.0
+                        })
+                        .map(|(&id, _)| id)
+                });
+                let spot = building::snapped(hit.x, hit.y, 1);
+                if let Some(id) = hit_house {
+                    self.change_tool(Tool::Select);
+                    self.selected_house = Some(id);
+                    self.status = "Redigerar vald byggnad/by (Ctrl+C för att kopiera).".into();
+                }
+                self.context_menu = Some((screen, spot));
+                self.context_menu_fresh = true;
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.context_menu = None;
+        }
         if self.tool == Tool::Build && self.new_seed.is_none() && self.import_dialog.is_none() {
             self.build_input(r, &response, ctx, translating);
         }
@@ -1420,6 +1528,7 @@ impl Editor {
             self.markers(&p, r, false, occupied);
         }
         self.figure_marker(&p, r);
+        self.show_context_menu(ctx);
         if self.tool == Tool::Select {
             self.house_overlay(&p, r, point);
         }
@@ -1640,6 +1749,12 @@ impl Editor {
         }
         self.hovered = None;
     }
+    fn ground_drape_alpha(&self) -> Option<f32> {
+        let t = ((self.camera.scale - 12.) / 22.).clamp(0., 1.);
+        let alpha = 1. - t * t * (3. - 2. * t);
+        let level = crate::terrain::world_lod(self.camera, &self.world);
+        (self.camera.voxel && alpha > 0.01 && (1..=4).contains(&level)).then_some(alpha)
+    }
     fn paint_world(&mut self, p: &Painter, r: Rect, ctx: &egui::Context, exporting: bool) {
         p.rect_filled(r, 0., view::SEA);
         if self.show_grid {
@@ -1657,6 +1772,9 @@ impl Editor {
                 );
             } else {
                 view::map(p, r, self.camera, &self.world, &self.atlas);
+                let key = self.terrain_generation;
+                self.fine
+                    .paint(p, r, self.camera, &self.world, key, exporting);
             }
             if self.world.base.is_bellaria() {
                 self.detail.paint(
@@ -1697,10 +1815,33 @@ impl Editor {
             }
         }
         let generation = self.world.build.generation;
-        let fresh = self
-            .mesh
-            .as_ref()
-            .is_some_and(|m| m.rect == r && m.camera == self.camera && m.generation == generation);
+        // Between the flat map and the voxel materials the tipped ground wears
+        // the fine map, fading out as the build cells become legible.
+        let drape = self.ground_drape_alpha().and_then(|alpha| {
+            let key = self.terrain_generation;
+            let d = self
+                .drape
+                .get_or_insert_with(|| crate::drape::Drape::new(ctx));
+            d.ensure_fine(ctx, &self.world, self.camera, r, key, exporting)
+                .then(|| (d.mapping(), alpha, d.version))
+        });
+        let drape_version = drape.map(|d| d.2);
+        let proposal = (self.camera.voxel && self.tool == Tool::Shore && !exporting)
+            .then(|| self.shore.visible_plan())
+            .flatten()
+            .cloned();
+        let fresh = self.mesh.as_ref().is_some_and(|m| {
+            let same_plan = match (&m.proposal, &proposal) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            m.rect == r
+                && m.camera == self.camera
+                && m.generation == generation
+                && m.drape == drape_version
+                && same_plan
+        });
         if !fresh {
             self.emitters = crate::ambient::visible_with_wildlife(
                 r,
@@ -1715,18 +1856,39 @@ impl Editor {
             } else {
                 None
             };
+            let drape_input = drape.map(|(mapping, alpha, _)| (mapping, alpha));
             let mut geometry = if let Some(cache) = &mut pan {
-                cache.mesh(r, self.camera, &self.world)
+                cache.mesh_scene(
+                    r,
+                    self.camera,
+                    &self.world,
+                    proposal.as_deref(),
+                    drape_input,
+                )
             } else if self.camera.voxel {
-                view::voxel_mesh(r, self.camera, &self.world)
+                crate::terrain::mesh_scene(
+                    r,
+                    self.camera,
+                    &self.world,
+                    proposal.as_deref(),
+                    drape_input,
+                )
             } else {
                 crate::terrain::map_mesh(r, self.camera, &self.world)
             };
-            geometry.texture_id = self.materials.id();
+            if let Some((mapping, _)) = drape_input {
+                mapping.rescale(&mut geometry);
+            }
+            geometry.texture_id = match (&drape, &self.drape) {
+                (Some(_), Some(d)) => d.id(),
+                _ => self.materials.id(),
+            };
             self.mesh = Some(CachedMesh {
                 rect: r,
                 camera: self.camera,
                 generation,
+                proposal,
+                drape: drape_version,
                 geometry: Arc::new(geometry),
                 pan,
             });
@@ -1742,12 +1904,15 @@ impl Editor {
             };
             crate::ambient::paint(p, &self.emitters, time);
         }
+        crate::roads::paint(p, r, self.camera, &self.world);
         if self.camera.voxel {
             if let Some(pass) = &self.sunlight {
                 let air = (self.atmosphere_enabled || self.sun_enabled)
                     .then(|| self.air.view(&self.world, r, self.camera))
                     .flatten();
-                if self.sun_enabled || air.is_some() {
+                if self.sun_enabled || air.is_some() || self.world.night_after_x.is_some() {
+                    let lights =
+                        crate::ambient::fire_lights(r, &self.emitters, ctx.input(|i| i.time));
                     crate::sunlight::Sunlight::paint(
                         pass,
                         p,
@@ -1755,6 +1920,9 @@ impl Editor {
                         self.sun_enabled,
                         self.atmosphere_enabled,
                         air,
+                        self.camera,
+                        self.world.night_after_x,
+                        lights,
                     );
                 }
             }
@@ -1934,7 +2102,11 @@ impl Editor {
             marker
         };
         self.status = status;
+        let placed_houses = buildings && !matches!(&cmd, Command::Village(_));
         self.record(cmd);
+        if placed_houses {
+            self.last_placed = Some((spot, settings));
+        }
         true
     }
 
@@ -2674,7 +2846,7 @@ mod tests {
         assert!(ed.camera.voxel);
         assert!(ed.camera.blend > 0. && ed.camera.blend < 1.);
 
-        ed.zoom(r, cursor, 18.0);
+        ed.zoom(r, cursor, 24.0);
         assert!(ed.camera.voxel && ed.camera.blend == 1.);
 
         ed.zoom(r, cursor, 10.0);

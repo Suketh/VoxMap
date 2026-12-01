@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     atlas::Point,
-    shore::{batch, ollama, FishingRecipe, Proposal, Search, ShoreArea},
+    shore::{batch, ollama, FishingRecipe, Intent, Proposal, Search, ShoreArea},
 };
 use std::sync::mpsc::TryRecvError;
 
@@ -18,20 +18,71 @@ struct Part {
     proposal: Proposal,
     selected: bool,
     label: String,
+    site_note: Option<String>,
 }
 
 struct Preview {
     title: &'static str,
+    joint: bool,
     parts: Vec<Part>,
-    paths: building::Plan,
+    selected_plan: Arc<building::Plan>,
+    mesh: Option<PreviewMesh>,
+    visible: bool,
+    focus: Option<usize>,
+    inspected: Option<usize>,
+}
+
+struct PreviewMesh {
+    rect: Rect,
+    camera: Camera,
+    revision: u64,
+    generation: u64,
+    map_geometry: Option<Arc<egui::Mesh>>,
+    path_outline: Option<(usize, Vec<[Pos2; 2]>)>,
+}
+
+fn path_outline(
+    path: &building::Plan,
+    world: &World,
+    camera: Camera,
+    rect: Rect,
+) -> Vec<[Pos2; 2]> {
+    let mut edges = Vec::new();
+    for (&(x, y), col) in path {
+        let Some(col) = col else { continue };
+        let (cx, cy) = building::center((x, y));
+        let z = col.heights(world.surface(cx, cy).0)[2];
+        let screen = |(dx, dy)| {
+            camera.project(
+                rect,
+                (x + dx) as f32 / building::SUB as f32,
+                (y + dy) as f32 / building::SUB as f32,
+                z,
+            )
+        };
+        for (neighbour, a, b) in [
+            ((x - 1, y), (0, 0), (0, 1)),
+            ((x + 1, y), (1, 0), (1, 1)),
+            ((x, y - 1), (0, 0), (1, 0)),
+            ((x, y + 1), (0, 1), (1, 1)),
+        ] {
+            if !path.contains_key(&neighbour) {
+                edges.push([screen(a), screen(b)]);
+            }
+        }
+    }
+    edges
 }
 
 impl Preview {
-    fn update_paths(&mut self) {
-        self.paths.clear();
+    fn update_selection(&mut self) {
+        let mut plan = building::Plan::new();
         for part in self.parts.iter().filter(|p| p.selected) {
-            self.paths.extend(&part.proposal.access);
+            plan.extend(&part.proposal.access);
+            plan.extend(&part.proposal.plan);
         }
+        self.selected_plan = Arc::new(plan);
+        self.mesh = None;
     }
 }
 
@@ -80,6 +131,7 @@ pub(super) struct ShorePanel {
     revision: u64,
     message: String,
     focus_preview: bool,
+    field_map: super::shore_map::FieldMap,
 }
 
 impl Default for ShorePanel {
@@ -92,11 +144,41 @@ impl Default for ShorePanel {
             revision: 0,
             message: String::new(),
             focus_preview: false,
+            field_map: Default::default(),
         }
     }
 }
 
 impl ShorePanel {
+    pub(super) fn visible_plan(&self) -> Option<&Arc<building::Plan>> {
+        match &self.stage {
+            Stage::Preview(p) if p.visible && !p.selected_plan.is_empty() => Some(&p.selected_plan),
+            _ => None,
+        }
+    }
+
+    pub(super) fn grove_demo(world: &World, intent: Intent, revision: u64) -> Self {
+        let area = if intent == Intent::HarborGrove {
+            harbor_demo_area(world)
+        } else {
+            FishingRecipe::Landing.demo_area(world)
+        };
+        let search = intent.search(&area).expect("Lokalt stranduppdrag");
+        Self {
+            area: Some(area),
+            instruction: if intent == Intent::HarborGrove {
+                "Skapa ett fiskeläge med strandbryn."
+            } else {
+                "Plantera ett strandbryn."
+            }
+            .into(),
+            stage: Stage::Searching(search),
+            focus_preview: true,
+            revision,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn fishing_demo(world: &World, recipe: FishingRecipe) -> Self {
         let area = recipe.demo_area(world);
         let stage = Stage::Searching(recipe.search(&area));
@@ -108,6 +190,10 @@ impl ShorePanel {
             ..Self::default()
         }
     }
+}
+
+pub(super) fn harbor_demo_area(world: &World) -> ShoreArea {
+    ShoreArea::rectangle([526, 378], [539, 396], world).expect("Borgfors östra flodstrand")
 }
 
 impl FishingRecipe {
@@ -130,9 +216,10 @@ impl FishingRecipe {
 impl Editor {
     fn set_shore_area(&mut self, area: Result<ShoreArea, &'static str>) {
         self.shore.stage = Stage::Idle;
-        self.shore.first = None;
+        self.shore.focus_preview = false;
         match area {
             Ok(area) => {
+                self.shore.first = None;
                 self.shore.area = Some(area);
                 self.shore.revision = self.revision;
                 self.shore.message.clear();
@@ -192,8 +279,13 @@ impl Editor {
                         self.shore.focus_preview = false;
                     }
                     let mut preview = Preview {
-                        title: search.progress().0,
-                        paths: building::Plan::new(),
+                        title: search.title(),
+                        joint: matches!(search, Search::HarborGrove(_)),
+                        selected_plan: Default::default(),
+                        mesh: None,
+                        visible: true,
+                        focus: None,
+                        inspected: None,
                         parts: proposals
                             .into_iter()
                             .map(|proposal| {
@@ -203,15 +295,19 @@ impl Editor {
                                 } else {
                                     format!("{name} med stig")
                                 };
+                                let site_note = proposal.water_steps(&self.world).map(|d| {
+                                    format!("{d} byggceller från plantans mitt till närmaste vatten, räknat längs rutnätet. En terrängruta är {} byggceller bred.", building::SUB)
+                                });
                                 Part {
                                     proposal,
                                     selected: true,
                                     label,
+                                    site_note,
                                 }
                             })
                             .collect(),
                     };
-                    preview.update_paths();
+                    preview.update_selection();
                     Ok(Stage::Preview(preview))
                 }
                 Ok(None) => {
@@ -239,6 +335,11 @@ impl Editor {
             let survey = area.survey;
             ui.small(format!("{} land · {} vatten\n{} landrutor nära vatten", survey.land, survey.water, survey.shore))
                 .on_hover_text("Terrängrutor med centrum inom markeringen. Strandnära land ligger högst två rutor från vatten.");
+            if !matches!(self.shore.stage, Stage::Preview(_)) {
+                self.shore
+                    .field_map
+                    .show(ui, &self.world, area, self.revision, &[], None);
+            }
             if ui.small_button("Markera på nytt").clicked() {
                 self.shore.area = None;
                 self.shore.stage = Stage::Idle;
@@ -278,9 +379,6 @@ impl Editor {
                         .char_limit(320),
                 );
                 ui.small(format!("Lokal Ollama · {}", ollama::MODEL));
-                ui.small(
-                    "Be om en fiskeby, ett fiskeläge, en sjöbod, en vassrugge eller en strandsten.",
-                );
                 if ui
                     .add_enabled(
                         self.shore.area.is_some() && !self.shore.instruction.trim().is_empty(),
@@ -302,24 +400,48 @@ impl Editor {
                         Err(e) => self.shore.message = e,
                     }
                 }
-                for (label, recipe) in [
-                    ("Planera fiskeläge", FishingRecipe::Landing),
-                    ("Planera fiskeby", FishingRecipe::Village),
-                ] {
-                    if ui
-                        .add_enabled(self.shore.area.is_some(), egui::Button::new(label))
-                        .on_hover_text(recipe.request())
-                        .clicked()
-                    {
-                        self.finish();
-                        self.shore.revision = self.revision;
-                        self.shore.message.clear();
-                        let area = self.shore.area.as_ref().unwrap();
-                        self.shore.stage = Stage::Searching(recipe.search(area));
-                        self.shore.instruction = recipe.request().into();
-                        ui.ctx().request_repaint();
+                ui.small("Planera utan språkmodell");
+                ui.horizontal_wrapped(|ui| {
+                    for (label, intent, request) in [
+                        (
+                            "Planera fiskeläge",
+                            Intent::FishingLanding,
+                            FishingRecipe::Landing.request(),
+                        ),
+                        (
+                            "Planera fiskeby",
+                            Intent::FishingVillage,
+                            FishingRecipe::Village.request(),
+                        ),
+                        (
+                            "Planera strandbryn",
+                            Intent::ShoreGrove,
+                            "Plantera ett strandbryn med vass, björk och en.",
+                        ),
+                        (
+                            "Fiskeläge med strandbryn",
+                            Intent::HarborGrove,
+                            "Skapa ett fiskeläge med strandbryn.",
+                        ),
+                    ] {
+                        if ui
+                            .add_enabled(self.shore.area.is_some(), egui::Button::new(label))
+                            .on_hover_text(request)
+                            .clicked()
+                        {
+                            self.finish();
+                            self.shore.revision = self.revision;
+                            self.shore.message.clear();
+                            let area = self.shore.area.as_ref().unwrap();
+                            match intent.search(area) {
+                                Ok(search) => self.shore.stage = Stage::Searching(search),
+                                Err(e) => self.shore.message = e.into(),
+                            }
+                            self.shore.instruction = request.into();
+                            ui.ctx().request_repaint();
+                        }
                     }
-                }
+                });
             }
             Stage::Interpreting(_) => {
                 ui.label(format!("Tolkar uppdraget med {}…", ollama::MODEL));
@@ -330,14 +452,46 @@ impl Editor {
             }
             Stage::Preview(preview) => {
                 let group = preview.parts.len() > 1;
+                let mut hovered = None;
+                let mut focused = None;
                 if group {
                     heading(ui, preview.title);
                     let mut changed = false;
-                    for part in &mut preview.parts {
-                        changed |= ui.checkbox(&mut part.selected, &part.label).changed();
+                    for (index, part) in preview.parts.iter_mut().enumerate() {
+                        if preview.joint {
+                            match index {
+                                0 => {
+                                    ui.small("Arkitekten · hamnen");
+                                }
+                                3 => {
+                                    ui.small("Naturvårdaren · strandbrynet");
+                                }
+                                _ => {}
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new((index + 1).to_string())
+                                    .monospace()
+                                    .color(MUTED),
+                            );
+                            let response = ui.checkbox(&mut part.selected, &part.label);
+                            let response = if let Some(note) = &part.site_note {
+                                response.on_hover_text(note)
+                            } else {
+                                response
+                            };
+                            changed |= response.changed();
+                            if response.hovered() {
+                                hovered = Some(index);
+                            }
+                            if response.has_focus() {
+                                focused = Some(index);
+                            }
+                        });
                     }
                     if changed {
-                        preview.update_paths();
+                        preview.update_selection();
                     }
                     let selected = preview.parts.iter().filter(|p| p.selected).count();
                     ui.small(format!("{selected} av {} delar valda", preview.parts.len()));
@@ -349,12 +503,50 @@ impl Editor {
                         p.plan.len()
                     ));
                 }
+                preview.focus = hovered.or(focused).or(preview.inspected);
+                if let Some(area) = &self.shore.area {
+                    let pins: Vec<_> = preview
+                        .parts
+                        .iter()
+                        .map(|p| (&p.proposal, p.selected))
+                        .collect();
+                    if let Some(index) = self.shore.field_map.show(
+                        ui,
+                        &self.world,
+                        area,
+                        self.revision,
+                        &pins,
+                        preview.focus,
+                    ) {
+                        preview.inspected = Some(index);
+                        preview.focus = Some(index);
+                        self.fit = false;
+                        self.motion = None;
+                        frame_parts(
+                            &mut self.camera,
+                            self.canvas,
+                            &self.world,
+                            std::iter::once(pins[index].0),
+                        );
+                    }
+                }
+                if let Some(part) = preview.inspected.map(|i| &preview.parts[i]) {
+                    if let Some(note) = &part.site_note {
+                        ui.small(format!("{} · {note}", part.label));
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut preview.visible, false, "Före");
+                    ui.selectable_value(&mut preview.visible, true, "Med förslag");
+                });
                 let parts = &mut preview.parts;
                 let has_selection = parts.iter().any(|p| p.selected);
                 if ui
                     .add_enabled(has_selection, egui::Button::new("Visa förslaget").small())
                     .clicked()
                 {
+                    preview.inspected = None;
+                    preview.focus = None;
                     self.fit = false;
                     self.motion = None;
                     frame_parts(
@@ -403,6 +595,7 @@ impl Editor {
         }
         if !matches!(self.shore.stage, Stage::Idle) && ui.button("Avbryt").clicked() {
             self.shore.stage = Stage::Idle;
+            self.shore.focus_preview = false;
             self.shore.message = "Uppdraget avbröts.".into();
         }
         if !self.shore.message.is_empty() {
@@ -410,7 +603,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn shore_overlay(&self, painter: &Painter, rect: Rect, pointer: Option<Pos2>) {
+    pub(super) fn shore_overlay(&mut self, painter: &Painter, rect: Rect, pointer: Option<Pos2>) {
         let project = |x: f32, y: f32| {
             self.camera.project(
                 rect,
@@ -419,14 +612,14 @@ impl Editor {
                 self.camera.display_height(pos2(x, y), &self.world),
             )
         };
-        let outline = |points: Vec<Pos2>| {
+        let outline = |points: Vec<Pos2>, color| {
             painter.add(egui::Shape::closed_line(
                 points.clone(),
                 Stroke::new(3.5_f32, Color32::from_black_alpha(150)),
             ));
             painter.add(egui::Shape::closed_line(
                 points,
-                Stroke::new(1.5_f32, ACCENT),
+                Stroke::new(1.5_f32, color),
             ));
         };
         if let Some(area) = &self.shore.area {
@@ -436,6 +629,7 @@ impl Editor {
                     .iter()
                     .map(|&[x, y]| project(x as f32, y as f32))
                     .collect(),
+                ACCENT,
             );
         } else if let Some([x, y]) = self.shore.first {
             let a = pos2(x as f32, y as f32);
@@ -445,27 +639,108 @@ impl Editor {
                     crate::terrain::pick_ground(self.camera, rect, pointer, &self.world).floor();
                 let min = a.min(b);
                 let max = a.max(b) + vec2(1., 1.);
-                outline(vec![
-                    project(min.x, min.y),
-                    project(max.x, min.y),
-                    project(max.x, max.y),
-                    project(min.x, max.y),
-                ]);
+                let size = max - min;
+                let outside = b.x < 0.
+                    || b.y < 0.
+                    || b.x >= self.world.base.level.w as f32
+                    || b.y >= self.world.base.level.h as f32;
+                let too_large = size.x.max(size.y) > ShoreArea::MAX_SIDE as f32;
+                let color = if too_large || outside { GOLD } else { ACCENT };
+                outline(
+                    vec![
+                        project(min.x, min.y),
+                        project(max.x, min.y),
+                        project(max.x, max.y),
+                        project(min.x, max.y),
+                    ],
+                    color,
+                );
+                let limit = if outside {
+                    " · utanför kartan".to_owned()
+                } else if too_large {
+                    format!(" · max {} × {}", ShoreArea::MAX_SIDE, ShoreArea::MAX_SIDE)
+                } else {
+                    String::new()
+                };
+                let font = FontId::proportional(13.);
+                let text = painter.layout_no_wrap(
+                    format!("{} × {} rutor{limit}", size.x as i32, size.y as i32),
+                    font,
+                    color,
+                );
+                let origin = rect
+                    .shrink(5.)
+                    .clamp(pointer + vec2(12., 16.) + text.size())
+                    - text.size();
+                painter.rect_filled(
+                    Rect::from_min_size(origin, text.size()).expand(3.),
+                    3.,
+                    PANEL,
+                );
+                painter.galley(origin, text, color);
             }
         }
-        if let Stage::Preview(preview) = &self.shore.stage {
-            if !preview.paths.is_empty() {
-                crate::terrain::ghost(painter, rect, self.camera, &self.world, &preview.paths);
+        if let Stage::Preview(preview) = &mut self.shore.stage {
+            if !preview.visible || preview.selected_plan.is_empty() {
+                return;
             }
-            for p in preview
-                .parts
-                .iter()
-                .filter(|part| part.selected)
-                .map(|part| &part.proposal)
-            {
-                crate::terrain::ghost(painter, rect, self.camera, &self.world, &p.plan);
-                let (x, y) = building::center(p.anchor);
-                painter.circle_stroke(project(x, y), 6., Stroke::new(1.5_f32, GOLD));
+            let generation = self.world.build.generation;
+            if preview.mesh.as_ref().is_none_or(|m| {
+                m.rect != rect
+                    || m.camera != self.camera
+                    || m.generation != generation
+                    || m.revision != self.revision
+            }) {
+                let map_geometry = (!self.camera.voxel).then(|| {
+                    let mut mesh = crate::terrain::proposal_mesh(
+                        rect,
+                        self.camera,
+                        &self.world,
+                        &preview.selected_plan,
+                    );
+                    mesh.texture_id = self.materials.id();
+                    Arc::new(mesh)
+                });
+                preview.mesh = Some(PreviewMesh {
+                    rect,
+                    camera: self.camera,
+                    revision: self.revision,
+                    generation,
+                    map_geometry,
+                    path_outline: None,
+                });
+            }
+            let mesh = preview.mesh.as_mut().unwrap();
+            if let Some(map) = &mesh.map_geometry {
+                painter.add(egui::Shape::Mesh(Arc::clone(map)));
+            }
+            if let Some(i) = preview.focus.filter(|&i| preview.parts[i].selected) {
+                let part = &preview.parts[i];
+                if !part.proposal.access.is_empty() {
+                    if mesh
+                        .path_outline
+                        .as_ref()
+                        .is_none_or(|(index, _)| *index != i)
+                    {
+                        mesh.path_outline = Some((
+                            i,
+                            path_outline(&part.proposal.access, &self.world, self.camera, rect),
+                        ));
+                    }
+                    for &edge in &mesh.path_outline.as_ref().unwrap().1 {
+                        painter.line_segment(edge, Stroke::new(1.25_f32, GOLD));
+                    }
+                }
+                let (x, y) = building::center(part.proposal.anchor);
+                let anchor = project(x, y);
+                painter.circle_stroke(anchor, 10., Stroke::new(2_f32, GOLD));
+                painter.text(
+                    anchor + vec2(0., 15.),
+                    Align2::CENTER_TOP,
+                    &part.label,
+                    FontId::proportional(13.),
+                    GOLD,
+                );
             }
         }
     }

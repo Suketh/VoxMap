@@ -124,6 +124,7 @@ pub(super) fn extend(
             turn: rotation,
             plan,
             access,
+            habitat: None,
         };
         if !doorstep_reachable(world, &house)
             || parts.iter().any(|p| batch::overlaps(p, &house))

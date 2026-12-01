@@ -6,32 +6,45 @@ pub struct PanCache {
     samples: Samples,
     columns: Columns,
     projection: Option<(f32, f32, f32)>,
+    drape: Option<(crate::drape::Mapping, f32)>,
 }
 
 impl PanCache {
-    /// Edits and world changes drop the cache. Zoom may reuse samples at the
-    /// same terrain and canopy detail, but faces and lighting depend on scale.
+    #[cfg(test)]
     pub fn mesh(&mut self, rect: Rect, cam: Camera, w: &World) -> Mesh {
-        self.mesh_with_mapping(rect, cam, w, &crate::drape::Mapping::plain())
+        self.mesh_scene(rect, cam, w, None, None)
     }
-    pub fn mesh_with_mapping(
+    #[cfg(test)]
+    pub fn mesh_with_proposal(
         &mut self,
         rect: Rect,
         cam: Camera,
         w: &World,
-        paint: &crate::drape::Mapping,
+        plan: &crate::building::Plan,
     ) -> Mesh {
+        self.mesh_scene(rect, cam, w, Some(plan), None)
+    }
+    pub fn mesh_scene(
+        &mut self,
+        rect: Rect,
+        cam: Camera,
+        w: &World,
+        plan: Option<&crate::building::Plan>,
+        drape: Option<(crate::drape::Mapping, f32)>,
+    ) -> Mesh {
+        let proposal = plan.map(|plan| {
+            super::proposal_preview::layer(rect, cam, w, plan, super::world_lod(cam, w))
+        });
         let projection = (cam.scale, cam.heading(), cam.blend);
-        let columns = if paint.drapes() || paint.material != eframe::egui::vec2(1., 1.) {
-            None
-        } else if self.projection == Some(projection) {
+        let columns = if self.projection == Some(projection) && self.drape == drape {
             Some(&mut self.columns)
         } else {
             self.projection = Some(projection);
+            self.drape = drape;
             self.columns = Columns::default();
             None
         };
-        super::render(rect, cam, w, paint, &mut self.samples, columns)
+        super::render(rect, cam, w, &mut self.samples, columns, proposal, drape)
     }
 }
 

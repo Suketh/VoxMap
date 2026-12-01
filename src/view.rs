@@ -283,6 +283,8 @@ impl Atlas {
         self.full.set_partial(origin, full, MAP_FILTER);
         self.small
             .set_partial(origin.map(|n| n / 4), small, MAP_FILTER);
+        // The coastal distance field depends only on base coverage. Brush edits
+        // update height, biome and lake status, so its original texture still applies.
     }
 }
 pub fn map(p: &Painter, rect: Rect, camera: Camera, world: &World, atlas: &Atlas) {
