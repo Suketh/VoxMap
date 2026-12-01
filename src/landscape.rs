@@ -414,6 +414,13 @@ pub struct Banks {
     h: usize,
 }
 impl Banks {
+    pub(crate) fn cell_distance(&self, x: i32, y: i32) -> f32 {
+        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
+            return f32::INFINITY;
+        }
+        f32::from(self.signed[y as usize * self.w + x as usize]) / 8.
+    }
+
     pub fn new(kinds: &[Terrain], w: usize, h: usize) -> Self {
         let mut dist = vec![127u8; kinds.len()];
         for reverse in [false, true] {

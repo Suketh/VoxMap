@@ -1,4 +1,5 @@
 use crate::building::{noise, offset, Column, Material, Plan, Spot};
+use crate::import::{woodland_column, Terrain, WoodlandProfile};
 use serde::{Deserialize, Serialize};
 
 fn stamp_flower_patch(plan: &mut Plan, at: Spot) {
@@ -282,6 +283,13 @@ pub enum Preset {
     StoneJetty,
     TimberBridgeSmall,
     LighthouseSmall,
+    /// Seed and habitat of a tree lifted out of a painted or imported forest.
+    WoodlandTree {
+        source: [u16; 2],
+        terrain: Terrain,
+        profile: WoodlandProfile,
+        shore: u8,
+    },
 }
 
 impl Preset {
@@ -328,6 +336,7 @@ impl Preset {
     }
     pub fn project_version(self) -> u32 {
         match self {
+            Self::WoodlandTree { .. } => 17,
             Self::FisherCottage => 14,
             Self::ShoreStone => 12,
             Self::TimberHall | Self::Smithy | Self::WattleFence | Self::ReedBed => 11,
@@ -496,6 +505,7 @@ impl Preset {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::WoodlandTree { .. } => "Skogsträd",
             Self::Beacon => "Kustfyr",
             Self::Boathouse => "Sjöbod",
             Self::SilverBirch => "Silverbjörk",
@@ -606,6 +616,7 @@ impl Preset {
     }
     pub fn extent(self) -> Spot {
         match self {
+            Self::WoodlandTree { .. } => (8, 8),
             Self::Beacon => (7, 7),
             Self::Boathouse => (11, 6),
             Self::SilverBirch => (7, 7),
@@ -713,6 +724,29 @@ impl Preset {
         }
     }
     pub fn stamp(self, plan: &mut Plan, at: Spot, turn: i32, floor: u16) {
+        if let Self::WoodlandTree {
+            source: [gx, gy],
+            terrain,
+            profile,
+            shore,
+        } = self
+        {
+            for y in 0..16 {
+                for x in 0..16 {
+                    if let Some(column) = woodland_column(
+                        terrain,
+                        f32::from(gx) + (x as f32 + 0.5) / 16.,
+                        f32::from(gy) + (y as f32 + 0.5) / 16.,
+                        1. / 16.,
+                        profile,
+                        f32::from(shore) / 255.,
+                    ) {
+                        plan.insert(offset(at, x - 8, y - 8, turn), Some(column));
+                    }
+                }
+            }
+            return;
+        }
         if let Some(builder) = self.custom_builder() {
             let mut local = Plan::new();
             builder(&mut local, (0, 0));

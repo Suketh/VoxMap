@@ -30,7 +30,7 @@ jobs:
         run: |
           $package = New-Item -ItemType Directory -Path target/windows-preview
           Copy-Item -LiteralPath target/release/voxmap.exe -Destination (Join-Path $package VoxMap.exe)
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP Hyddan-och-fiskarstugan.voxmap), 'assets/Borgfors-fiskeby.voxmap', 'build/Prova-VoxMap.txt' -Destination $package
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP Hyddan-och-fiskarstugan.voxmap), 'assets/Borgfors-fiskeby.voxmap', 'assets/Borgfors.voxmap', 'build/Prova-VoxMap.txt' -Destination $package
           Copy-Item -LiteralPath assets/zaddyfi-nature/LICENSE.txt -Destination (Join-Path $package ZaddyFi-LICENSE.txt)
 
       - name: Publicera testpaketet

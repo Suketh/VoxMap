@@ -5,6 +5,7 @@ use std::{collections::HashMap, ops::Range};
 pub struct PanCache {
     samples: Samples,
     columns: Columns,
+    lighting: Lighting,
     projection: Option<(f32, f32, f32)>,
     drape: Option<(crate::drape::Mapping, f32)>,
 }
@@ -44,7 +45,61 @@ impl PanCache {
             self.columns = Columns::default();
             None
         };
-        super::render(rect, cam, w, &mut self.samples, columns, proposal, drape)
+        super::render(
+            rect,
+            cam,
+            w,
+            &mut self.samples,
+            columns,
+            Some(&mut self.lighting),
+            proposal,
+            drape,
+        )
+    }
+}
+
+// Values are indexed in the turned terrain grid, before screen projection.
+// Only ground and object-top heights are traced per receiver.
+#[derive(Default)]
+pub(super) struct Lighting {
+    x: Range<i32>,
+    y: Range<i32>,
+    key: (i32, bool, bool),
+    cells: Vec<[f32; 2]>,
+}
+
+impl Lighting {
+    pub(super) fn begin(&mut self, x: Range<i32>, y: Range<i32>, key: (i32, bool, bool)) -> bool {
+        // Keep at most 2 MiB per buffer, including when resizing the window.
+        let len = x.len() * y.len();
+        if len > 262_144 {
+            *self = Self::default();
+            return false;
+        }
+        if self.x == x && self.y == y && self.key == key {
+            return true;
+        }
+        let mut next = vec![[-1.; 2]; len];
+        let left = self.x.start.max(x.start);
+        let right = self.x.end.min(x.end);
+        if self.key == key && left < right {
+            let width = (right - left) as usize;
+            for row in self.y.start.max(y.start)..self.y.end.min(y.end) {
+                let old =
+                    (row - self.y.start) as usize * self.x.len() + (left - self.x.start) as usize;
+                let new = (row - y.start) as usize * x.len() + (left - x.start) as usize;
+                next[new..new + width].copy_from_slice(&self.cells[old..old + width]);
+            }
+        }
+        self.x = x;
+        self.y = y;
+        self.key = key;
+        self.cells = next;
+        true
+    }
+
+    pub(super) fn at(&mut self, x: i32, y: i32) -> &mut [f32; 2] {
+        &mut self.cells[(y - self.y.start) as usize * self.x.len() + (x - self.x.start) as usize]
     }
 }
 
@@ -190,5 +245,32 @@ impl Columns {
         self.blocks
             .entry((x.div_euclid(SIDE), y.div_euclid(SIDE)))
             .or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn building_zoom_reuses_world_lighting_without_changing_the_mesh() {
+        let (world, mut cam) = crate::example::Scene::Village.build();
+        let frame = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(460., 290.));
+        let mut cache = PanCache::default();
+        for (scale, turn) in [
+            (98., 25.),
+            (106., 25.),
+            (120., 25.),
+            (102., 27.),
+            (98., 122.),
+            (97., 25.),
+        ] {
+            cam.scale = scale;
+            cam.turn = turn;
+            cam.center[1] += 0.06;
+            let mesh = cache.mesh(frame, cam, &world);
+            let direct = super::super::mesh(frame, cam, &world);
+            assert_eq!(mesh.vertices, direct.vertices);
+            assert_eq!(mesh.indices, direct.indices);
+        }
     }
 }

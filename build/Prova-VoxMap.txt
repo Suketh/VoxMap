@@ -12,6 +12,14 @@ Borgfors-fiskeby.voxmap
 Öppna fiskebyn från 0.3.6. Under Vyer finns sparade utsikter över Borgfors.
 Du kan även promenera mellan husen i den här världen.
 
+Borgfors.voxmap
+Öppna Vyer → Skogsbrynet. Välj Terräng → Måla biom → Skog för att måla
+gran, björk eller ek. Glänta öppnar skogen där du målar. Välj Markera
+och klicka på en krona för att flytta ett enda träd.
+Zooma in på gläntan mellan björkarna för att se grässtrån och klöverblad.
+Med Terräng → Måla biom → Öppen gräsmark kan du måla en egen äng.
+
 Prova att placera en fackla från objektbiblioteket och flytta den i byggvyn.
 Spara en kopia med Ctrl+Skift+S och öppna kopian för att se ändringen.
 Linjevägar och nya karttolkningar sparas i projektformat 16.
+Manuella skogsbestånd och flyttade skogsträd sparas i projektformat 17.

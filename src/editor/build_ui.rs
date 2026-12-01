@@ -520,6 +520,10 @@ impl Editor {
             s.house_kind = h.kind;
             h.kind.label()
         };
+        self.copied_woodland = self
+            .selected_woodland
+            .clone()
+            .or_else(|| crate::houses::WoodlandSelection::copy_object(&self.world, &h));
         self.copied_settings = Some(s.clone());
         self.build_settings = s;
         self.status = format!("Kopierade {label} (Ctrl+V eller högerklick för att klistra in).");
@@ -530,7 +534,13 @@ impl Editor {
             return;
         };
         self.build_settings = s.clone();
-        match building::design(&self.world, &s, spot, None) {
+        let plan = if let Some(tree) = &self.copied_woodland {
+            tree.plan(&self.world, spot, s.turn, false)
+                .map(|(_, plan)| plan)
+        } else {
+            building::design(&self.world, &s, spot, None)
+        };
+        match plan {
             Ok(plan) => {
                 let cmd = self.world.place_stamp(&s, spot, plan, None);
                 if !matches!(&cmd, Command::Build(changes, None) if changes.is_empty()) {

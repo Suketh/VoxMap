@@ -488,6 +488,7 @@ fn oblique_banks_keep_the_water_level_and_respect_terrain_edits() {
         i,
         Some(crate::world::Edit {
             biome: None,
+            woodland: None,
             height: 18,
             lake: false,
         }),
@@ -764,6 +765,7 @@ fn png_and_jpeg_import_save_without_the_source_and_keep_color_corrections() {
             20 * 80 + 63,
             Some(crate::world::Edit {
                 biome: None,
+                woodland: None,
                 height: 22,
                 lake: false,
             }),
@@ -864,6 +866,7 @@ fn island() -> Arc<Base> {
                 Cell {
                     rgb: [90, 145, 78],
                     biome: None,
+                    woodland: None,
                     coverage: 255,
                     height: 7,
                     lake: false,
@@ -1010,6 +1013,7 @@ fn both_views_pin_the_same_terrain_and_hit_visible_voxel_faces() {
         i,
         Some(crate::world::Edit {
             biome: None,
+            woodland: None,
             height: 45,
             lake: false,
         }),
@@ -1654,6 +1658,7 @@ fn micro_coastline_rounds_hard_convex_and_concave_corners() {
         bay.base.level.w + 10,
         Some(crate::world::Edit {
             biome: None,
+            woodland: None,
             height: 0,
             lake: true,
         }),
@@ -1848,6 +1853,7 @@ fn natural_road_network_routes_around_lakes_and_connects_villages() {
                 y * w.base.level.w + x,
                 Some(crate::world::Edit {
                     biome: None,
+                    woodland: None,
                     height: 3,
                     lake: true,
                 }),
@@ -2086,6 +2092,7 @@ fn settlements_use_painted_biomes_over_the_imported_map() {
                 height: 8,
                 lake: false,
                 biome: Some(Terrain::Granite),
+                woodland: None,
             }),
         );
     }
@@ -2095,6 +2102,7 @@ fn settlements_use_painted_biomes_over_the_imported_map() {
             height: 8,
             lake: false,
             biome: Some(Terrain::Taiga),
+            woodland: None,
         }),
     );
     w.flush();
@@ -2138,6 +2146,7 @@ fn painted_water_matches_connected_water_color() {
     level.cells[10 * w_len + 10] = Cell {
         rgb: [20, 200, 180],
         biome: None,
+        woodland: None,
         coverage: 255,
         height: 4,
         lake: true,
@@ -2156,6 +2165,7 @@ fn painted_water_matches_connected_water_color() {
             height: 4,
             lake: true,
             biome: None,
+            woodland: None,
         }),
     );
     w.flush();

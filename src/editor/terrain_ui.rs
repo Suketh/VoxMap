@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    import::Terrain,
+    import::{Terrain, WoodlandMix},
     materials::Surface,
     sculpt::{Mode, Operation},
     world::MAX_HEIGHT,
@@ -11,7 +11,12 @@ impl Editor {
         match self.tool {
             Tool::Sculpt => Some(Operation::Shape(self.sculpt_mode)),
             Tool::Lake => Some(Operation::Lake),
-            Tool::Biome => Some(Operation::Biome(self.biome)),
+            Tool::Biome => Some(match self.biome {
+                Some(kind @ (Terrain::Forest | Terrain::Taiga)) => {
+                    Operation::Woodland(kind, self.woodland)
+                }
+                kind => Operation::Biome(kind),
+            }),
             _ => None,
         }
     }
@@ -37,6 +42,32 @@ impl Editor {
                     ui.separator();
                     ui.selectable_value(&mut self.biome, None, "Återställ grundbiom");
                 });
+            if matches!(self.biome, Some(Terrain::Forest | Terrain::Taiga)) {
+                heading(ui, "Skogsbestånd");
+                ui.add(
+                    egui::Slider::new(&mut self.woodland.density, 0..=100)
+                        .suffix(" %")
+                        .text("Täthet"),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for (n, label) in [(0, "Glänta"), (35, "Glest"), (85, "Tätt")] {
+                        ui.selectable_value(&mut self.woodland.density, n, label);
+                    }
+                });
+                if self.woodland.density > 0 {
+                    ui.label("Trädslag");
+                    ui.horizontal_wrapped(|ui| {
+                        for (mix, label) in [
+                            (WoodlandMix::Mixed, "Blandat"),
+                            (WoodlandMix::Spruce, "Gran"),
+                            (WoodlandMix::Birch, "Björk"),
+                            (WoodlandMix::Oak, "Ek"),
+                        ] {
+                            ui.selectable_value(&mut self.woodland.mix, mix, label);
+                        }
+                    });
+                }
+            }
         } else if self.tool == Tool::Sculpt {
             heading(ui, "Höjdverktyg");
             ui.horizontal_wrapped(|ui| {
@@ -99,6 +130,70 @@ impl Editor {
 mod tests {
     use super::*;
     use egui::{Event, PointerButton};
+
+    #[test]
+    fn woodland_buttons_paint_an_oak_stand_and_clear_it_in_the_map_view() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, Some("--borgfors".into()));
+        ed.tool = Tool::Biome;
+        ed.biome = Some(Terrain::Forest);
+        ed.land_brush.radius = 1.;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(840., 600.));
+        let point = pos2(543.5, 382.5);
+        ed.camera.voxel = false;
+        ed.camera.pin(screen, screen.center(), point, 0.);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Default::default(),
+        };
+        let panel = |ed: &mut Editor, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| ed.terrain_panel(ui));
+                },
+            )
+            .shapes
+        };
+        let choose = |ed: &mut Editor, label: &str| {
+            let pos = panel(ed, vec![])
+                .into_iter()
+                .find_map(|s| match s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == label => {
+                        Some(Rect::from_min_size(t.pos, t.galley.size()).center())
+                    }
+                    _ => None,
+                })
+                .expect(label);
+            for pressed in [true, false] {
+                panel(ed, vec![Event::PointerMoved(pos), button(pos, pressed)]);
+            }
+        };
+        let paint = |ed: &mut Editor| {
+            let pos = screen.center();
+            ed.brush_events(screen, &[button(pos, true), button(pos, false)], |_| true);
+        };
+        panel(&mut ed, vec![]);
+        choose(&mut ed, "Glest");
+        choose(&mut ed, "Ek");
+        paint(&mut ed);
+        let oak = crate::import::WoodlandProfile {
+            density: 35,
+            mix: WoodlandMix::Oak,
+        };
+        assert_eq!(ed.world.cell(543, 382).woodland, Some(oak));
+        choose(&mut ed, "Glänta");
+        paint(&mut ed);
+        assert_eq!(ed.world.woodland_profile(543, 382).density, 0);
+        ed.history(false);
+        assert_eq!(ed.world.cell(543, 382).woodland, Some(oak));
+    }
 
     #[test]
     fn dragging_a_voxel_ridge_keeps_the_input_plane_and_records_one_undo_step() {

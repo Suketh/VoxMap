@@ -1,5 +1,18 @@
 # Prestanda och provscener
 
+## Skogsbrynet i byggzoom
+
+Tre körningar per version i det vanliga Windowsfönstret på GeForce RTX 4090, med 1 920 × 860 pixlars rityta. Varje mätvärde är medianen av körningarnas P95 vid zoom in och ut. Alla versioner öppnade samma sparade Borgfors från materialgrenen. [Jämför skogsbrynet från samma kamera](assets/Borgfors-skogsbryn.jpg)
+
+| Zoomrutt | Före skogsarbetet | Med redigerbar skog | Med redigerbar skog och återanvända skuggor |
+| --- | ---: | ---: | ---: |
+| Borgfors, Gårdsgatan | 17,28 ms | 17,12 ms | 16,98 ms |
+| Lindeby, tät bebyggelse | 34,37 ms | 35,20 ms | 33,87 ms |
+
+Lindebys tre slutvärden var 33,60, 34,04 och 33,87 ms. Riktmärket för Lindeby är 33,3 ms. I byggzoom sparar editorn skuggan vid marken och ovanpå objekt i ett utsnitt på högst 2 MiB. När vyn flyttas återanvänds värden från den överlappande ytan. Ett separat prov jämför hörn, färger, texturkoordinater och index mot en full omritning. PNG-exporterna från Borgfors gav samma filer med och utan denna återanvändning.
+
+Windows upptäckte även Intel Graphics. När provprocessen startades med energisparande GPU-val rapporterade OpenGL fortfarande RTX 4090. Ett mätvärde från integrerad grafik återstår.
+
 ## Materialdjup i Borgfors och Lindeby
 
 Tre körningar per version i Windowseditorn på GeForce RTX 4090, releaseprofil med låsta beroenden och 1 920 × 860 pixlars rityta. Tabellen visar medianen av körningarnas P95 för samma rörelse in och ut i byggzoom. [Bilder från samma kameravinklar](assets/Borgfors-materialdjup.jpg)

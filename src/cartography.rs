@@ -2,7 +2,7 @@ use crate::world::{Area, Level};
 use eframe::egui::{Color32, ColorImage};
 
 mod regional;
-pub(crate) use regional::{generated_kind, map_texel, regional_rgb, texel_kind};
+pub(crate) use regional::{generated_kind, map_texel, regional_rgb, texel_kind, woodland_albedo};
 pub mod fine;
 
 pub const SHORE_MARGIN: usize = 32;

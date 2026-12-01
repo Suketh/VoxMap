@@ -1,3 +1,4 @@
+use crate::import::{Terrain, WoodlandProfile};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -8,6 +9,7 @@ pub const OCEAN: [u8; 3] = [25, 47, 58];
 #[derive(Clone, Copy, Default)]
 pub struct Cell {
     pub biome: Option<crate::import::Terrain>,
+    pub woodland: Option<WoodlandProfile>,
     pub rgb: [u8; 3],
     pub height: u8,
     pub coverage: u8,
@@ -47,6 +49,7 @@ impl Level {
         let mut elev = 0;
         let mut wet = 0;
         let mut materials = [(None, 0u32); 4];
+        let mut profiles = [None; 4];
         for dy in 0..2 {
             for dx in 0..2 {
                 let (px, py) = ((2 * x + dx) as i32, (2 * y + dy) as i32);
@@ -63,6 +66,7 @@ impl Level {
                     underlying
                 };
                 materials[2 * dy + dx] = (kind, a);
+                profiles[2 * dy + dx] = c.woodland;
                 weight += a;
                 elev += c.height as u32 * a;
                 wet += u32::from(c.lake) * a;
@@ -108,6 +112,34 @@ impl Level {
             coverage: (weight / 4) as u8,
             lake: wet * 2 > weight,
             biome,
+            woodland: if biome.is_some_and(Terrain::woodland)
+                && profiles
+                    .iter()
+                    .zip(&materials)
+                    .any(|(profile, &(kind, _))| profile.is_some() && kind == biome)
+            {
+                let mut density = 0;
+                let mut area = 0;
+                let mut parent = WoodlandProfile::default();
+                let mut votes = [0; 4];
+                for ((kind, a), profile) in materials.into_iter().zip(profiles) {
+                    if kind == biome {
+                        let profile = profile.unwrap_or_default();
+                        density += u32::from(profile.density) * a;
+                        area += a;
+                        votes[profile.mix as usize] += a;
+                    }
+                }
+                parent.density = ((density + area / 2) / area) as u8;
+                for profile in profiles.into_iter().flatten() {
+                    if votes[profile.mix as usize] > area / 2 {
+                        parent.mix = profile.mix;
+                    }
+                }
+                Some(parent)
+            } else {
+                None
+            },
         }
     }
 }
@@ -118,6 +150,8 @@ pub struct Edit {
     pub lake: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biome: Option<crate::import::Terrain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub woodland: Option<WoodlandProfile>,
 }
 impl From<Cell> for Edit {
     fn from(cell: Cell) -> Self {
@@ -125,6 +159,7 @@ impl From<Cell> for Edit {
             height: cell.height,
             lake: cell.lake,
             biome: cell.biome,
+            woodland: cell.woodland,
         }
     }
 }
@@ -232,6 +267,7 @@ impl Base {
                         * (0.38 + 0.62 * noise(px, py, 38., 0x5c09));
                     Cell {
                         biome: None,
+                        woodland: None,
                         rgb: [
                             (144. + 94. * frost) as u8,
                             (196. + 46. * frost) as u8,
@@ -292,6 +328,7 @@ impl Base {
                         .include(Area::point(x, y));
                     Cell {
                         biome: None,
+                        woodland: None,
                         rgb,
                         height: elev,
                         coverage: 255,
@@ -349,6 +386,7 @@ impl Base {
             let c = Cell {
                 rgb: [r, g, b],
                 biome: None,
+                woodland: None,
                 height,
                 coverage: a,
                 lake: water,
@@ -467,6 +505,10 @@ pub struct World {
     pub night_after_x: Option<f32>,
     pub(crate) painted_cells: usize,
     pub(crate) painted_water: usize,
+    /// Includes drained lakes as well as added water, which both alter woodland margins.
+    pub(crate) changed_water: usize,
+    /// Last fine terrain cell sampled for a woodland bank, shared by its 16×16 build voxels.
+    pub(crate) woodland_shore_cache: std::sync::atomic::AtomicU64,
     dirty: Option<Area>,
 }
 impl World {
@@ -507,11 +549,38 @@ impl World {
             night_after_x: None,
             painted_cells: 0,
             painted_water: 0,
+            changed_water: 0,
+            woodland_shore_cache: Default::default(),
             dirty: None,
         }
     }
     pub fn cell(&self, x: i32, y: i32) -> Cell {
         self.levels[0].get(x, y)
+    }
+    pub fn woodland_profile(&self, x: i32, y: i32) -> WoodlandProfile {
+        self.cell(x, y).woodland.unwrap_or_default()
+    }
+
+    pub fn suppress_woodland(&mut self, x: i32, y: i32) -> Option<Command> {
+        let cell = self.cell(x, y);
+        if !cell.land() || cell.lake {
+            return None;
+        }
+        let kind = cell.biome.or_else(|| self.base.imported.as_ref()?.at(x, y));
+        if !kind.is_some_and(Terrain::woodland) {
+            return None;
+        }
+        let i = y as usize * self.base.level.w + x as usize;
+        let before = self.edits.get(&i).copied();
+        let mut edit = Edit::from(cell);
+        let mut profile = self.woodland_profile(x, y);
+        if profile.density == 0 {
+            return None;
+        }
+        profile.density = 0;
+        edit.woodland = Some(profile);
+        self.set(i, Some(edit));
+        Some(Command::Paint(vec![(i, before, Some(edit))]))
     }
     pub(crate) fn changed_relief(&self, i: usize) -> bool {
         let original = self.base.level.cells[i];
@@ -610,8 +679,7 @@ impl World {
 
     pub fn set(&mut self, i: usize, change: Option<Edit>) {
         let base = self.base.level.cells[i];
-        self.painted_cells -= usize::from(self.levels[0].cells[i].biome.is_some());
-        self.painted_water -= usize::from(self.levels[0].cells[i].lake && !base.lake);
+        let previous = self.levels[0].cells[i];
         let c = match change {
             None => {
                 self.edits.remove(&i);
@@ -623,17 +691,39 @@ impl World {
                     height: e.height,
                     lake: e.lake,
                     biome: e.biome,
-                    rgb: e.biome.map_or(base.rgb, |kind| kind.color()),
+                    woodland: e.woodland,
+                    rgb: self.edit_albedo(i, e),
                     ..base
                 }
             }
         };
         self.levels[0].cells[i] = c;
+        self.painted_cells -= usize::from(previous.biome.is_some());
+        self.painted_water -= usize::from(previous.lake && !base.lake);
+        self.changed_water -= usize::from(previous.lake != base.lake);
         self.painted_cells += usize::from(c.biome.is_some());
         self.painted_water += usize::from(c.lake && !base.lake);
+        self.changed_water += usize::from(c.lake != base.lake);
+        if c.lake != previous.lake {
+            *self.woodland_shore_cache.get_mut() = 0;
+        }
         let w = self.base.level.w;
         let area = Area::point(i % w, i / w);
         self.dirty.get_or_insert(area).include(area);
+    }
+
+    fn edit_albedo(&self, i: usize, edit: Edit) -> [u8; 3] {
+        let base = self.base.level.cells[i];
+        let rgb = edit.biome.map_or(base.rgb, Terrain::color);
+        let Some(profile) = edit.woodland else {
+            return rgb;
+        };
+        let width = self.base.level.w;
+        let (x, y) = ((i % width) as i32, (i / width) as i32);
+        let kind = edit.biome.or_else(|| self.base.imported.as_ref()?.at(x, y));
+        kind.map_or(rgb, |kind| {
+            crate::cartography::woodland_albedo(self, kind, rgb, profile, x, y)
+        })
     }
 
     // Recook only the touched rectangle at each terrain resolution.
@@ -734,7 +824,7 @@ impl World {
                         + (dx.abs() + dy.abs()) * 0.08)
                         .clamp(0., 0.95);
                     let snow = ((edit.height as f32 - 55.) / 28.).clamp(0., 1.);
-                    let albedo = edit.biome.map_or(base.rgb, |kind| kind.color());
+                    let albedo = self.edit_albedo(idx, edit);
                     std::array::from_fn(|i| {
                         let stone =
                             [156., 141., 116.][i] * (1. - snow) + [232., 236., 230.][i] * snow;

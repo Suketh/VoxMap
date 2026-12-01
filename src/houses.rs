@@ -5,6 +5,9 @@ use crate::building::{
 use crate::world::{Command, Village, World, MAX_HEIGHT};
 use serde::{Deserialize, Serialize};
 
+mod woodland;
+pub(crate) use woodland::WoodlandSelection;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct House {
     pub id: u32,
@@ -162,6 +165,21 @@ impl House {
         .unwrap()
     }
     pub(crate) fn check_ground(&self, w: &World) -> Result<(), &'static str> {
+        if matches!(
+            self.preset,
+            Some(crate::presets::Preset::WoodlandTree { .. })
+        ) {
+            let (width, height) = (w.base.level.w as i32 * SUB, w.base.level.h as i32 * SUB);
+            if self
+                .cells()
+                .any(|(x, y)| !(0..width).contains(&x) || !(0..height).contains(&y))
+            {
+                return Err("Trädet måste rymmas på kartan.");
+            }
+            return building::dry(w, self.door)
+                .then_some(())
+                .ok_or("Trädets stam behöver stå på torr mark.");
+        }
         if self.preset.is_some_and(|p| p.spans_water()) {
             let (width, height) = (w.base.level.w as i32 * SUB, w.base.level.h as i32 * SUB);
             if matches!(
@@ -192,6 +210,27 @@ impl House {
     }
     pub fn validate(&self, w: &World) -> bool {
         let (width, height) = (w.base.level.w as i32 * SUB, w.base.level.h as i32 * SUB);
+        if let Some(crate::presets::Preset::WoodlandTree {
+            source,
+            terrain,
+            profile,
+            ..
+        }) = self.preset
+        {
+            if source
+                .into_iter()
+                .any(|v| u32::from(v) >= crate::import::MAX_SIDE)
+                || !(1..=100).contains(&profile.density)
+                || !matches!(
+                    terrain,
+                    crate::import::Terrain::Forest
+                        | crate::import::Terrain::Taiga
+                        | crate::import::Terrain::Tree
+                )
+            {
+                return false;
+            }
+        }
         self.id != 0
             && (self.canopy.is_none() || (!self.long && !self.slate))
             && (self.preset.is_none() || (!self.long && !self.slate && self.canopy.is_none()))
@@ -435,6 +474,15 @@ impl World {
             };
             let (lx, ly) = old.local(p);
             let q = offset(next.center(), lx, ly, next.turn);
+            if moving
+                && matches!(
+                    next.preset,
+                    Some(crate::presets::Preset::WoodlandTree { .. })
+                )
+                && woodland::other_tree_at(self, q, None)
+            {
+                return Err("Här växer redan ett träd.");
+            }
             let background = match self.build.get(0, q) {
                 Some(other) if other.owner == id => old.background(q),
                 Some(other) if other.is_path() => Some(other),

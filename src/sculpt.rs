@@ -1,12 +1,14 @@
 use crate::{
     building::noise,
-    import::Terrain,
+    import::{Terrain, WoodlandProfile},
     world::{Edit, Stroke, World, MAX_HEIGHT},
 };
 
 use eframe::egui::{pos2, Pos2};
 
 mod ridge;
+#[cfg(test)]
+mod woodland_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -43,6 +45,7 @@ pub enum Operation {
     Shape(Mode),
     Lake,
     Biome(Option<Terrain>),
+    Woodland(Terrain, WoodlandProfile),
 }
 
 #[derive(Clone, Copy)]
@@ -202,6 +205,13 @@ impl World {
                     .unwrap_or_else(|| base.into());
                 let live = current.unwrap_or_else(|| base.into());
                 let mut edit = original;
+                if matches!(op, Operation::Biome(_) | Operation::Woodland(_, _)) {
+                    // A fixed threshold per terrain cell gives repeatable feathered edges.
+                    let sample = (noise(x, y) >> 8) as f32 / 16_777_216.;
+                    if original.lake || sample >= weight {
+                        continue;
+                    }
+                }
                 match op {
                     Operation::Lake => {
                         if self
@@ -217,15 +227,12 @@ impl World {
                         edit.lake = true;
                     }
                     Operation::Biome(kind) => {
-                        if original.lake {
-                            continue;
-                        }
-                        // A fixed threshold per terrain cell gives repeatable feathered edges.
-                        let sample = (noise(x, y) >> 8) as f32 / 16_777_216.;
-                        if sample >= weight {
-                            continue;
-                        }
                         edit.biome = kind;
+                        edit.woodland = None;
+                    }
+                    Operation::Woodland(kind, profile) => {
+                        edit.biome = Some(kind);
+                        edit.woodland = Some(profile);
                     }
                     Operation::Shape(mode) => {
                         if original.lake && mode != Mode::Raise {
@@ -263,6 +270,7 @@ impl World {
                                 Some(kind @ (Terrain::Basalt | Terrain::Sandstone)) => kind,
                                 _ => Terrain::Granite,
                             });
+                            edit.woodland = None;
                         }
                         edit.lake = false;
                     }
