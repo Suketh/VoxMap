@@ -1,5 +1,6 @@
 mod woodland;
 pub(crate) use woodland::stand;
+pub use woodland::{woodland_column, woodland_coverage, WoodlandMix, WoodlandProfile};
 
 use crate::world::{Area, Base, Cell, Level};
 use image::{imageops::FilterType, ImageFormat, ImageReader, RgbaImage};
@@ -100,6 +101,9 @@ impl Terrain {
     pub(crate) fn wet(self) -> bool {
         matches!(self, Water | Sea | Lake | River)
     }
+    pub(crate) fn woodland(self) -> bool {
+        matches!(self, Forest | Tree | Taiga)
+    }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -166,15 +170,15 @@ pub fn vegetation(kind: Terrain, x: f32, y: f32, step: f32) -> Option<crate::bui
     if step > 1. {
         return None;
     }
+    if kind.woodland() {
+        return woodland_column(kind, x, y, step, WoodlandProfile::default(), 0.);
+    }
     let seed = noise(x.floor() as i32, y.floor() as i32);
     let (ox, oy) = plant_offset(seed);
     let dx = x.fract() - ox;
     let dy = y.fract() - oy;
     let radius2 = dx * dx + dy * dy;
     let (bottom, eave, top, side, cap) = match kind {
-        Forest | Tree | Taiga => {
-            return woodland::tree(kind, x.floor() as i32, y.floor() as i32, dx, dy, seed);
-        }
         Jungle => {
             let palm = seed.is_multiple_of(3);
             let angle = dy.atan2(dx) + (seed % 11) as f32;
@@ -792,6 +796,7 @@ pub fn interpret_with(source: Arc<Source>, swatches: Vec<Swatch>, rules: ImportR
             Cell {
                 rgb,
                 biome: None,
+                woodland: None,
                 height: height.round() as u8,
                 coverage: if kind == Sea { 0 } else { 255 },
                 lake: kind.wet() && kind != Sea,

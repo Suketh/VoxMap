@@ -77,7 +77,7 @@ Provvärlden öppnas vid sjöboden i Borgfors. Välj **Markera** och klicka på 
 
 1. Starta VoxMap och välj **Ny värld → Borgfors**. Du kan även öppna [Borgfors.voxmap](assets/Borgfors.voxmap) med **Ctrl+O**. Använd **Spara som** för att ge din egen version ett namn.
 2. Öppna **Vyer → Bron och byn**. Välj **Markera**, klicka på ett hus och dra det till en ledig tomt. Piltangenterna finjusterar placeringen. **R** vrider objektet ett kvarts varv. **Ctrl+Z** ångrar och **Ctrl+Y** gör om.
-3. Växla till **Skogsbrynet**. Under **Terräng → Måla biom** väljer du **Öppen mark** och en liten rund pensel. Dra en glänta genom skogen. Marken och trädkronorna ändras tillsammans. **Återställ grundbiom** återtar grundkartans biom där du målar. **Ctrl+Z** tar tillbaka senaste draget, även om platsen redan var handmålad.
+3. Växla till **Skogsbrynet**. Välj **Terräng → Måla biom → Skog**. Prova **Tätt** och **Gran** på sluttningen. Byt till **Glest** och **Björk** längs vattnet. **Glänta** öppnar skogen där du drar penseln. En liten rund pensel ger plats för en stig mellan träden. **Ctrl+Z** tar tillbaka hela penseldraget.
 4. **Panorera** eller högerdra för att förflytta dig. Rulla över platsen du vill undersöka. **Tab** växlar projektion på samma plats. **Hela kartan** visar kontinenten, och **Vyer → Floddalen** tar dig till borgen igen.
 
 I **Floddalen** kan du växla **Solljus** och **Dis i fjärran** var för sig i voxelvyn. Med solljus syns bergens skuggor över sluttningarna. Diset gör avlägsna kammar ljusare och svalare. När du zoomar in för att bygga avtar diset helt. Båda valen följer med i bildexporten.
@@ -86,7 +86,9 @@ På en egen karta kan du dra en **Bergsrygg** med **Forma mark** och tippa vyn f
 
 I **Vyer → Gårdsgatan** syns gårdens trappa och odlingslådor samt smedjans städ och öppna arbetsbås. För att prova dem på en egen karta väljer du **Bygg → Objektbibliotek** och söker efter **Korsvirkesgård** eller **Bysmedja**. **Rotera (R)** vrider både miniatyren och förlagan som placeras vid nästa klick. För ett fristående staket väljer du **Flätgärde**. Materialet **Pilflätning** finns även under **Byggblock → Material**.
 
-För en naturlig strand, dra en sjö genom ett gräs- eller skogsområde och zooma in. Fuktig jord, grus, småsten och växtlighet följer strandkanten. Placera en **Vassrugge** på den torra delen för att bestämma exakt var vassen ska stå. En rugge som placeras från biblioteket går att markera och flytta. Träd som uppstår vid biommålning redigeras med biompenseln.
+För en naturlig strand, dra en sjö genom ett gräs- eller skogsområde och zooma in. Fuktig jord, grus, småsten och växtlighet följer strandkanten. Lågt sly växer glesare nära vattnet. Placera en **Vassrugge** på den torra delen för att bestämma exakt var vassen ska stå.
+
+För att flytta ett enda träd väljer du **Markera** och klickar på kronan i byggzoom. Välj **Flytta objekt** och klicka på en ledig plats. Trädet behåller sina grenar och blir ett eget objekt, även när du öppnar världen igen. **Ctrl+Z** sätter tillbaka trädet i beståndet. När du målar en större yta kan du använda **Återställ grundbiom** för att få tillbaka grundkartans växtlighet.
 
 ## Bygg en egen dal från ett frö
 
@@ -96,6 +98,7 @@ Följande recept utgår från scenens faktiska ankare och penselvärden. Positio
 | --- | --- |
 | Grund och byggmark | Välj **Ny värld → Skapa landskap**, ange frö **84219** och gå till **X 512, Y 384** i kontinentens mitt. Med **Forma mark → Plana ut**, rund radie **18**, hårdhet **0,78** och målhöjd **14** får du plats för båda stränderna. |
 | Skog och odling | Måla **Skog** runt mitten med radie **21**. Lägg mörkare **Barrskog** kring **505, 377** och **520, 379**. Måla **Öppen mark** runt **509, 380** och **513, 389** och en fläck **Åker** vid **517, 391** med radie cirka **2,6**. Gör mjuka övergångar med lägre hårdhet. |
+| Skogsbrynet vid vattnet | Måla blandad skog vid **521, 381** med radie **4** och täthet **88 %**. Måla gran kring **517, 382** och ek kring **523, 381** med radie drygt **2** och täthet runt **80 %**. Lägg björk vid **520, 384** med täthet **58 %**. Öppna en liten **Glänta** vid **521, 383**. |
 | Bortre bergskammen | Välj **Forma mark → Bergsrygg**, radie **5,9**, styrka **44** och branthet **0,37**. Dra från **504, 370** förbi **507, 368**, **512, 370** och **519, 367** till **524,5, 369**. Ett klick ger en topp. Ett sammanhängande drag skapar toppar och sadlar och kan ångras i ett steg. |
 | Förbergen och passet | Välj styrka **35** och branthet **0,36**. Dra den vänstra ryggen från **496, 378,5** via **500,5, 376** och **503, 377,5** till **505,5, 375**. Använd sedan radie **4,8**, styrka **25** och branthet **0,31** för det högra förberget mellan **524, 379,5** och **529, 374**. Lämna skogen mellan ryggarna för ett öppet pass bakom borgen. |
 | Floden | Välj **Sjö** med radie cirka **1,3**. Börja nära **512, 385,5** och dra ett sammanhängande slingrande stråk ungefär 21 rutor åt vardera hållet. Fortsätt från redan målat vatten för att behålla nivån. I provscenen ligger ytan på **12**. En enda vattennivå gäller per penseldrag. |

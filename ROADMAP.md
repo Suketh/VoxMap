@@ -4,7 +4,7 @@ Målet är att en spelledare ska kunna börja med en egen karta, bygga en spelpl
 
 ## Arbetsplan för 0.3.6+samverkan och framåt
 
-Alla sju huvudhus går att markera i en nyskapad Referensby. I baslinjen från den 1 december 2026 gick det att markera 0 av 7. Efter ett avbrutet arbetspass går det nu också att öppna en återställningskopia av byn. Nästa arbetsgren är att mäta tät byggzoom i Lindeby. [Baslinje och provbilder](AUDIT.md#prov-av-036samverkan-den-1-december-2026) · [Prova smedjan](USER_GUIDE.md#flytta-smedjan-i-referensbyn) · [Återställ en karta](USER_GUIDE.md#återställ-osparat-arbete)
+Alla sju huvudhus går att markera i en nyskapad Referensby. Efter ett avbrott går det att öppna en återställningskopia. I Borgfors går det nu också att måla ett skogsbryn med egen täthet och trädslag, öppna en glänta och flytta ett enda träd. Nästa terrängverktyg i planen är en flod med redigerbar mittlinje och bredd. Tät byggzoom följs upp i Lindeby. [Prova skogsbrynet](USER_GUIDE.md#börja-i-den-färdiga-världen) · [Bildtider](PERFORMANCE.md) · [Återställ en karta](USER_GUIDE.md#återställ-osparat-arbete)
 
 ### De första arbetsgrenarna för dig och Björn
 

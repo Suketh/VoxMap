@@ -18,7 +18,7 @@ Bygg den här grenen med `cargo run --release --locked -- --borgfors`. Välj **G
 
 Starta utan argument för att öppna **Referensby**. I **Ny värld…** finns även Borgfors och Bellaria. Välj ett objekt i byggbiblioteket, prova en fackla eller rita en bro över vattnet.
 
-Editorn öppnar sparade världar från båda grenarna. Linjevägar, referensbyns mörkerzon och nya karttolkningar sparas i **projektformat 16**. Äldre världar behåller sitt tidigare format så länge deras innehåll tillåter det. Med **Spara som** kan du prova på en kopia.
+Editorn öppnar sparade världar från båda grenarna. Målade skogsbestånd med egna inställningar och individuellt flyttade skogsträd använder **projektformat 17**. Linjevägar, referensbyns mörkerzon och de senaste karttolkningarna använder format 16. Äldre världar behåller sitt tidigare format så länge deras innehåll tillåter det. Med **Spara som** kan du prova på en kopia.
 
 ### När ni bygger vidare tillsammans
 
@@ -125,7 +125,7 @@ Välj **Bygg** i sidopanelen. Från kontinentvyn klickar du på platsen du vill 
 | Väg och mur | Klicka på startpunkten och på nästa punkt. Fortsätt för att lägga fler sammanhängande sträckor. Esc avslutar. Bredden styrs i byggceller. |
 | Hus och by | Välj stuga eller långhus, välj takmaterial och tryck R för att vrida förhandsvisningen. Klicka där tröskeln ska stå. Byverktyget anlägger fem markerbara hus och en bygata som kan redigeras ruta för ruta. |
 | Marknadsstånd | Välj tygfärg och klicka där diskens framkant ska stå. Med **Markera** kan du flytta ståndet, vrida det runt disken och färga om de vävda ränderna. |
-| Träd och skog | Placera lövträd eller granar. Skogspenselns radie och trädavstånd styr utbredning och täthet. |
+| Träd och skog | Placera enstaka träd med byggverktyget eller välj **Terräng → Måla biom → Skog**. Ställ in täthet och trädslag, måla en glänta och flytta enskilda kronor med **Markera**. [Se skogsbrynet före och efter](assets/Borgfors-skogsbryn.jpg) |
 | Byggblock och sudd | Forma egna detaljer med vald bredd, höjd, underkant och material. Sudd tar bort byggceller. Ett penseldrag motsvarar ett ångrasteg. |
 
 **Fäststeg** växlar mellan en sextondels, en fjärdedels och en hel terrängruta. **Visa lokalt byggnät** visar steget runt pekaren. Byggblockens höjd och underkant anges i sextondelar av terrängens höjdenhet. En byggcell kan innehålla en stapel med underkant och två materialskikt.
@@ -161,7 +161,7 @@ Varje terrängruta rymmer 16 × 16 byggceller. Voxelvyn väljer detaljnivå efte
 
 En `.voxmap` är en JSON-fil. VoxMap 0.3.3 öppnar formatversion 1–6. Nya bildimporter sparas i version 6. Kartor med äldre terrängtolkning sparas i version 5. Importerade projekt innehåller bildunderlag, färgprov och uppgift om vilken terrängtolkning som användes. En äldre bildimport behåller därför sina terrängtyper och höjder även efter att du sparat om den. Importera originalbilden på nytt om du vill prova den nya biomtolkningen. **Spara som** låter dig behålla den äldre filen.
 
-VoxMap 0.3.6 öppnar projektformat 1–14. Fiskarstugan kräver format 14, skyddsområden minst 13 och strandstenen minst 12. Korsvirkesgården, bysmedjan, de nya landskapsobjekten och pilflätning använder format 11. Ett eget världsnamn, en stad eller ett namngivet område kräver format 10. Ett namnbyte på en vanlig by fungerar med tidigare format. Lokal biommålning, namngivna vyer, tornborg och valvbro kräver minst format 9. En kontinent med poler eller de äldre kustobjekten använder minst format 8. Kartor där marknadsstånd är det senaste tillägget använder format 7. **Spara som** bevarar den tidigare projektfilen.
+Integrationsbygget 0.3.6 öppnar projektformat 1–17. Skogsbeståndens täthet, trädslag och flyttade skogsträd kräver format 17. Fiskarstugan kräver format 14, skyddsområden minst 13 och strandstenen minst 12. Korsvirkesgården, bysmedjan, de nya landskapsobjekten och pilflätning använder format 11. Ett eget världsnamn, en stad eller ett namngivet område kräver format 10. Ett namnbyte på en vanlig by fungerar med tidigare format. Lokal biommålning, namngivna vyer, tornborg och valvbro kräver minst format 9. En kontinent med poler eller de äldre kustobjekten använder minst format 8. Kartor där marknadsstånd är det senaste tillägget använder format 7. **Spara som** bevarar den tidigare projektfilen.
 
 ## Bygga från källkod
 

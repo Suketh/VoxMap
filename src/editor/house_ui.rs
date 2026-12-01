@@ -1,5 +1,9 @@
 use super::*;
 use crate::houses::House;
+use crate::houses::WoodlandSelection;
+
+#[cfg(test)]
+mod woodland_tests;
 
 pub(super) struct Preview {
     id: u32,
@@ -119,6 +123,9 @@ impl Editor {
         }
     }
     pub(super) fn selection(&self) -> Option<&House> {
+        if let Some(tree) = &self.selected_woodland {
+            return Some(&tree.house);
+        }
         self.world
             .houses
             .get(&self.selected_house?)
@@ -140,7 +147,7 @@ impl Editor {
     pub(super) fn house_panel(&mut self, ui: &mut Ui) {
         let Some(h) = self.selection().cloned() else {
             heading(ui, "Markera objekt");
-            ui.label("Klicka på ett hus, ett stånd eller ett biblioteksobjekt.");
+            ui.label("Klicka på ett hus, ett skogsträd eller ett annat objekt.");
             return;
         };
         let stall = h.canopy.is_some();
@@ -285,6 +292,15 @@ impl Editor {
         }
     }
     pub(super) fn delete_selected_house(&mut self) {
+        if let Some(tree) = self.selected_woodland.take() {
+            if let Some(cmd) = tree.remove(&mut self.world) {
+                self.record(cmd);
+                self.mesh = None;
+                self.moving_house = false;
+                self.status = "Trädet togs bort.".into();
+            }
+            return;
+        }
         let Some(id) = self.selected_house else {
             return;
         };
@@ -294,12 +310,29 @@ impl Editor {
                 self.moving_house = false;
                 self.mesh = None;
                 self.record(cmd);
-                self.status = "Byggnaden togs bort (Ctrl+Z ångrar).".into();
+                self.status = "Objektet togs bort (Ctrl+Z ångrar).".into();
             }
             Err(e) => self.status = e.into(),
         }
     }
     pub(super) fn commit_house(&mut self, door: Spot, turn: i32, slate: bool) -> bool {
+        if let Some(tree) = &self.selected_woodland {
+            return match tree.move_to(&mut self.world, door, turn) {
+                Ok(Some((id, cmd))) => {
+                    self.selected_woodland = None;
+                    self.selected_house = Some(id);
+                    self.record(cmd);
+                    self.mesh = None;
+                    self.status = "Trädet flyttades.".into();
+                    true
+                }
+                Ok(None) => true,
+                Err(msg) => {
+                    self.status = msg.into();
+                    false
+                }
+            };
+        }
         let Some(id) = self.selected_house else {
             return false;
         };
@@ -309,7 +342,7 @@ impl Editor {
                     self.record(cmd);
                     self.mesh = None;
                 }
-                self.status = "Byggnaden uppdaterades.".into();
+                self.status = "Objektet uppdaterades.".into();
                 true
             }
             Err(msg) => {
@@ -321,6 +354,9 @@ impl Editor {
     pub(super) fn house_hit(&self, r: Rect, screen: Pos2) -> Option<u32> {
         let p = self.camera.pick(r, screen, &self.world).0;
         let level = crate::terrain::world_lod(self.camera, &self.world);
+        self.owner_at(level, p)
+    }
+    fn owner_at(&self, level: usize, p: Pos2) -> Option<u32> {
         let scale = 16. / (1_u32 << level) as f32;
         let cell = self.world.build.get(
             level,
@@ -331,6 +367,22 @@ impl Editor {
     pub(super) fn ground_anchor(&self, r: Rect, door: Spot) -> Pos2 {
         let (x, y) = (door.0 as f32 / 16., door.1 as f32 / 16.);
         self.camera.project(r, x, y, self.world.surface(x, y).0)
+    }
+    fn select_at(&mut self, r: Rect, screen: Pos2) {
+        let (p, z) = self.camera.pick(r, screen, &self.world);
+        let level = crate::terrain::world_lod(self.camera, &self.world);
+        self.selected_house = self.owner_at(level, p);
+        self.selected_woodland = if self.selected_house.is_none()
+            && (!self.camera.voxel
+                || z > crate::terrain::probe(&self.world, level, p).ground + 0.0001)
+        {
+            let step = (1_u32 << level) as f32 / 16.;
+            let sample = |v: f32| ((v / step).floor() + 0.5) * step;
+            WoodlandSelection::hit(&self.world, sample(p.x), sample(p.y), step)
+        } else {
+            None
+        };
+        self.house_preview = None;
     }
     fn target_door(&self, r: Rect, pos: Pos2) -> Spot {
         let screen = pos + self.house_drag.unwrap_or_default();
@@ -358,12 +410,10 @@ impl Editor {
         }
         if resp.drag_started_by(Primary) && !self.moving_house {
             if let Some(origin) = resp.ctx.input(|i| i.pointer.press_origin()) {
-                if let Some(id) = self.house_hit(r, origin) {
-                    self.selected_house = Some(id);
-                    self.house_drag = self
-                        .selection()
-                        .map(|h| self.ground_anchor(r, h.door) - origin);
-                }
+                self.select_at(r, origin);
+                self.house_drag = self
+                    .selection()
+                    .map(|h| self.ground_anchor(r, h.door) - origin);
             }
         }
         let drop = resp.drag_stopped_by(Primary) && self.house_drag.is_some();
@@ -378,7 +428,9 @@ impl Editor {
             }
             self.house_drag = None;
         } else if resp.clicked() {
-            self.selected_house = pos.and_then(|pos| self.house_hit(r, pos));
+            if let Some(pos) = pos {
+                self.select_at(r, pos);
+            }
         }
     }
     pub(super) fn house_overlay(&self, p: &Painter, r: Rect, point: Option<Pos2>) {
@@ -394,7 +446,12 @@ impl Editor {
         if let Some(pointer) = point.filter(|_| self.moving_house || self.house_drag.is_some()) {
             let door = self.target_door(r, pointer);
             let at = self.ground_anchor(r, door);
-            match self.world.house_plan(h.id, door, h.turn, h.slate) {
+            let next = if let Some(tree) = &self.selected_woodland {
+                tree.plan(&self.world, door, h.turn, true)
+            } else {
+                self.world.house_plan(h.id, door, h.turn, h.slate)
+            };
+            match next {
                 Ok((_, mut plan)) => {
                     plan.retain(|_, c| c.is_some_and(|c| c.owner == h.id));
                     crate::terrain::ghost(p, r, self.camera, &self.world, &plan);
@@ -409,34 +466,33 @@ impl Editor {
                 }
             }
         }
-        // Trace the exposed edges of the actual edited roof, including handmade cut-outs.
+        // Trace actual crown and roof columns, including gaps and edited edges.
         let level = crate::terrain::world_lod(self.camera, &self.world);
         if level <= 2 {
             let step = (1i32 << level) as f32 / 16.;
-            let mut visited = std::collections::HashSet::new();
-            for q in h.cells() {
-                let (x, y) = (q.0 >> level, q.1 >> level);
-                if !visited.insert((x, y))
-                    || self
-                        .world
-                        .build
-                        .get(level, (x, y))
-                        .is_none_or(|c| c.owner != h.id)
-                {
-                    continue;
-                }
+            let tile = |(x, y): Spot| (x >> level, y >> level);
+            let outline: std::collections::BTreeSet<_> = if let Some(tree) = &self.selected_woodland
+            {
+                tree.occupied().map(tile).collect()
+            } else {
+                h.cells()
+                    .map(tile)
+                    .filter(|&p| {
+                        self.world
+                            .build
+                            .get(level, p)
+                            .is_some_and(|c| c.owner == h.id)
+                    })
+                    .collect()
+            };
+            for &(x, y) in &outline {
                 for ((dx, dy), (ax, ay), (bx, by)) in [
                     ((0, -1), (0, 0), (1, 0)),
                     ((1, 0), (1, 0), (1, 1)),
                     ((0, 1), (1, 1), (0, 1)),
                     ((-1, 0), (0, 1), (0, 0)),
                 ] {
-                    if self
-                        .world
-                        .build
-                        .get(level, (x + dx, y + dy))
-                        .is_some_and(|c| c.owner == h.id)
-                    {
+                    if outline.contains(&(x + dx, y + dy)) {
                         continue;
                     }
                     let vertex = |ix: i32, iy: i32| {
@@ -458,6 +514,10 @@ impl Editor {
                     );
                 }
             }
+        }
+        if matches!(h.preset, Some(crate::presets::Preset::WoodlandTree { .. })) {
+            p.circle(anchor, 4.3, GOLD, Stroke::new(1.4_f32, PANEL));
+            return;
         }
         let outward = building::offset(h.door, 0, 3, h.turn);
         let threshold = [anchor, self.ground_anchor(r, outward)];

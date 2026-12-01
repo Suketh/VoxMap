@@ -34,7 +34,7 @@ impl Scene {
 // A regional composition authored entirely through public terrain, stamp and camera operations.
 fn borgfors() -> (World, Camera) {
     use crate::{
-        import::Terrain,
+        import::{Terrain, WoodlandMix, WoodlandProfile},
         presets::Preset,
         sculpt::{Brush as LandBrush, Mode, Operation},
         view::Bookmark,
@@ -63,6 +63,23 @@ fn borgfors() -> (World, Camera) {
         (4.7, 6.5, 2.6, 0.8, Terrain::Crops),
     ] {
         dab(dx, dy, r, edge, Operation::Biome(Some(kind)));
+    }
+    // The Skogsbrynet view looks across the water. The fringe of birches
+    // gives way to spruce and oak on either side of the opening upslope.
+    for (dx, dy, radius, density, mix) in [
+        (8.5, -2.7, 4.0, 88, WoodlandMix::Mixed),
+        (4.5, -2.4, 2.4, 84, WoodlandMix::Spruce),
+        (10.5, -2.8, 2.2, 81, WoodlandMix::Oak),
+        (7.5, -0.5, 2.8, 58, WoodlandMix::Birch),
+        (8.6, -1.3, 1.1, 0, WoodlandMix::Mixed),
+    ] {
+        dab(
+            dx,
+            dy,
+            radius,
+            0.72,
+            Operation::Woodland(Terrain::Forest, WoodlandProfile { density, mix }),
+        );
     }
     // Three brush strokes leave a pass behind the keep. The wider, higher
     // range behind it and the nearer buttresses remain independently editable.

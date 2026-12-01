@@ -182,6 +182,31 @@ pub(crate) fn generated_kind(rgb: [u8; 3], height: u8) -> Terrain {
     }
 }
 
+// Bake the clearing and canopy colours before reducing the terrain pyramid.
+// Small clearings then contribute to the colour of the entire forest at atlas scale.
+pub(crate) fn woodland_albedo(
+    world: &World,
+    kind: Terrain,
+    rgb: [u8; 3],
+    profile: crate::import::WoodlandProfile,
+    x: i32,
+    y: i32,
+) -> [u8; 3] {
+    use crate::import::{woodland_coverage, WoodlandMix};
+    let shore = crate::terrain::woodland_shore(world, x, y);
+    let cover = woodland_coverage(kind, x, y, profile, shore);
+    let density = f32::from(profile.density.min(100)) / 100.;
+    let shade = (cover * 1.55 + density * 0.30).min(1.);
+    let canopy = match profile.mix {
+        WoodlandMix::Mixed => rgb,
+        WoodlandMix::Spruce => [48, 86, 74],
+        WoodlandMix::Birch => [104, 139, 73],
+        WoodlandMix::Oak => [74, 109, 57],
+    };
+    let meadow = [137., 153., 95.];
+    std::array::from_fn(|i| (meadow[i] + (f32::from(canopy[i]) - meadow[i]) * shade).round() as u8)
+}
+
 /// The land cover a map texel shows: painted biome, then the imported or
 /// generated interpretation.
 pub(crate) fn texel_kind(w: &World, c: Cell, x: usize, y: usize) -> Option<Terrain> {

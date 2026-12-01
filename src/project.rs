@@ -19,7 +19,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[cfg(test)]
 mod compatibility;
 const SOURCE: &str = "Bellaria-sammansatt/4/v1";
-const LATEST_VERSION: u32 = 16;
+const LATEST_VERSION: u32 = 17;
 
 // The fork wrote a heading even at the default angle. Its version-5 seeded
 // files shared the upstream source name but used different coastal elevations.
@@ -245,7 +245,9 @@ fn project_metadata(world: &World, camera: Camera) -> Project {
         .filter(|h| h.live(world))
         .cloned()
         .collect();
-    let version = if !world.roads.is_empty()
+    let version = if world.edits.values().any(|e| e.woodland.is_some()) {
+        17
+    } else if !world.roads.is_empty()
         || world.night_after_x.is_some()
         || (world.painted_cells > 0
             && world
@@ -503,6 +505,22 @@ pub fn load(path: &Path, base: Arc<Base>) -> Result<(World, Camera)> {
             || (data.version == 1 && e.lake && e.height != 3)
         {
             return Err("Ogiltig terräng i kartfilen.".into());
+        }
+        if let Some(profile) = e.woodland {
+            if data.version < 17 || profile.density > 100 {
+                return Err("Ogiltigt skogsbestånd i kartfilen.".into());
+            }
+            let width = world.base.level.w;
+            let kind = e.biome.or_else(|| {
+                world
+                    .base
+                    .imported
+                    .as_ref()?
+                    .at((i % width) as i32, (i / width) as i32)
+            });
+            if !kind.is_some_and(crate::import::Terrain::woodland) {
+                return Err("Skogsbeståndet saknar skogsbiom.".into());
+            }
         }
         world.set(i, Some(e));
     }

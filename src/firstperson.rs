@@ -362,6 +362,71 @@ mod tests {
     }
 
     #[test]
+    fn borgfors_clearing_reaches_the_walker_and_the_map_in_one_stroke() {
+        use crate::{
+            import::{Terrain, WoodlandProfile},
+            sculpt::{Brush, Operation},
+            world::Stroke,
+        };
+        let (mut w, _) = crate::example::Scene::Borgfors.build();
+        let walker = Walker::new(pos2(520.5, 383.3), -1.65);
+        let map_patch = |w: &World| {
+            (378..384)
+                .flat_map(|y| {
+                    (517..524).map(move |x| {
+                        crate::cartography::map_texel(w, w.cell(x, y), x as usize, y as usize)
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let original = render(&w, &walker, 480, 270);
+        let map = map_patch(&w);
+        if let Some(path) = std::env::var_os("VOXMAP_FOREST_PREVIEW") {
+            let bytes = original
+                .pixels
+                .iter()
+                .flat_map(|c| [c.r(), c.g(), c.b()])
+                .collect();
+            image::RgbImage::from_raw(480, 270, bytes)
+                .unwrap()
+                .save(path)
+                .unwrap();
+        }
+        let mut stroke = Stroke::default();
+        w.dab(
+            &mut stroke,
+            [520., 380.5],
+            Brush {
+                radius: 3.2,
+                hardness: 1.,
+                ..Default::default()
+            },
+            Operation::Woodland(
+                Terrain::Forest,
+                WoodlandProfile {
+                    density: 0,
+                    ..Default::default()
+                },
+            ),
+        );
+        let command = w.finish(stroke).unwrap();
+        w.flush();
+        assert_ne!(map_patch(&w), map);
+        let cleared = render(&w, &walker, 480, 270);
+        let changed = original
+            .pixels
+            .iter()
+            .zip(&cleared.pixels)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > original.pixels.len() / 100);
+        w.replay(&command, false);
+        w.flush();
+        assert_eq!(map_patch(&w), map);
+        assert_eq!(render(&w, &walker, 480, 270).pixels, original.pixels);
+    }
+
+    #[test]
     fn borgfors_river_and_open_water_reach_the_walker_as_distinct_materials() {
         let (world, _) = crate::example::Scene::Borgfors.build();
         let river = pos2(512., 385.5);

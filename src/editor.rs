@@ -114,6 +114,7 @@ pub struct Editor {
     show_original: bool,
     house_preview: Option<house_ui::Preview>,
     selected_house: Option<u32>,
+    selected_woodland: Option<crate::houses::WoodlandSelection>,
     moving_house: bool,
     house_drag: Option<egui::Vec2>,
     build_settings: Settings,
@@ -133,6 +134,7 @@ pub struct Editor {
     line_start: Option<Spot>,
     last_placed: Option<(Spot, Settings)>,
     copied_settings: Option<Settings>,
+    copied_woodland: Option<crate::houses::WoodlandSelection>,
     context_menu: Option<(Pos2, Spot)>,
     context_menu_fresh: bool,
     random_seq: u32,
@@ -153,6 +155,7 @@ pub struct Editor {
     land_brush: crate::sculpt::Brush,
     sculpt_mode: crate::sculpt::Mode,
     biome: Option<crate::import::Terrain>,
+    woodland: crate::import::WoodlandProfile,
     village_name: String,
     village_buildings: bool,
     village_is_city: bool,
@@ -273,6 +276,7 @@ impl Editor {
             emitters: Vec::new(),
             show_original: false,
             house_preview: None,
+            selected_woodland: None,
             selected_house: if example == Some(Scene::Village) {
                 world.houses.last_key_value().map(|(&id, _)| id)
             } else {
@@ -306,6 +310,7 @@ impl Editor {
             line_start: None,
             last_placed: None,
             copied_settings: None,
+            copied_woodland: None,
             context_menu: None,
             context_menu_fresh: false,
             random_seq: 1,
@@ -332,6 +337,7 @@ impl Editor {
             land_brush: Default::default(),
             sculpt_mode: crate::sculpt::Mode::Raise,
             biome: Some(crate::import::Terrain::Forest),
+            woodland: Default::default(),
             village_name: String::new(),
             village_buildings: true,
             village_is_city: false,
@@ -383,6 +389,12 @@ impl Editor {
                     Some(crate::sculpt::Operation::Biome(None)) => {
                         "Grundbiomen återställdes.".into()
                     }
+                    Some(crate::sculpt::Operation::Woodland(_, profile)) if profile.density == 0 => {
+                        "Gläntan målades.".into()
+                    }
+                    Some(crate::sculpt::Operation::Woodland(kind, profile)) => {
+                        format!("{} målades med {} % täthet.", kind.label(), profile.density)
+                    }
                     Some(crate::sculpt::Operation::Shape(crate::sculpt::Mode::Ridge)) => {
                         "Bergsryggen formades.".into()
                     }
@@ -433,6 +445,7 @@ impl Editor {
         if let Some(e) = entry {
             self.last_placed = None;
             self.world.replay(&e.cmd, forward);
+            self.selected_woodland = None;
             self.invalidate_suggestions(&e.cmd);
             self.gazetteer = Default::default();
             if self.selected_house.is_some() && self.selection().is_none() {
@@ -578,6 +591,7 @@ impl Editor {
         self.show_original = false;
         self.house_preview = None;
         self.selected_house = None;
+        self.selected_woodland = None;
         self.moving_house = false;
         self.house_drag = None;
         self.camera = cam;
@@ -595,6 +609,7 @@ impl Editor {
     fn change_tool(&mut self, t: Tool) {
         self.finish();
         if self.tool != t {
+            self.selected_woodland = None;
             self.gazetteer = Default::default();
             if self.tool == Tool::Shore {
                 self.shore = Default::default();
@@ -802,7 +817,9 @@ impl Editor {
         if key(Key::Tab) {
             self.toggle();
         }
-        if (key(Key::Delete) || key(Key::Backspace)) && self.selected_house.is_some() {
+        if (key(Key::Delete) || key(Key::Backspace))
+            && (self.selected_house.is_some() || self.selected_woodland.is_some())
+        {
             self.delete_selected_house();
         }
         if self.camera.voxel {
@@ -824,6 +841,7 @@ impl Editor {
                     self.house_drag = None;
                 } else {
                     self.selected_house = None;
+                    self.selected_woodland = None;
                 }
             }
             if let Some(h) = self.selection().cloned() {
@@ -1488,6 +1506,7 @@ impl Editor {
                 let spot = building::snapped(hit.x, hit.y, 1);
                 if let Some(id) = hit_house {
                     self.change_tool(Tool::Select);
+                    self.selected_woodland = None;
                     self.selected_house = Some(id);
                     self.status = "Redigerar vald byggnad/by (Ctrl+C för att kopiera).".into();
                 }

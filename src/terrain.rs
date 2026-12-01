@@ -1,5 +1,7 @@
 mod alpine;
 pub(crate) use alpine::map_rock;
+mod woodland;
+pub(crate) use woodland::{woodland_at, woodland_context, woodland_shore};
 #[cfg(test)]
 mod gable_tests;
 pub mod pan;
@@ -240,11 +242,13 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
             .is_some_and(|m| m.source.image.get_pixel(px as u32, py as u32).0[3] >= 80);
     let built = w.build.get(level, (x, y));
     let object = built.or_else(|| {
+        let is_woodland = kind.is_some_and(crate::import::Terrain::woodland);
         if let Some(b) = &bank {
             if let Some(detail) = crate::landscape::bank_detail(b, c.biome, px, py, step) {
                 return Some(detail);
             }
-            if b.distance < 0.8 {
+            let margin = if is_woodland { 0.36 } else { 0.8 };
+            if b.distance < margin {
                 return None;
             }
         }
@@ -259,24 +263,33 @@ fn sample(w: &World, level: usize, x: i32, y: i32, canopy: u8) -> Sample {
             }
         }
         let kind = kind?;
-        let mut object = crate::import::vegetation(kind, px, py, step)?;
-        if w.villages
-            .iter()
-            .any(|v| (px - (v.x as f32 + 0.5)).powi(2) + (py - (v.y as f32 + 0.5)).powi(2) <= 25.)
+        let mut object = if is_woodland {
+            if step > 1. || canopy == 0 {
+                return None;
+            }
+            let shore = woodland_shore(w, px.floor() as i32, py.floor() as i32);
+            crate::import::woodland_column(
+                kind,
+                px,
+                py,
+                step,
+                c.woodland.unwrap_or_default(),
+                shore,
+            )?
+        } else {
+            crate::import::vegetation(kind, px, py, step)?
+        };
+        let planted = is_woodland && c.woodland.is_some();
+        if !planted
+            && w.villages.iter().any(|v| {
+                (px - (v.x as f32 + 0.5)).powi(2) + (py - (v.y as f32 + 0.5)).powi(2) <= 25.
+            })
         {
             return None;
         }
         // A full terrain cell is wider than a crown. The regional tone carries
         // forest coverage until individual trees can occupy their subcells.
-        if canopy < 255
-            && matches!(
-                kind,
-                crate::import::Terrain::Forest
-                    | crate::import::Terrain::Tree
-                    | crate::import::Terrain::Taiga
-                    | crate::import::Terrain::Jungle
-            )
-        {
+        if canopy < 255 && (is_woodland || kind == crate::import::Terrain::Jungle) {
             let rank = (building::noise(px.floor() as i32, py.floor() as i32) >> 25) as u8;
             if canopy <= rank {
                 return None;
