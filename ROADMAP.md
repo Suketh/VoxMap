@@ -4,17 +4,17 @@ Målet är att en spelledare ska kunna börja med en egen karta, bygga en spelpl
 
 ## Arbetsplan för 0.3.6+samverkan och framåt
 
-**Första byggprovet är genomfört.** Alla sju huvudhus går att markera i en nyskapad Referensby. Editorprovet flyttar och vrider smedjan, ångrar, gör om och öppnar kartan igen. I baslinjen från den 1 december 2026 gick det att markera 0 av 7. Nästa arbetsgren gäller återställning av osparade projekt. Mätningen av Lindebys byggzoom kan pågå parallellt. [Baslinje och provbilder](AUDIT.md#prov-av-036samverkan-den-1-december-2026) · [Prova smedjan](USER_GUIDE.md#flytta-smedjan-i-referensbyn)
+Alla sju huvudhus går att markera i en nyskapad Referensby. I baslinjen från den 1 december 2026 gick det att markera 0 av 7. Efter ett avbrutet arbetspass går det nu också att öppna en återställningskopia av byn. Nästa arbetsgren är att mäta tät byggzoom i Lindeby. [Baslinje och provbilder](AUDIT.md#prov-av-036samverkan-den-1-december-2026) · [Prova smedjan](USER_GUIDE.md#flytta-smedjan-i-referensbyn) · [Återställ en karta](USER_GUIDE.md#återställ-osparat-arbete)
 
 ### De första arbetsgrenarna för dig och Björn
 
 | Föreslagen arbetsgren | Avgränsning | Godkännande före sammanslagning |
 | --- | --- | --- |
 | **A · Genomförd i Referensbyn** | Använd den vanliga biblioteksplaceringen för de sju befintliga huvudhusen. Bevara deras positioner, material, höjder, gatunät och tillhörande mark. | Välj **7/7** i startvärlden. Flytta den blå smedjan, vrid den, ångra och gör om. Öppna den sparade kartan igen och kontrollera tomten, grannhusen och husens identiteter. Granska hur äldre sparade kopior av referensbyn ska hanteras innan en eventuell migrering införs. |
-| **B · Du kan ta projektåterställningen** | Spara en separat återställningspunkt för både ett namngivet projekt och en ny osparad värld. Visa världens namn och tid när användaren får välja att återställa eller avstå. | Avsluta en testprocess efter en återställningspunkt. Återfå en flyttad byggnad, ett ortnamn och en linjeväg. Prova skadad senaste punkt och avbruten återställning. Den manuellt sparade originalfilen ska vara byteidentisk under hela provet. |
+| **B · Genomförd för nya och sparade kartor** | VoxMap skriver en separat återställningskopia i bakgrunden och visar kartans namn och lokal tid vid nästa start. | Processprovet återfår den flyttade smedjan, en linjeväg och ortens namn. Det provar även uppskjuten återställning, en skadad senaste kopia och ett nytt avbrott före manuell sparning. Originalfilens innehåll jämförs byte för byte. |
 | **C · Gemensamt prestandaprov** | Instrumentera tät byggzoom i Lindeby. Dela upp bildtid i geometri, synliga byggnader/vegetation, uppladdning och ritning. Ange cacheträffar och byt en sak åt gången. | Förslag till första budget på samma RTX 4090 och samma rutt är **P95 högst 33,3 ms** vid zoom i tre körningar. Utgångsläget var 40,69–49,95 ms. Kontrollera samtidigt bildkvalitet och träfftest på tak vid roterad kamera. Kör därefter vid 1 920 × 1 080 på en namngiven dator med integrerad grafik innan ni sätter dess kvalitetsprofil. |
 
-A och B kan göras parallellt. C kan börja med mätinstrumenteringen medan A pågår. Håll formatering och befintliga Clippy-fynd i en separat liten underhållsändring. Låt den andre granska varje arbetsgren med samma karta. Använd integrationen vid `64b9536` som bas tills den finns på `main`.
+Inled C med att mäta samma kameratur tre gånger före den första optimeringen. Låt den andre granska ändringen med samma karta och bildvinkel. A och B bygger vidare på integrationen vid `64b9536`.
 
 ### Milstolpar efter den första leveransen
 

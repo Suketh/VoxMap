@@ -157,3 +157,30 @@ fn borgfors_fishing_village_keeps_its_names_views_and_coast_after_placing_a_fork
     assert_eq!(camera, cam);
     assert!(!back.base.fork_coast);
 }
+
+#[test]
+fn background_snapshot_matches_manual_save_even_after_further_edits() {
+    let (mut world, camera) = crate::reference_map::build();
+    let dir = tempfile::tempdir().unwrap();
+    let manual = dir.path().join("Manuell.voxmap");
+    let recovery = dir.path().join("Återställning.voxmap");
+    save(&manual, &world, camera).unwrap();
+    let snapshot = Snapshot::capture(&world, camera);
+
+    let id = *world.houses.keys().next().unwrap();
+    world.delete_house(id).unwrap();
+    world.name = Some("Ett senare kartnamn".into());
+    world.bookmarks.clear();
+    world.roads.clear();
+    drop(world);
+
+    let thread_output = recovery.clone();
+    std::thread::spawn(move || snapshot.save(&thread_output).map_err(|e| e.to_string()))
+        .join()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        std::fs::read(manual).unwrap(),
+        std::fs::read(recovery).unwrap()
+    );
+}
